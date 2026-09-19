@@ -1,20 +1,51 @@
 import { Worker } from "bullmq";
+import type { Prisma } from "@prisma/client";
 import { redisConnection } from "@infra/redis/connection";
 import { prisma } from "@infra/database/prisma";
+import { collectSourceSample } from "@infra/sandbox/docker-sandbox";
+import { reviewCode } from "@infra/ai/code-review-chain";
 import type { AnalysisJobData } from "@queues/analysis-job.types";
+
+function isRetryable(err: unknown): boolean {
+  const status = (err as { status?: unknown })?.status;
+  if (typeof status === "number") return status === 429 || status >= 500;
+  return true; // no status field usually means a network/connection failure
+}
 
 export const aiWorker = new Worker<AnalysisJobData>(
   "ecqs-ai-analysis",
   async (job) => {
-    const { analysisId } = job.data;
+    const { submissionId, analysisId } = job.data;
 
-    // Placeholder: LLM-based evaluation (LangChain + LLM_API_KEY) implemented in Phase 4
+    const submission = await prisma.submission.findUnique({ where: { id: submissionId } });
+    if (!submission) throw new Error(`Submission ${submissionId} not found`);
+
+    let payload: Prisma.InputJsonValue;
+    let score = 0;
+
+    const sample = await collectSourceSample(submission.sourceUrl);
+
+    if (sample.exitCode !== 0 || sample.output.includes("NO_SAMPLEABLE_FILES")) {
+      payload = { error: "Could not collect a source sample", detail: sample.output };
+    } else if (!process.env.LLM_API_KEY) {
+      payload = { error: "LLM_API_KEY is not configured" };
+    } else {
+      try {
+        const review = await reviewCode(sample.output, submission.sourceUrl);
+        score = review.score;
+        payload = { ...review };
+      } catch (err) {
+        if (isRetryable(err)) throw err;
+        payload = { error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
     await prisma.analysisResult.create({
-      data: {
-        analysisId,
-        kind: "ai",
-        payload: { note: "LLM-based evaluation not yet implemented" },
-      },
+      data: { analysisId, kind: "ai", payload },
+    });
+
+    await prisma.metric.create({
+      data: { analysisId, name: "aiQualityScore", value: score },
     });
 
     await prisma.analysis.update({ where: { id: analysisId }, data: { status: "ANALYSIS_COMPLETE" } });

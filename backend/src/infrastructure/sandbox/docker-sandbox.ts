@@ -8,7 +8,6 @@ const SANDBOX_IMAGE = "ecqs-dynamic-sandbox:latest";
 const SANDBOX_BUILD_CONTEXT = path.resolve(__dirname, "../../../sandbox");
 const TIMEOUT_SECONDS = Number(process.env.SANDBOX_TIMEOUT_SECONDS) || 120;
 const MEMORY_MB = Number(process.env.SANDBOX_MEMORY_MB) || 512;
-const OUTPUT_LIMIT = 10_000;
 const HANG_GRACE_MS = 15_000;
 
 export interface SandboxRunResult {
@@ -17,30 +16,6 @@ export interface SandboxRunResult {
   durationMs: number;
   timedOut: boolean;
 }
-
-// Runs entirely inside the sandbox container as the unprivileged `sandbox` user.
-// SOURCE_URL is passed as an env var (never string-interpolated into the script)
-// so a malicious repo URL can't break out into shell syntax.
-const RUN_SCRIPT = `
-git clone --depth 1 --quiet "$SOURCE_URL" repo
-CLONE_STATUS=$?
-if [ $CLONE_STATUS -ne 0 ]; then
-  echo CLONE_FAILED
-  exit $CLONE_STATUS
-fi
-cd repo
-if [ ! -f package.json ]; then
-  echo UNSUPPORTED_PROJECT_TYPE
-  exit 0
-fi
-npm ci --no-audit --no-fund || npm install --no-audit --no-fund
-INSTALL_STATUS=$?
-if [ $INSTALL_STATUS -ne 0 ]; then
-  echo INSTALL_FAILED
-  exit $INSTALL_STATUS
-fi
-npm test --if-present
-`;
 
 let imageReadyPromise: Promise<void> | null = null;
 
@@ -67,16 +42,20 @@ async function ensureImage(): Promise<void> {
   return imageReadyPromise;
 }
 
-function truncate(text: string): string {
-  return text.length > OUTPUT_LIMIT ? `${text.slice(0, OUTPUT_LIMIT)}\n...[truncated]` : text;
+function truncate(text: string, limit: number): string {
+  return text.length > limit ? `${text.slice(0, limit)}\n...[truncated]` : text;
 }
 
-export async function runDynamicAnalysis(sourceUrl: string): Promise<SandboxRunResult> {
+async function runInSandbox(
+  sourceUrl: string,
+  script: string,
+  outputLimit: number
+): Promise<SandboxRunResult> {
   await ensureImage();
 
   const container = await docker.createContainer({
     Image: SANDBOX_IMAGE,
-    Cmd: ["timeout", `${TIMEOUT_SECONDS}s`, "sh", "-c", RUN_SCRIPT],
+    Cmd: ["timeout", `${TIMEOUT_SECONDS}s`, "sh", "-c", script],
     // GIT_TERMINAL_PROMPT=0 makes git fail fast instead of hanging on a
     // credential prompt for private/nonexistent repos (belt-and-braces
     // alongside Tty: false below, which already denies it a real terminal).
@@ -119,7 +98,7 @@ export async function runDynamicAnalysis(sourceUrl: string): Promise<SandboxRunR
       return { StatusCode: null as number | null };
     });
 
-    const output = truncate(Buffer.concat(chunks).toString("utf8"));
+    const output = truncate(Buffer.concat(chunks).toString("utf8"), outputLimit);
 
     return {
       exitCode: waitResult.StatusCode,
@@ -130,4 +109,63 @@ export async function runDynamicAnalysis(sourceUrl: string): Promise<SandboxRunR
   } finally {
     await container.remove({ force: true }).catch(() => {});
   }
+}
+
+// Runs entirely inside the sandbox container as the unprivileged `sandbox` user.
+// SOURCE_URL is passed as an env var (never string-interpolated into the script)
+// so a malicious repo URL can't break out into shell syntax.
+const TEST_SCRIPT = `
+git clone --depth 1 --quiet "$SOURCE_URL" repo
+CLONE_STATUS=$?
+if [ $CLONE_STATUS -ne 0 ]; then
+  echo CLONE_FAILED
+  exit $CLONE_STATUS
+fi
+cd repo
+if [ ! -f package.json ]; then
+  echo UNSUPPORTED_PROJECT_TYPE
+  exit 0
+fi
+npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+INSTALL_STATUS=$?
+if [ $INSTALL_STATUS -ne 0 ]; then
+  echo INSTALL_FAILED
+  exit $INSTALL_STATUS
+fi
+npm test --if-present
+`;
+
+export async function runDynamicAnalysis(sourceUrl: string): Promise<SandboxRunResult> {
+  return runInSandbox(sourceUrl, TEST_SCRIPT, 10_000);
+}
+
+// Clones the repo and prints a bounded sample of source files (extension
+// allowlist, per-file byte cap, file count cap) so the caller can feed real
+// code to an LLM without ever letting the untrusted repo touch the host
+// filesystem or execute anything beyond `git clone`.
+const SAMPLE_SCRIPT = `
+git clone --depth 1 --quiet "$SOURCE_URL" repo
+CLONE_STATUS=$?
+if [ $CLONE_STATUS -ne 0 ]; then
+  echo CLONE_FAILED
+  exit $CLONE_STATUS
+fi
+cd repo
+FILES=$(find . -type f \\
+  \\( -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' -o -name '*.py' \\
+     -o -name '*.go' -o -name '*.rb' -o -name '*.java' -o -name '*.md' -o -name 'package.json' \\) \\
+  -not -path './node_modules/*' -not -path './.git/*' | sort | head -n 25)
+if [ -z "$FILES" ]; then
+  echo NO_SAMPLEABLE_FILES
+  exit 0
+fi
+for f in $FILES; do
+  echo "----FILE: \${f#./}----"
+  head -c 4000 "$f"
+  echo
+done
+`;
+
+export async function collectSourceSample(sourceUrl: string): Promise<SandboxRunResult> {
+  return runInSandbox(sourceUrl, SAMPLE_SCRIPT, 60_000);
 }
