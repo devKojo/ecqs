@@ -1,0 +1,83 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+}
+
+model Project {
+  id        String   @id @default(uuid())
+  name      String
+  ownerId   String
+  createdAt DateTime @default(now())
+}
+
+model Submission {
+  id        String   @id @default(uuid())
+  projectId String
+  sourceUrl String
+  createdAt DateTime @default(now())
+}
+
+model Analysis {
+  id           String   @id @default(uuid())
+  submissionId String
+  status       String   @default("SUBMITTED") // SUBMITTED|QUEUED|PROCESSING|ANALYSIS_COMPLETE|EVALUATING|REPORTING|COMPLETED|FAILED
+  createdAt    DateTime @default(now())
+}
+
+model AnalysisResult {
+  id         String @id @default(uuid())
+  analysisId String
+  kind       String // static | dynamic | ai
+  payload    Json
+}
+
+model Metric {
+  id         String @id @default(uuid())
+  analysisId String
+  name       String
+  value      Float
+}
+
+model Evaluation {
+  id         String @id @default(uuid())
+  analysisId String
+  weights    Json
+}
+
+model ECQSScore {
+  id           String @id @default(uuid())
+  analysisId   String
+  score        Float
+  breakdown    Json
+  createdAt    DateTime @default(now())
+}
+
+model Report {
+  id         String @id @default(uuid())
+  analysisId String
+  s3Key      String
+}
+
+model AnalysisConfiguration {
+  id      String @id @default(uuid())
+  name    String
+  weights Json
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  message   String
+  createdAt DateTime @default(now())
+}

@@ -1,0 +1,39 @@
+import express, { type NextFunction, type Request, type Response } from "express";
+import helmet from "helmet";
+import cors from "cors";
+import { ZodError } from "zod";
+import { submissionsRouter } from "@modules/submissions/submissions.routes";
+import { projectsRouter } from "@modules/projects/projects.routes";
+import { authRouter } from "@modules/auth/auth.routes";
+import { usersRouter } from "@modules/users/users.routes";
+import { evaluationRouter } from "@modules/evaluation/evaluation.routes";
+import { reportingRouter } from "@modules/reporting/reporting.routes";
+
+export function createApp() {
+  const app = express();
+  app.use(helmet());
+  app.use(cors());
+  app.use(express.json());
+
+  app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+
+  app.use("/api/auth", authRouter);
+  app.use("/api/users", usersRouter);
+  app.use("/api/submissions", submissionsRouter);
+  app.use("/api/projects", projectsRouter);
+  app.use("/api/evaluations", evaluationRouter);
+  app.use("/api/reports", reportingRouter);
+
+  // Module routers get mounted here as they're implemented, e.g.:
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof ZodError) {
+      res.status(400).json({ error: "ValidationError", details: err.flatten() });
+      return;
+    }
+    console.error(err);
+    res.status(500).json({ error: "InternalServerError" });
+  });
+
+  return app;
+}

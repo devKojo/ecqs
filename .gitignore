@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+.nuxt/
+.output/
+*.log
+.DS_Store
