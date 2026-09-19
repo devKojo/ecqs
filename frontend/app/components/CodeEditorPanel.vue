@@ -46,7 +46,43 @@ const emit = defineEmits<{
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const preRef = ref<HTMLElement | null>(null);
 
+const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
+  js: "javascript",
+  jsx: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  ts: "typescript",
+  tsx: "typescript",
+  mts: "typescript",
+  cts: "typescript",
+  py: "python",
+  html: "xml",
+  htm: "xml",
+  xml: "xml",
+  css: "css",
+  java: "java",
+  rb: "ruby",
+  go: "go",
+  rs: "rust",
+  sh: "shell",
+  bash: "shell",
+  json: "json",
+  cpp: "cpp",
+  cc: "cpp",
+  cxx: "cpp",
+  h: "cpp",
+  hpp: "cpp",
+  cs: "csharp",
+  php: "php",
+};
+
+// Content-based detection (hljs.highlightAuto) is unreliable for short or idiom-light
+// snippets - e.g. a .ts file with only type annotations and no interfaces/generics/enums
+// scores higher as plain JavaScript, which then fails to parse server-side. When the
+// filename carries a recognized extension, trust it over content sniffing.
 const detectedLanguage = computed(() => {
+  const ext = props.filename.split(".").pop()?.toLowerCase();
+  if (ext && EXTENSION_LANGUAGE_MAP[ext]) return EXTENSION_LANGUAGE_MAP[ext];
   if (!props.code.trim()) return null;
   const result = hljs.highlightAuto(props.code, [
     "javascript",
