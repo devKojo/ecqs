@@ -1,7 +1,8 @@
 import { Queue } from "bullmq";
 import { redisConnection } from "@infra/redis/connection";
+import type { AnalysisJobData } from "./analysis-job.types";
 
-export const aiAnalysisQueue = new Queue("ecqs-ai-analysis", {
+export const aiAnalysisQueue = new Queue<AnalysisJobData>("ecqs-ai-analysis", {
   connection: redisConnection,
   defaultJobOptions: {
     attempts: 3,

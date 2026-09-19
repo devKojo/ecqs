@@ -1,16 +1,13 @@
 import { Worker } from "bullmq";
 import { redisConnection } from "@infra/redis/connection";
 import { prisma } from "@infra/database/prisma";
+import { dynamicAnalysisQueue } from "@queues/dynamic.queue";
+import type { AnalysisJobData } from "@queues/analysis-job.types";
 
-interface StaticAnalysisJobData {
-  submissionId: string;
-  analysisId: string;
-}
-
-export const staticWorker = new Worker<StaticAnalysisJobData>(
+export const staticWorker = new Worker<AnalysisJobData>(
   "ecqs-static-analysis",
   async (job) => {
-    const { analysisId } = job.data;
+    const { submissionId, analysisId } = job.data;
 
     await prisma.analysis.update({ where: { id: analysisId }, data: { status: "PROCESSING" } });
 
@@ -23,7 +20,7 @@ export const staticWorker = new Worker<StaticAnalysisJobData>(
       },
     });
 
-    await prisma.analysis.update({ where: { id: analysisId }, data: { status: "ANALYSIS_COMPLETE" } });
+    await dynamicAnalysisQueue.add("analyze", { submissionId, analysisId }, { jobId: analysisId });
 
     return { jobId: job.id, status: "processed" };
   },
