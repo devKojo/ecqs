@@ -35,3 +35,14 @@ export interface RefactorResultDTO {
   before: string;
   after: string;
 }
+
+export interface AnalysisSummaryDTO {
+  id: string;
+  submissionId: string;
+  status: string;
+  createdAt: Date;
+  sourceUrl: string | null;
+  projectId: string | null;
+  projectName: string | null;
+  score: number | null;
+}

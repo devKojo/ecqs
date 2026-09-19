@@ -17,6 +17,26 @@ function buildApp() {
 }
 
 describe("analysis routes", () => {
+  it("GET /api/analyses lists all analyses", async () => {
+    const summaries = [
+      {
+        id: "11111111-1111-1111-1111-111111111111",
+        submissionId: "22222222-2222-2222-2222-222222222222",
+        status: "COMPLETED",
+        createdAt: new Date().toISOString(),
+        sourceUrl: "https://github.com/example/repo.git",
+        projectId: "33333333-3333-3333-3333-333333333333",
+        projectName: "Example Project",
+        score: 92.5,
+      },
+    ];
+    vi.mocked(analysisService.listAnalyses).mockResolvedValue(summaries as never);
+
+    const res = await request(buildApp()).get("/api/analyses");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(summaries);
+  });
+
   it("GET /api/analyses/:id returns the analysis detail", async () => {
     const detail = {
       id: "11111111-1111-1111-1111-111111111111",

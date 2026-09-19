@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@infra/database/prisma";
 import { collectSourceSample } from "@infra/sandbox/docker-sandbox";
 import { suggestRefactor } from "@infra/ai/code-review-chain";
-import type { AnalysisDetailDTO, RefactorResultDTO } from "./analysis.types";
+import type { AnalysisDetailDTO, AnalysisSummaryDTO, RefactorResultDTO } from "./analysis.types";
 
 const READY_STATUSES = new Set(["ANALYSIS_COMPLETE", "EVALUATING", "COMPLETED"]);
 
@@ -41,6 +41,43 @@ export async function getAnalysisDetail(id: string): Promise<AnalysisDetailDTO |
     results: results.map((r) => ({ id: r.id, kind: r.kind, payload: r.payload })),
     metrics: metrics.map((m) => ({ id: m.id, name: m.name, value: m.value })),
   };
+}
+
+export async function listAnalyses(): Promise<AnalysisSummaryDTO[]> {
+  const analyses = await prisma.analysis.findMany({ orderBy: { createdAt: "desc" } });
+  if (analyses.length === 0) return [];
+
+  const submissionIds = [...new Set(analyses.map((a) => a.submissionId))];
+  const submissions = await prisma.submission.findMany({ where: { id: { in: submissionIds } } });
+  const submissionById = new Map(submissions.map((s) => [s.id, s]));
+
+  const projectIds = [...new Set(submissions.map((s) => s.projectId))];
+  const projects = await prisma.project.findMany({ where: { id: { in: projectIds } } });
+  const projectById = new Map(projects.map((p) => [p.id, p]));
+
+  const scores = await prisma.eCQSScore.findMany({
+    where: { analysisId: { in: analyses.map((a) => a.id) } },
+    orderBy: { createdAt: "desc" },
+  });
+  const latestScoreByAnalysis = new Map<string, number>();
+  for (const score of scores) {
+    if (!latestScoreByAnalysis.has(score.analysisId)) latestScoreByAnalysis.set(score.analysisId, score.score);
+  }
+
+  return analyses.map((analysis) => {
+    const submission = submissionById.get(analysis.submissionId);
+    const project = submission ? projectById.get(submission.projectId) : undefined;
+    return {
+      id: analysis.id,
+      submissionId: analysis.submissionId,
+      status: analysis.status,
+      createdAt: analysis.createdAt,
+      sourceUrl: submission?.sourceUrl ?? null,
+      projectId: project?.id ?? null,
+      projectName: project?.name ?? null,
+      score: latestScoreByAnalysis.get(analysis.id) ?? null,
+    };
+  });
 }
 
 export async function generateRefactorSuggestion(analysisId: string, concern: string): Promise<RefactorResultDTO> {

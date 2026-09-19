@@ -6,7 +6,17 @@ import {
   SourceUnavailableError,
   generateRefactorSuggestion,
   getAnalysisDetail,
+  listAnalyses,
 } from "./analysis.service";
+
+export async function listAnalysesHandler(_req: Request, res: Response, next: NextFunction) {
+  try {
+    const analyses = await listAnalyses();
+    res.json(analyses);
+  } catch (err) {
+    next(err);
+  }
+}
 
 export async function getAnalysisHandler(req: Request, res: Response, next: NextFunction) {
   try {
