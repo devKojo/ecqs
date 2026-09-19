@@ -1,0 +1,95 @@
+import { describe, it, expect, vi } from "vitest";
+import request from "supertest";
+import express from "express";
+import { workspaceRouter } from "./workspace.routes";
+import * as workspaceService from "./workspace.service";
+import { UnsafeUrlError, FetchFailedError } from "@infra/net/safe-fetch";
+
+vi.mock("./workspace.service");
+
+function buildApp() {
+  const app = express();
+  app.use(express.json());
+  app.use("/api/workspace", workspaceRouter);
+  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    res.status(400).json({ error: "ValidationError" });
+  });
+  return app;
+}
+
+describe("workspace routes", () => {
+  it("POST /fetch-source returns the fetched content", async () => {
+    vi.mocked(workspaceService.fetchSource).mockResolvedValue({ filename: "foo.js", content: "console.log(1)" });
+
+    const res = await request(buildApp()).post("/api/workspace/fetch-source").send({ url: "https://example.com/foo.js" });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ filename: "foo.js", content: "console.log(1)" });
+  });
+
+  it("POST /fetch-source returns 400 for an unsafe URL", async () => {
+    vi.mocked(workspaceService.fetchSource).mockRejectedValue(new UnsafeUrlError("URL resolves to a private or reserved address"));
+
+    const res = await request(buildApp()).post("/api/workspace/fetch-source").send({ url: "http://169.254.169.254/latest/meta-data" });
+    expect(res.status).toBe(400);
+  });
+
+  it("POST /fetch-source returns 502 when the fetch fails", async () => {
+    vi.mocked(workspaceService.fetchSource).mockRejectedValue(new FetchFailedError("Request failed with status 404"));
+
+    const res = await request(buildApp()).post("/api/workspace/fetch-source").send({ url: "https://example.com/missing.js" });
+    expect(res.status).toBe(502);
+  });
+
+  it("POST /static-analysis returns findings", async () => {
+    vi.mocked(workspaceService.analyzeStatic).mockReturnValue({ supported: true, findings: [] });
+
+    const res = await request(buildApp()).post("/api/workspace/static-analysis").send({ code: "let x=1;", language: "javascript" });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ supported: true, findings: [] });
+  });
+
+  it("POST /dynamic-analysis returns execution results", async () => {
+    vi.mocked(workspaceService.analyzeDynamic).mockResolvedValue({
+      supported: true,
+      exitCode: 0,
+      output: "hello",
+      durationMs: 42,
+      timedOut: false,
+      supportedLanguages: ["javascript", "python"],
+    });
+
+    const res = await request(buildApp()).post("/api/workspace/dynamic-analysis").send({ code: "console.log('hi')", language: "javascript" });
+    expect(res.status).toBe(200);
+    expect(res.body.exitCode).toBe(0);
+  });
+
+  it("POST /refactor returns a suggestion", async () => {
+    const suggestion = { issue: "bug", explanation: "why", before: "a", after: "b" };
+    vi.mocked(workspaceService.generateSnippetRefactor).mockResolvedValue(suggestion);
+
+    const res = await request(buildApp())
+      .post("/api/workspace/refactor")
+      .send({ code: "let x=1;", language: "javascript", filename: "a.js" });
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual(suggestion);
+  });
+
+  it("POST /compare returns a verdict", async () => {
+    const verdict = { winner: "A", summary: "A is better", differences: ["x"] };
+    vi.mocked(workspaceService.compareSources).mockResolvedValue(verdict as never);
+
+    const res = await request(buildApp())
+      .post("/api/workspace/compare")
+      .send({
+        sourceA: { code: "a", language: "javascript", filename: "a.js" },
+        sourceB: { code: "b", language: "javascript", filename: "b.js" },
+      });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(verdict);
+  });
+
+  it("POST /static-analysis rejects an empty code body", async () => {
+    const res = await request(buildApp()).post("/api/workspace/static-analysis").send({ code: "", language: "javascript" });
+    expect(res.status).toBe(400);
+  });
+});

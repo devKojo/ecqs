@@ -15,6 +15,7 @@ function logout() {
         <nav class="hidden md:flex items-center gap-6">
           <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/dashboard">Dashboard</NuxtLink>
           <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/projects">Projects</NuxtLink>
+          <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/workspace/compare">Workspace</NuxtLink>
         </nav>
       </div>
       <div class="flex items-center gap-4">

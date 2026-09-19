@@ -73,3 +73,61 @@ export async function suggestRefactor(sourceSample: string, sourceUrl: string, c
     },
   ]);
 }
+
+const snippetRefactorSchema = z.object({
+  issue: z.string().describe("The single most important issue found in this snippet"),
+  explanation: z.string().describe("Why this is a problem and why the fix addresses it"),
+  before: z.string().describe("The exact original snippet (or the relevant part of it) being replaced"),
+  after: z.string().describe("The proposed replacement code"),
+});
+
+export type SnippetRefactorSuggestion = z.infer<typeof snippetRefactorSchema>;
+
+const SNIPPET_REFACTOR_SYSTEM_PROMPT = `You are a senior software engineer reviewing a single pasted code snippet \
+as part of the Enterprise Code Quality Signal (ECQS) platform. Identify the single most important issue in the \
+snippet (a bug, a security problem, or a significant readability/maintainability problem) and propose ONE focused \
+fix. Quote the exact offending part as "before" and give a corrected "after". Keep the change minimal.`;
+
+export async function refactorSnippet(code: string, language: string, filename: string): Promise<SnippetRefactorSuggestion> {
+  const model = getClient().withStructuredOutput(snippetRefactorSchema);
+
+  return model.invoke([
+    { role: "system", content: SNIPPET_REFACTOR_SYSTEM_PROMPT },
+    {
+      role: "user",
+      content: `File: ${filename}\nLanguage: ${language}\n\n${code}`,
+    },
+  ]);
+}
+
+const comparisonSchema = z.object({
+  winner: z.enum(["A", "B", "tie"]).describe("Which source is higher quality overall, or tie"),
+  summary: z.string().describe("One or two sentence summary of the comparison"),
+  differences: z.array(z.string()).describe("Specific, concrete differences between the two sources"),
+});
+
+export type SnippetComparison = z.infer<typeof comparisonSchema>;
+
+const COMPARISON_SYSTEM_PROMPT = `You are a senior software engineer performing a pairwise code comparison as part \
+of the Enterprise Code Quality Signal (ECQS) platform. You will be shown two code sources, A and B. Judge them on \
+readability, maintainability, structure, and correctness/safety, then decide which is higher quality overall (or \
+"tie" if genuinely comparable). Be specific about concrete differences - cite exact lines or patterns rather than \
+vague generalities.`;
+
+interface ComparisonSource {
+  filename: string;
+  language: string;
+  code: string;
+}
+
+export async function compareSnippets(sourceA: ComparisonSource, sourceB: ComparisonSource): Promise<SnippetComparison> {
+  const model = getClient().withStructuredOutput(comparisonSchema);
+
+  return model.invoke([
+    { role: "system", content: COMPARISON_SYSTEM_PROMPT },
+    {
+      role: "user",
+      content: `Source A (${sourceA.filename}, ${sourceA.language}):\n${sourceA.code}\n\nSource B (${sourceB.filename}, ${sourceB.language}):\n${sourceB.code}`,
+    },
+  ]);
+}

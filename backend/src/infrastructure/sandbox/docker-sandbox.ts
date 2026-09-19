@@ -46,11 +46,15 @@ function truncate(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit)}\n...[truncated]` : text;
 }
 
-async function runInSandbox(
-  sourceUrl: string,
-  script: string,
-  outputLimit: number
-): Promise<SandboxRunResult> {
+interface RunOptions {
+  env: Record<string, string>;
+  script: string;
+  outputLimit: number;
+  /** Defaults to true. Set false for untrusted arbitrary code with no legitimate need for network access. */
+  network?: boolean;
+}
+
+async function runInSandbox({ env, script, outputLimit, network = true }: RunOptions): Promise<SandboxRunResult> {
   await ensureImage();
 
   const container = await docker.createContainer({
@@ -59,14 +63,14 @@ async function runInSandbox(
     // GIT_TERMINAL_PROMPT=0 makes git fail fast instead of hanging on a
     // credential prompt for private/nonexistent repos (belt-and-braces
     // alongside Tty: false below, which already denies it a real terminal).
-    Env: [`SOURCE_URL=${sourceUrl}`, "GIT_TERMINAL_PROMPT=0"],
+    Env: [...Object.entries(env).map(([k, v]) => `${k}=${v}`), "GIT_TERMINAL_PROMPT=0"],
     Tty: false,
     WorkingDir: "/workspace",
     HostConfig: {
       Memory: MEMORY_MB * 1024 * 1024,
       NanoCpus: 1_000_000_000,
       PidsLimit: 128,
-      NetworkMode: "bridge",
+      NetworkMode: network ? "bridge" : "none",
       AutoRemove: false,
     },
   });
@@ -136,7 +140,7 @@ npm test --if-present
 `;
 
 export async function runDynamicAnalysis(sourceUrl: string): Promise<SandboxRunResult> {
-  return runInSandbox(sourceUrl, TEST_SCRIPT, 10_000);
+  return runInSandbox({ env: { SOURCE_URL: sourceUrl }, script: TEST_SCRIPT, outputLimit: 10_000 });
 }
 
 // Clones the repo and prints a bounded sample of source files (extension
@@ -167,5 +171,43 @@ done
 `;
 
 export async function collectSourceSample(sourceUrl: string): Promise<SandboxRunResult> {
-  return runInSandbox(sourceUrl, SAMPLE_SCRIPT, 60_000);
+  return runInSandbox({ env: { SOURCE_URL: sourceUrl }, script: SAMPLE_SCRIPT, outputLimit: 60_000 });
+}
+
+const SNIPPET_RUNTIMES: Record<string, { ext: string; cmd: string }> = {
+  javascript: { ext: "js", cmd: "node" },
+  python: { ext: "py", cmd: "python3" },
+};
+
+export function isSnippetLanguageSupported(language: string): boolean {
+  return language.toLowerCase() in SNIPPET_RUNTIMES;
+}
+
+export function supportedSnippetLanguages(): string[] {
+  return Object.keys(SNIPPET_RUNTIMES);
+}
+
+// Executes an arbitrary pasted/uploaded code snippet directly (no repo, no
+// install step). Network is disabled: unlike a known repo URL, a pasted
+// snippet has no provenance at all, so it gets no network access regardless
+// of what it claims to need.
+const SNIPPET_SCRIPT = `
+echo "$CODE_B64" | base64 -d > "snippet.$FILE_EXT"
+"$RUN_CMD" "snippet.$FILE_EXT"
+`;
+
+export async function runSnippet(code: string, language: string): Promise<SandboxRunResult> {
+  const runtime = SNIPPET_RUNTIMES[language.toLowerCase()];
+  if (!runtime) throw new Error(`Dynamic execution is not supported for ${language}`);
+
+  return runInSandbox({
+    env: {
+      CODE_B64: Buffer.from(code, "utf8").toString("base64"),
+      FILE_EXT: runtime.ext,
+      RUN_CMD: runtime.cmd,
+    },
+    script: SNIPPET_SCRIPT,
+    outputLimit: 10_000,
+    network: false,
+  });
 }
