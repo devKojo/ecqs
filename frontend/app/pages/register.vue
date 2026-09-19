@@ -1,5 +1,202 @@
+<script setup lang="ts">
+useHead({ title: "Sign Up | ECQS" });
+
+const auth = useAuthStore();
+
+const fullName = ref("");
+const email = ref("");
+const password = ref("");
+const confirmPassword = ref("");
+const agreedToTerms = ref(false);
+const showPassword = ref(false);
+const loading = ref(false);
+const error = ref("");
+
+const strengthScore = computed(() => {
+  const val = password.value;
+  let score = 0;
+  if (val.length > 6) score++;
+  if (/[A-Z]/.test(val)) score++;
+  if (/[0-9]/.test(val)) score++;
+  if (/[^A-Za-z0-9]/.test(val)) score++;
+  return score;
+});
+
+const strengthLabels = ["Weak", "Fair", "Good", "Strong"];
+const strengthBarColors = ["bg-error", "bg-tertiary", "bg-primary", "bg-primary"];
+const strengthTextColors = ["text-error", "text-tertiary", "text-primary", "text-primary"];
+
+async function onSubmit() {
+  error.value = "";
+
+  if (password.value !== confirmPassword.value) {
+    error.value = "Passwords do not match";
+    return;
+  }
+  if (!agreedToTerms.value) {
+    error.value = "You must agree to the Terms of Service and Privacy Policy";
+    return;
+  }
+
+  loading.value = true;
+  try {
+    await auth.register(email.value, password.value);
+    await navigateTo("/dashboard");
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : "Account creation failed";
+  } finally {
+    loading.value = false;
+  }
+}
+</script>
+
 <template>
-  <div>
-    <h1>Register</h1>
+  <div class="flex flex-col min-h-screen">
+    <main class="flex-grow flex items-center justify-center p-container-padding relative overflow-hidden">
+      <div class="absolute inset-0 z-0 pointer-events-none overflow-hidden">
+        <div class="absolute top-[-10%] right-[-5%] w-[400px] h-[400px] bg-primary/5 rounded-full blur-3xl" />
+        <div class="absolute bottom-[-10%] left-[-5%] w-[400px] h-[400px] bg-secondary/5 rounded-full blur-3xl" />
+      </div>
+
+      <section class="relative z-10 w-full max-w-[480px] bg-surface-container-lowest border border-outline-variant rounded-xl shadow-sm p-8 md:p-10">
+        <div class="flex flex-col gap-6">
+          <div class="flex flex-col items-center gap-2 mb-2">
+            <div class="w-12 h-12 bg-primary rounded-lg flex items-center justify-center text-on-primary">
+              <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1">terminal</span>
+            </div>
+            <h1 class="font-display text-display text-on-surface text-center">Create your ECQS Account</h1>
+            <p class="font-body-md text-body-md text-on-surface-variant text-center">Join the enterprise code quality ecosystem.</p>
+          </div>
+
+          <form class="flex flex-col gap-5" @submit.prevent="onSubmit">
+            <div v-if="error" class="text-body-sm text-error bg-error-container/20 border border-error rounded-lg px-3 py-2">
+              {{ error }}
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <label class="font-label-caps text-label-caps text-on-surface-variant" for="full_name">Full Name</label>
+              <div class="relative">
+                <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant text-[20px]">person</span>
+                <input
+                  id="full_name"
+                  v-model="fullName"
+                  name="full_name"
+                  placeholder="Enter your full name"
+                  required
+                  type="text"
+                  class="w-full pl-10 pr-4 py-2.5 bg-surface border border-outline-variant rounded-lg font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                >
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <label class="font-label-caps text-label-caps text-on-surface-variant" for="email">Email Address</label>
+              <div class="relative">
+                <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant text-[20px]">mail</span>
+                <input
+                  id="email"
+                  v-model="email"
+                  name="email"
+                  placeholder="name@company.com"
+                  required
+                  type="email"
+                  class="w-full pl-10 pr-4 py-2.5 bg-surface border border-outline-variant rounded-lg font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                >
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <label class="font-label-caps text-label-caps text-on-surface-variant" for="password">Password</label>
+              <div class="relative">
+                <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant text-[20px]">lock</span>
+                <input
+                  id="password"
+                  v-model="password"
+                  name="password"
+                  placeholder="••••••••"
+                  required
+                  minlength="8"
+                  :type="showPassword ? 'text' : 'password'"
+                  class="w-full pl-10 pr-10 py-2.5 bg-surface border border-outline-variant rounded-lg font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                >
+                <button
+                  type="button"
+                  class="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-primary transition-colors"
+                  @click="showPassword = !showPassword"
+                >
+                  <span class="material-symbols-outlined text-[20px]">{{ showPassword ? "visibility_off" : "visibility" }}</span>
+                </button>
+              </div>
+              <div class="mt-2 space-y-2">
+                <div class="flex gap-1">
+                  <div
+                    v-for="i in 4"
+                    :key="i"
+                    class="h-1 rounded-full flex-1"
+                    :class="i <= strengthScore ? strengthBarColors[strengthScore - 1] : 'bg-surface-container-highest'"
+                  />
+                </div>
+                <div class="flex justify-between items-center">
+                  <span class="font-body-sm text-body-sm text-on-surface-variant">Password strength</span>
+                  <span
+                    class="font-label-caps text-label-caps"
+                    :class="password.length === 0 ? 'text-outline' : strengthTextColors[strengthScore - 1]"
+                  >
+                    {{ password.length === 0 ? "Weak" : strengthLabels[strengthScore - 1] }}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <label class="font-label-caps text-label-caps text-on-surface-variant" for="confirm_password">Confirm Password</label>
+              <div class="relative">
+                <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant text-[20px]">lock_reset</span>
+                <input
+                  id="confirm_password"
+                  v-model="confirmPassword"
+                  name="confirm_password"
+                  placeholder="••••••••"
+                  required
+                  type="password"
+                  class="w-full pl-10 pr-4 py-2.5 bg-surface border border-outline-variant rounded-lg font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                >
+              </div>
+            </div>
+
+            <div class="flex items-start gap-3 mt-1">
+              <input id="terms" v-model="agreedToTerms" required type="checkbox" class="mt-1 rounded border-outline-variant text-primary focus:ring-primary h-4 w-4">
+              <label class="font-body-sm text-body-sm text-on-surface-variant" for="terms">
+                I agree to the <a class="text-primary hover:underline" href="#">Terms of Service</a> and <a class="text-primary hover:underline" href="#">Privacy Policy</a>.
+              </label>
+            </div>
+
+            <button
+              type="submit"
+              :disabled="loading"
+              class="mt-4 w-full bg-primary text-on-primary py-3 rounded-lg font-headline-md text-body-md flex items-center justify-center gap-2 hover:bg-primary-container transition-all active:scale-[0.98] disabled:opacity-60"
+            >
+              {{ loading ? "Creating..." : "Create Account" }}
+              <span class="material-symbols-outlined">arrow_forward</span>
+            </button>
+            <div class="mt-2 text-center">
+              <p class="font-body-md text-body-md text-on-surface-variant">
+                Already have an account?
+                <NuxtLink class="text-primary font-bold hover:underline" to="/login">Sign In</NuxtLink>
+              </p>
+            </div>
+          </form>
+        </div>
+      </section>
+    </main>
+
+    <footer class="w-full py-4 px-container-padding flex flex-col md:flex-row justify-between items-center bg-surface-container-lowest border-t border-outline-variant">
+      <span class="font-body-sm text-body-sm text-on-surface-variant mb-2 md:mb-0">© 2026 ECQS Enterprise. All rights reserved.</span>
+      <div class="flex gap-6">
+        <a class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors" href="#">Documentation</a>
+        <a class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors" href="#">Privacy Policy</a>
+        <a class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors" href="#">Terms of Service</a>
+      </div>
+    </footer>
   </div>
 </template>

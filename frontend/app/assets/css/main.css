@@ -1,0 +1,123 @@
+:root {
+  --color-background: 252 248 255;
+  --color-error: 186 26 26;
+  --color-error-container: 255 218 214;
+  --color-inverse-on-surface: 243 239 252;
+  --color-inverse-primary: 195 192 255;
+  --color-inverse-surface: 48 47 57;
+  --color-on-background: 27 27 36;
+  --color-on-error: 255 255 255;
+  --color-on-error-container: 147 0 10;
+  --color-on-primary: 255 255 255;
+  --color-on-secondary: 255 255 255;
+  --color-on-secondary-container: 92 100 122;
+  --color-on-secondary-fixed: 19 27 46;
+  --color-on-secondary-fixed-variant: 63 70 92;
+  --color-on-surface: 27 27 36;
+  --color-on-surface-variant: 70 69 85;
+  --color-on-tertiary: 255 255 255;
+  --color-outline: 119 117 135;
+  --color-outline-variant: 199 196 216;
+  --color-primary: 53 37 205;
+  --color-secondary: 86 94 116;
+  --color-secondary-container: 218 226 253;
+  --color-secondary-fixed: 218 226 253;
+  --color-secondary-fixed-dim: 190 198 224;
+  --color-surface: 252 248 255;
+  --color-surface-bright: 252 248 255;
+  --color-surface-container: 240 236 249;
+  --color-surface-container-high: 234 230 244;
+  --color-surface-container-highest: 228 225 238;
+  --color-surface-container-low: 245 242 255;
+  --color-surface-container-lowest: 255 255 255;
+  --color-surface-dim: 220 216 229;
+  --color-surface-tint: 77 68 227;
+  --color-surface-variant: 228 225 238;
+  --color-tertiary: 126 48 0;
+}
+
+.dark {
+  --color-background: 19 18 27;
+  --color-error: 255 180 171;
+  --color-error-container: 147 0 10;
+  --color-inverse-on-surface: 48 47 57;
+  --color-inverse-primary: 77 68 227;
+  --color-inverse-surface: 228 225 238;
+  --color-on-background: 228 225 238;
+  --color-on-error: 105 0 5;
+  --color-on-error-container: 255 218 214;
+  --color-on-primary: 29 0 165;
+  --color-on-secondary: 16 0 169;
+  --color-on-secondary-container: 176 178 255;
+  --color-on-secondary-fixed: 7 0 108;
+  --color-on-secondary-fixed-variant: 47 46 190;
+  --color-on-surface: 228 225 238;
+  --color-on-surface-variant: 199 196 216;
+  --color-on-tertiary: 87 31 0;
+  --color-outline: 145 143 161;
+  --color-outline-variant: 70 69 85;
+  --color-primary: 195 192 255;
+  --color-secondary: 192 193 255;
+  --color-secondary-container: 49 49 192;
+  --color-secondary-fixed: 225 224 255;
+  --color-secondary-fixed-dim: 192 193 255;
+  --color-surface: 19 18 27;
+  --color-surface-bright: 57 56 66;
+  --color-surface-container: 31 31 40;
+  --color-surface-container-high: 42 41 51;
+  --color-surface-container-highest: 53 52 62;
+  --color-surface-container-low: 27 27 36;
+  --color-surface-container-lowest: 14 13 22;
+  --color-surface-dim: 19 18 27;
+  --color-surface-tint: 195 192 255;
+  --color-surface-variant: 53 52 62;
+  --color-tertiary: 255 182 149;
+}
+
+html,
+body {
+  background-color: rgb(var(--color-background));
+  color: rgb(var(--color-on-background));
+}
+
+body {
+  font-family: "Inter", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.material-symbols-outlined {
+  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
+}
+
+.card {
+  background-color: rgb(var(--color-surface-container-lowest));
+  border: 1px solid rgb(var(--color-outline-variant));
+  box-shadow: 0px 4px 12px rgba(0, 0, 0, 0.05);
+}
+
+.input-field:focus {
+  border-color: rgb(var(--color-primary));
+  box-shadow: 0 0 0 2px rgba(53, 37, 205, 0.1);
+  outline: none;
+}
+
+.mesh-background {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  background-image: radial-gradient(at 0% 0%, rgba(53, 37, 205, 0.05) 0px, transparent 50%),
+    radial-gradient(at 100% 100%, rgba(53, 37, 205, 0.03) 0px, transparent 50%);
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgb(var(--color-outline-variant));
+  border-radius: 9999px;
+}

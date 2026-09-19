@@ -8,6 +8,7 @@ import { authRouter } from "@modules/auth/auth.routes";
 import { usersRouter } from "@modules/users/users.routes";
 import { evaluationRouter } from "@modules/evaluation/evaluation.routes";
 import { reportingRouter } from "@modules/reporting/reporting.routes";
+import { analysisRouter } from "@modules/analysis/analysis.routes";
 
 export function createApp() {
   const app = express();
@@ -23,8 +24,7 @@ export function createApp() {
   app.use("/api/projects", projectsRouter);
   app.use("/api/evaluations", evaluationRouter);
   app.use("/api/reports", reportingRouter);
-
-  // Module routers get mounted here as they're implemented, e.g.:
+  app.use("/api/analyses", analysisRouter);
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ZodError) {

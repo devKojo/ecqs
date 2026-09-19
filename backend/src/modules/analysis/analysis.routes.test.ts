@@ -1,0 +1,39 @@
+import { describe, it, expect, vi } from "vitest";
+import request from "supertest";
+import express from "express";
+import { analysisRouter } from "./analysis.routes";
+import * as analysisService from "./analysis.service";
+
+vi.mock("./analysis.service");
+
+function buildApp() {
+  const app = express();
+  app.use(express.json());
+  app.use("/api/analyses", analysisRouter);
+  return app;
+}
+
+describe("analysis routes", () => {
+  it("GET /api/analyses/:id returns the analysis detail", async () => {
+    const detail = {
+      id: "11111111-1111-1111-1111-111111111111",
+      submissionId: "22222222-2222-2222-2222-222222222222",
+      status: "ANALYSIS_COMPLETE",
+      createdAt: new Date().toISOString(),
+      results: [{ id: "r1", kind: "ai", payload: { score: 85 } }],
+      metrics: [{ id: "m1", name: "aiQualityScore", value: 85 }],
+    };
+    vi.mocked(analysisService.getAnalysisDetail).mockResolvedValue(detail as never);
+
+    const res = await request(buildApp()).get(`/api/analyses/${detail.id}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(detail);
+  });
+
+  it("GET /api/analyses/:id returns 404 when missing", async () => {
+    vi.mocked(analysisService.getAnalysisDetail).mockResolvedValue(null);
+
+    const res = await request(buildApp()).get("/api/analyses/does-not-exist");
+    expect(res.status).toBe(404);
+  });
+});

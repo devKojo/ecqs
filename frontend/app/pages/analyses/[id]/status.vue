@@ -1,5 +1,87 @@
+<script setup lang="ts">
+definePageMeta({ middleware: "auth", layout: "app" });
+useHead({ title: "Analysis Status | ECQS", htmlAttrs: { class: "dark" } });
+
+interface AnalysisDetailDTO {
+  id: string;
+  submissionId: string;
+  status: string;
+  createdAt: string;
+  results: { id: string; kind: string; payload: unknown }[];
+  metrics: { id: string; name: string; value: number }[];
+}
+
+const STAGES = ["SUBMITTED", "QUEUED", "PROCESSING", "ANALYSIS_COMPLETE", "COMPLETED"];
+
+const route = useRoute();
+const { request } = useApi();
+
+const analysis = ref<AnalysisDetailDTO | null>(null);
+const notFound = ref(false);
+let poller: ReturnType<typeof setInterval> | undefined;
+
+const currentStageIndex = computed(() => {
+  if (!analysis.value) return -1;
+  if (analysis.value.status === "FAILED") return -1;
+  return STAGES.indexOf(analysis.value.status);
+});
+
+async function poll() {
+  try {
+    analysis.value = await request<AnalysisDetailDTO>(`/analyses/${route.params.id}`);
+    if (analysis.value.status === "ANALYSIS_COMPLETE" || analysis.value.status === "COMPLETED" || analysis.value.status === "FAILED") {
+      if (poller) clearInterval(poller);
+    }
+  } catch {
+    notFound.value = true;
+    if (poller) clearInterval(poller);
+  }
+}
+
+onMounted(() => {
+  poll();
+  poller = setInterval(poll, 3000);
+});
+onUnmounted(() => {
+  if (poller) clearInterval(poller);
+});
+</script>
+
 <template>
-  <div>
-    <h1>Analysis {{ $route.params.id }} — Status</h1>
+  <div class="max-w-[700px] mx-auto space-y-6">
+    <div v-if="notFound" class="text-body-sm text-error">Analysis not found.</div>
+    <template v-else-if="analysis">
+      <div>
+        <h1 class="font-display-lg text-display-lg text-on-surface mb-2">Analysis Pipeline</h1>
+        <p class="text-body-sm text-on-surface-variant">Tracking submission {{ analysis.submissionId }}</p>
+      </div>
+
+      <div class="bg-surface-container border border-outline-variant rounded p-md">
+        <div v-if="analysis.status === 'FAILED'" class="flex items-center gap-3 text-error">
+          <span class="material-symbols-outlined">error</span>
+          <span class="text-body-md font-medium">Analysis failed</span>
+        </div>
+        <div v-else class="flex items-center justify-between">
+          <div v-for="(stage, i) in STAGES" :key="stage" class="flex-1 flex flex-col items-center relative">
+            <div
+              class="w-8 h-8 rounded-full flex items-center justify-center border-2 z-10"
+              :class="i <= currentStageIndex ? 'bg-primary border-primary text-on-primary' : 'border-outline-variant text-on-surface-variant'"
+            >
+              <span v-if="i < currentStageIndex" class="material-symbols-outlined text-[16px]">check</span>
+              <span v-else-if="i === currentStageIndex" class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span>
+            </div>
+            <span class="text-code-xs font-code-xs text-on-surface-variant mt-2 text-center">{{ stage.replace("_", " ") }}</span>
+            <div v-if="i < STAGES.length - 1" class="absolute top-4 left-1/2 w-full h-0.5" :class="i < currentStageIndex ? 'bg-primary' : 'bg-outline-variant'" />
+          </div>
+        </div>
+      </div>
+
+      <div v-if="analysis.status === 'ANALYSIS_COMPLETE' || analysis.status === 'COMPLETED'" class="flex justify-center">
+        <NuxtLink :to="`/analyses/${analysis.id}/results`" class="bg-primary text-on-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase tracking-wider hover:bg-primary-container transition-all flex items-center gap-2">
+          View Results
+          <span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+        </NuxtLink>
+      </div>
+    </template>
   </div>
 </template>
