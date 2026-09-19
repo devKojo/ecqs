@@ -1,5 +1,28 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@infra/database/prisma";
-import type { AnalysisDetailDTO } from "./analysis.types";
+import { collectSourceSample } from "@infra/sandbox/docker-sandbox";
+import { suggestRefactor } from "@infra/ai/code-review-chain";
+import type { AnalysisDetailDTO, RefactorResultDTO } from "./analysis.types";
+
+const READY_STATUSES = new Set(["ANALYSIS_COMPLETE", "EVALUATING", "COMPLETED"]);
+
+export class AnalysisNotFoundError extends Error {
+  constructor() {
+    super("Analysis not found");
+  }
+}
+
+export class AnalysisNotReadyError extends Error {
+  constructor() {
+    super("Analysis has not finished the code-analysis stage yet");
+  }
+}
+
+export class SourceUnavailableError extends Error {
+  constructor(detail: string) {
+    super(`Could not read source for this analysis: ${detail}`);
+  }
+}
 
 export async function getAnalysisDetail(id: string): Promise<AnalysisDetailDTO | null> {
   const analysis = await prisma.analysis.findUnique({ where: { id } });
@@ -18,4 +41,30 @@ export async function getAnalysisDetail(id: string): Promise<AnalysisDetailDTO |
     results: results.map((r) => ({ id: r.id, kind: r.kind, payload: r.payload })),
     metrics: metrics.map((m) => ({ id: m.id, name: m.name, value: m.value })),
   };
+}
+
+export async function generateRefactorSuggestion(analysisId: string, concern: string): Promise<RefactorResultDTO> {
+  const analysis = await prisma.analysis.findUnique({ where: { id: analysisId } });
+  if (!analysis) throw new AnalysisNotFoundError();
+  if (!READY_STATUSES.has(analysis.status)) throw new AnalysisNotReadyError();
+
+  const submission = await prisma.submission.findUnique({ where: { id: analysis.submissionId } });
+  if (!submission) throw new AnalysisNotFoundError();
+
+  const sample = await collectSourceSample(submission.sourceUrl);
+  if (sample.exitCode !== 0 || sample.output.includes("NO_SAMPLEABLE_FILES")) {
+    throw new SourceUnavailableError(sample.output.slice(0, 200));
+  }
+
+  const suggestion = await suggestRefactor(sample.output, submission.sourceUrl, concern);
+
+  const record = await prisma.analysisResult.create({
+    data: {
+      analysisId,
+      kind: "refactor",
+      payload: { concern, ...suggestion } as Prisma.InputJsonValue,
+    },
+  });
+
+  return { id: record.id, concern, ...suggestion };
 }

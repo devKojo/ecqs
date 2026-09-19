@@ -1,5 +1,12 @@
 import type { NextFunction, Request, Response } from "express";
-import { getAnalysisDetail } from "./analysis.service";
+import { requestRefactorSchema } from "./analysis.types";
+import {
+  AnalysisNotFoundError,
+  AnalysisNotReadyError,
+  SourceUnavailableError,
+  generateRefactorSuggestion,
+  getAnalysisDetail,
+} from "./analysis.service";
 
 export async function getAnalysisHandler(req: Request, res: Response, next: NextFunction) {
   try {
@@ -10,6 +17,28 @@ export async function getAnalysisHandler(req: Request, res: Response, next: Next
     }
     res.json(analysis);
   } catch (err) {
+    next(err);
+  }
+}
+
+export async function requestRefactorHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const input = requestRefactorSchema.parse(req.body);
+    const result = await generateRefactorSuggestion(req.params.id, input.concern);
+    res.status(201).json(result);
+  } catch (err) {
+    if (err instanceof AnalysisNotFoundError) {
+      res.status(404).json({ error: err.message });
+      return;
+    }
+    if (err instanceof AnalysisNotReadyError) {
+      res.status(409).json({ error: err.message });
+      return;
+    }
+    if (err instanceof SourceUnavailableError) {
+      res.status(422).json({ error: err.message });
+      return;
+    }
     next(err);
   }
 }

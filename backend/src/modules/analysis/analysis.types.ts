@@ -1,3 +1,9 @@
+import { z } from "zod";
+
+export const requestRefactorSchema = z.object({
+  concern: z.string().min(1),
+});
+
 export interface AnalysisResultDTO {
   id: string;
   kind: string;
@@ -17,4 +23,15 @@ export interface AnalysisDetailDTO {
   createdAt: Date;
   results: AnalysisResultDTO[];
   metrics: AnalysisMetricDTO[];
+}
+
+export type RequestRefactorInput = z.infer<typeof requestRefactorSchema>;
+
+export interface RefactorResultDTO {
+  id: string;
+  concern: string;
+  file: string;
+  explanation: string;
+  before: string;
+  after: string;
 }

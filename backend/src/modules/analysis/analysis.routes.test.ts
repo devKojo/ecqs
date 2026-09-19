@@ -10,6 +10,9 @@ function buildApp() {
   const app = express();
   app.use(express.json());
   app.use("/api/analyses", analysisRouter);
+  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    res.status(400).json({ error: "ValidationError" });
+  });
   return app;
 }
 
@@ -35,5 +38,63 @@ describe("analysis routes", () => {
 
     const res = await request(buildApp()).get("/api/analyses/does-not-exist");
     expect(res.status).toBe(404);
+  });
+
+  it("POST /api/analyses/:id/refactor returns the suggestion", async () => {
+    const result = {
+      id: "r1",
+      concern: "Undefined variable in benchmark",
+      file: "benchmark/index.js",
+      explanation: "The variable `num` is undefined; use the function parameter instead.",
+      before: "if (typeof num === 'number')",
+      after: "if (typeof val === 'number')",
+    };
+    vi.mocked(analysisService.generateRefactorSuggestion).mockResolvedValue(result as never);
+
+    const res = await request(buildApp())
+      .post("/api/analyses/11111111-1111-1111-1111-111111111111/refactor")
+      .send({ concern: "Undefined variable in benchmark" });
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual(result);
+  });
+
+  it("POST /api/analyses/:id/refactor rejects an empty concern", async () => {
+    const res = await request(buildApp())
+      .post("/api/analyses/11111111-1111-1111-1111-111111111111/refactor")
+      .send({ concern: "" });
+    expect(res.status).toBe(400);
+  });
+
+  it("POST /api/analyses/:id/refactor returns 404 when the analysis is missing", async () => {
+    vi.mocked(analysisService.generateRefactorSuggestion).mockRejectedValue(
+      new analysisService.AnalysisNotFoundError()
+    );
+
+    const res = await request(buildApp())
+      .post("/api/analyses/does-not-exist/refactor")
+      .send({ concern: "anything" });
+    expect(res.status).toBe(404);
+  });
+
+  it("POST /api/analyses/:id/refactor returns 409 when the analysis isn't ready", async () => {
+    vi.mocked(analysisService.generateRefactorSuggestion).mockRejectedValue(
+      new analysisService.AnalysisNotReadyError()
+    );
+
+    const res = await request(buildApp())
+      .post("/api/analyses/11111111-1111-1111-1111-111111111111/refactor")
+      .send({ concern: "anything" });
+    expect(res.status).toBe(409);
+  });
+
+  it("POST /api/analyses/:id/refactor returns 422 when the source can't be read", async () => {
+    vi.mocked(analysisService.generateRefactorSuggestion).mockRejectedValue(
+      new analysisService.SourceUnavailableError("CLONE_FAILED")
+    );
+
+    const res = await request(buildApp())
+      .post("/api/analyses/11111111-1111-1111-1111-111111111111/refactor")
+      .send({ concern: "anything" });
+    expect(res.status).toBe(422);
   });
 });

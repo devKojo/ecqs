@@ -79,12 +79,26 @@ onMounted(load);
           <h1 class="font-display text-display text-on-surface">Analysis Results</h1>
           <p class="text-on-surface-variant font-body-md mt-1">Submission {{ analysis.submissionId }}</p>
         </div>
-        <NuxtLink
-          :to="`/analyses/${analysis.id}/report`"
-          class="bg-surface-container-lowest border border-outline-variant px-4 py-2 rounded-lg text-body-md font-medium hover:bg-surface-container-high transition-colors flex items-center gap-2 text-on-surface"
-        >
-          <span class="material-symbols-outlined text-sm">description</span> Diagnostic Report
-        </NuxtLink>
+        <div class="flex gap-3">
+          <NuxtLink
+            :to="`/analyses/${analysis.id}/compare`"
+            class="bg-surface-container-lowest border border-outline-variant px-4 py-2 rounded-lg text-body-md font-medium hover:bg-surface-container-high transition-colors flex items-center gap-2 text-on-surface"
+          >
+            <span class="material-symbols-outlined text-sm">compare_arrows</span> Compare
+          </NuxtLink>
+          <NuxtLink
+            :to="`/analyses/${analysis.id}/refactor`"
+            class="bg-surface-container-lowest border border-outline-variant px-4 py-2 rounded-lg text-body-md font-medium hover:bg-surface-container-high transition-colors flex items-center gap-2 text-on-surface"
+          >
+            <span class="material-symbols-outlined text-sm">auto_fix_high</span> Refactor
+          </NuxtLink>
+          <NuxtLink
+            :to="`/analyses/${analysis.id}/report`"
+            class="bg-surface-container-lowest border border-outline-variant px-4 py-2 rounded-lg text-body-md font-medium hover:bg-surface-container-high transition-colors flex items-center gap-2 text-on-surface"
+          >
+            <span class="material-symbols-outlined text-sm">description</span> Diagnostic Report
+          </NuxtLink>
+        </div>
       </div>
 
       <div class="grid grid-cols-12 gap-6">
