@@ -76,6 +76,22 @@ export const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
   php: "php",
 };
 
+// hljs.highlightAuto frequently confuses Java and C# on short snippets - both are
+// brace/semicolon C-family languages with a similar-looking `public static void
+// main` entry point, and hljs's relevance scoring has no strong signal to break the
+// tie. Check a few unambiguous idioms for each before falling back to the generic
+// auto-detector, so a plain Java snippet (System.out.println, import java.*) isn't
+// silently sent to the backend labelled "csharp" - which has no server-side signal
+// extractor, so real Java analysis would never run.
+const JAVA_MARKER = /\bSystem\s*\.\s*(out|err)\s*\.\s*(print|println)\s*\(|\bpublic\s+static\s+void\s+main\s*\(\s*String\s*\[\s*\]|^\s*import\s+java\./m;
+const CSHARP_MARKER = /\bConsole\s*\.\s*(Write|WriteLine)\s*\(|^\s*using\s+System\s*;|\bnamespace\s+[\w.]+\s*\{/m;
+
+function sniffConfusableLanguage(code: string): string | null {
+  if (JAVA_MARKER.test(code)) return "java";
+  if (CSHARP_MARKER.test(code)) return "csharp";
+  return null;
+}
+
 // Content-based detection (hljs.highlightAuto) is unreliable for short or idiom-light
 // snippets - e.g. a .ts file with only type annotations and no interfaces/generics/enums
 // scores higher as plain JavaScript, which then fails to parse server-side. When the
@@ -84,6 +100,8 @@ export function detectLanguage(filename: string, code: string): string | null {
   const ext = filename.split(".").pop()?.toLowerCase();
   if (ext && EXTENSION_LANGUAGE_MAP[ext]) return EXTENSION_LANGUAGE_MAP[ext];
   if (!code.trim()) return null;
+  const sniffed = sniffConfusableLanguage(code);
+  if (sniffed) return sniffed;
   const result = hljs.highlightAuto(code, HLJS_LANGUAGES);
   return result.language ?? null;
 }
