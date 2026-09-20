@@ -23,10 +23,30 @@ interface EvaluationDTO {
   breakdown: Record<string, { value: number; weight: number; contribution: number }>;
 }
 
+interface OwaspFinding {
+  owaspCategory: string;
+  cweId: string;
+  file: string;
+  line: number;
+  remediationHint: string;
+}
+
+interface DependencyVulnerability {
+  package: string;
+  version: string;
+  vulnerabilities: { id: string; summary: string; severity: string }[];
+}
+
+interface SecurityPayload {
+  owaspFindings?: OwaspFinding[];
+  dependencyVulnerabilities?: DependencyVulnerability[];
+}
+
 interface Side {
   submission: SubmissionDTO;
   evaluation: EvaluationDTO | null;
   summary: string | null;
+  security: SecurityPayload | null;
 }
 
 const route = useRoute();
@@ -92,6 +112,7 @@ function scoreColor(score: number | undefined) {
 async function buildSide(submission: SubmissionDTO): Promise<Side> {
   let evaluation: EvaluationDTO | null = null;
   let summary: string | null = null;
+  let security: SecurityPayload | null = null;
   if (submission.analysisId) {
     try {
       evaluation = await request<EvaluationDTO>(`/evaluations/${submission.analysisId}`);
@@ -102,11 +123,44 @@ async function buildSide(submission: SubmissionDTO): Promise<Side> {
       const detail = await request<AnalysisDetailDTO>(`/analyses/${submission.analysisId}`);
       const ai = detail.results.find((r) => r.kind === "ai");
       summary = (ai?.payload as { summary?: string } | undefined)?.summary ?? null;
+      const staticResult = detail.results.find((r) => r.kind === "static");
+      security = (staticResult?.payload as { security?: SecurityPayload } | undefined)?.security ?? null;
     } catch {
       summary = null;
     }
   }
-  return { submission, evaluation, summary };
+  return { submission, evaluation, summary, security };
+}
+
+// Flattens each vulnerable dependency's advisories into one row per
+// (package, advisory) pair, matching the same Location/Category/Finding/
+// Severity table used on the Analysis Results and Workspace pages, so a
+// dependency CVE reads the same across every report surface.
+function securityFindingsRows(security: SecurityPayload | null) {
+  const owasp = (security?.owaspFindings ?? []).map((f) => ({
+    location: `${f.file}:${f.line}`,
+    category: f.cweId,
+    finding: f.owaspCategory,
+    detail: f.remediationHint,
+    severity: "CRITICAL",
+  }));
+  const deps = (security?.dependencyVulnerabilities ?? []).flatMap((dep) =>
+    dep.vulnerabilities.map((v) => ({
+      location: `${dep.package}@${dep.version}`,
+      category: "CVE",
+      finding: v.id,
+      detail: v.summary,
+      severity: v.severity,
+    }))
+  );
+  return [...owasp, ...deps];
+}
+
+function severityBadgeClass(severity: string) {
+  const s = severity.toUpperCase();
+  if (s.includes("CRIT") || s.includes("HIGH")) return "bg-error text-on-error";
+  if (s.includes("MED") || s.includes("MOD")) return "bg-tertiary text-on-tertiary";
+  return "bg-surface-container text-secondary";
 }
 
 async function load() {
@@ -188,6 +242,33 @@ onMounted(load);
                   :style="{ width: `${Math.min(side.evaluation.breakdown[c.key]?.value ?? 0, 100)}%` }"
                 />
               </div>
+            </div>
+          </div>
+
+          <div v-if="securityFindingsRows(side.security).length" class="border-t border-outline-variant pt-3">
+            <h4 class="text-label-caps font-label-caps text-error uppercase mb-2">Security Findings</h4>
+            <div class="overflow-x-auto rounded-xl bg-surface-container-low">
+              <table class="w-full text-left border-collapse font-body-sm text-body-sm">
+                <thead>
+                  <tr class="bg-surface-container text-secondary font-label-caps text-label-caps uppercase tracking-wider">
+                    <th class="p-2 pl-3">Location</th>
+                    <th class="p-2">Category</th>
+                    <th class="p-2">Finding</th>
+                    <th class="p-2 pr-3">Severity</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-outline-variant text-on-surface">
+                  <tr v-for="(f, i) in securityFindingsRows(side.security)" :key="i" class="hover:bg-surface-container-highest/50 transition-colors">
+                    <td class="p-2 pl-3 font-code-sm text-code-sm font-semibold text-primary">{{ f.location }}</td>
+                    <td class="p-2"><span class="px-1.5 py-0.5 rounded bg-surface-container font-code-sm text-[10px]">{{ f.category }}</span></td>
+                    <td class="p-2 font-code-sm text-code-sm">
+                      {{ f.finding }}
+                      <span class="block text-secondary text-[10px] font-body-sm">{{ f.detail }}</span>
+                    </td>
+                    <td class="p-2 pr-3"><span class="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase" :class="severityBadgeClass(f.severity)">{{ f.severity }}</span></td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </div>
 
