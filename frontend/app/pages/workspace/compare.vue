@@ -182,89 +182,6 @@ function onLanguageDetected(side: "A" | "B", language: string) {
   (side === "A" ? sourceA : sourceB).language = language;
 }
 
-function signalStats(side: "A" | "B"): { label: string; value: string }[] {
-  const s = staticResults[side]?.signals;
-  if (!s) return [];
-  return [
-    { label: "Avg. cyclomatic complexity", value: s.avgCyclomaticComplexity.toFixed(1) },
-    { label: "Max. cyclomatic complexity", value: s.maxCyclomaticComplexity.toFixed(1) },
-    { label: "Duplication", value: `${s.duplicationPercent.toFixed(0)}%` },
-    { label: "Avg. function length", value: `${s.avgFunctionLength.toFixed(1)} lines` },
-    { label: "Doc coverage", value: `${s.docCoveragePercent.toFixed(0)}%` },
-    { label: "Error-handling coverage", value: `${s.errorHandlingCoveragePercent.toFixed(0)}%` },
-    { label: "Logging coverage", value: `${s.loggingCoveragePercent.toFixed(0)}%` },
-  ];
-}
-
-const COMPONENT_ROWS: { key: string; label: string }[] = [
-  { key: "maintainability", label: "Maintainability" },
-  { key: "architecturalIntegrity", label: "Architectural Integrity" },
-  { key: "security", label: "Security" },
-  { key: "testing", label: "Testing" },
-  { key: "documentation", label: "Documentation" },
-  { key: "performance", label: "Performance" },
-];
-const COMPONENT_KEYS = new Set(COMPONENT_ROWS.map((c) => c.key));
-
-// Mirrors the subset of frontend/app/pages/analyses/[id]/results.vue's
-// SIGNAL_METADATA relevant to the metrics a single-snippet ECQS report can
-// emit (see workspace.service.ts's buildEcqsReport) — same labels/units so a
-// metric reads identically whether it came from a full submission or a
-// pasted snippet.
-const METRIC_METADATA: Record<string, { label: string; unit?: "%" | "count" }> = {
-  eslintErrorDensity: { label: "ESLint Error Density", unit: "%" },
-  eslintWarningDensity: { label: "ESLint Warning Density", unit: "%" },
-  duplicationPercent: { label: "Code Duplication", unit: "%" },
-  avgFunctionLength: { label: "Avg. Function Length", unit: "count" },
-  avgCyclomaticComplexity: { label: "Avg. Cyclomatic Complexity", unit: "count" },
-  docCoveragePercent: { label: "Documentation Coverage", unit: "%" },
-  secretsFound: { label: "Hardcoded Secrets Found", unit: "count" },
-  owaspFindingsCount: { label: "OWASP Pattern Findings", unit: "count" },
-  godClassCandidates: { label: "God Class Candidates", unit: "count" },
-  circularDependencyCount: { label: "Circular Dependencies", unit: "count" },
-};
-
-function humanizeMetricName(name: string): string {
-  return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
-}
-
-function formatMetricValue(name: string, value: number): string {
-  const meta = METRIC_METADATA[name];
-  const formatted = value.toFixed(Number.isInteger(value) ? 0 : 1);
-  return meta?.unit === "%" ? `${formatted}%` : formatted;
-}
-
-// Backend sends benchmarks ordered highest-to-lowest ({min:85,...},
-// {min:70,...}, ...) with no explicit upper bound — derive one from the
-// previous (higher) tier's min so the table reads as a real range instead of
-// every row ending in "100".
-function benchmarkRanges(side: "A" | "B") {
-  const benchmarks = staticResults[side]?.ecqs.methodology.benchmarks ?? [];
-  return benchmarks.map((b, i) => ({
-    label: b.label,
-    range: i === 0 ? `${b.min}+` : `${b.min} – ${(benchmarks[i - 1]!.min - 0.1).toFixed(1)}`,
-  }));
-}
-
-function componentRows(side: "A" | "B") {
-  const breakdown = staticResults[side]?.ecqs.breakdown;
-  if (!breakdown) return [];
-  return COMPONENT_ROWS.map((c) => ({ ...c, entry: breakdown[c.key] }));
-}
-
-function metricRows(side: "A" | "B") {
-  const breakdown = staticResults[side]?.ecqs.breakdown;
-  if (!breakdown) return [];
-  return Object.entries(breakdown)
-    .filter(([name]) => !COMPONENT_KEYS.has(name))
-    .map(([name, entry]) => ({
-      name,
-      label: METRIC_METADATA[name]?.label ?? humanizeMetricName(name),
-      display: formatMetricValue(name, entry.value),
-      interpretation: entry.interpretation,
-    }));
-}
-
 // Colors the score/interpretation consistently with the same 4-tier
 // benchmark the backend uses to derive the "interpretation" string
 // (workspace.service.ts's ECQS_SCORE_BENCHMARKS) — one color scale, driven
@@ -291,6 +208,17 @@ function setReportRef(side: "A" | "B", el: Element | null) {
 }
 
 const exportingPdf = reactive<{ A: boolean; B: boolean }>({ A: false, B: false });
+
+const maximized = reactive<{ static: { A: boolean; B: boolean }; dynamic: { A: boolean; B: boolean } }>({
+  static: { A: false, B: false },
+  dynamic: { A: false, B: false },
+});
+function openMaximized(kind: "static" | "dynamic", side: "A" | "B") {
+  maximized[kind][side] = true;
+}
+function closeMaximized(kind: "static" | "dynamic", side: "A" | "B") {
+  maximized[kind][side] = false;
+}
 
 async function exportStaticAnalysisPdf(side: "A" | "B") {
   const el = reportRefs[side];
@@ -636,6 +564,13 @@ async function runCompare() {
                 {{ staticResults[side]!.ecqs.interpretation }}
               </span>
               <button
+                class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center"
+                title="Full-screen view"
+                @click="openMaximized('static', side)"
+              >
+                <span class="material-symbols-outlined text-[16px]">open_in_full</span>
+              </button>
+              <button
                 :disabled="exportingPdf[side]"
                 class="text-body-sm px-2.5 py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center gap-1 disabled:opacity-60"
                 @click="exportStaticAnalysisPdf(side)"
@@ -647,174 +582,56 @@ async function runCompare() {
           </div>
 
           <div :ref="(el) => setReportRef(side, el as Element | null)" class="max-h-[28rem] overflow-y-auto bg-surface-container">
-            <div class="border-b border-outline-variant">
-              <button
-                class="w-full px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider flex items-center justify-between hover:bg-surface-container-high transition-colors"
-                @click="toggleSection(side, 'breakdown')"
-              >
-                <span>ECQS Breakdown Report</span>
-                <span class="material-symbols-outlined text-[16px]">{{ sectionOpen[side].breakdown ? "expand_less" : "expand_more" }}</span>
-              </button>
-              <template v-if="sectionOpen[side].breakdown">
-                <table class="w-full text-left border-collapse text-body-sm">
-                  <thead>
-                    <tr class="border-b border-outline-variant">
-                      <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant">Dimension</th>
-                      <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant text-center">Weight</th>
-                      <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant text-right">Score</th>
-                      <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant text-right">Interpretation</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-outline-variant">
-                    <tr v-for="c in componentRows(side)" :key="c.key">
-                      <td class="px-4 py-1.5 font-medium text-on-surface">{{ c.label }}</td>
-                      <td class="px-4 py-1.5 text-center text-on-surface-variant">{{ Math.round((c.entry?.weight ?? 0) * 100) }}%</td>
-                      <td class="px-4 py-1.5 font-code-xs text-code-xs text-right">{{ (c.entry?.value ?? 0).toFixed(1) }}</td>
-                      <td class="px-4 py-1.5 text-right font-medium" :class="interpretationColor(c.entry?.interpretation ?? '')">{{ c.entry?.interpretation }}</td>
-                    </tr>
-                  </tbody>
-                </table>
-                <div class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider bg-surface-container-low">
-                  Per-Metric Interpretation
-                </div>
-                <ul class="divide-y divide-outline-variant">
-                  <li v-for="m in metricRows(side)" :key="m.name" class="px-4 py-1.5 text-body-sm flex items-center justify-between gap-3">
-                    <span class="text-on-surface">{{ m.label }}</span>
-                    <span class="flex items-center gap-3">
-                      <span class="font-code-xs font-code-xs text-on-surface-variant">{{ m.display }}</span>
-                      <span class="font-medium w-28 text-right" :class="interpretationColor(m.interpretation)">{{ m.interpretation }}</span>
-                    </span>
-                  </li>
-                </ul>
-              </template>
-            </div>
-
-            <div class="border-b border-outline-variant">
-              <button
-                class="w-full px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider flex items-center justify-between hover:bg-surface-container-high transition-colors"
-                @click="toggleSection(side, 'methodology')"
-              >
-                <span>Scoring Methodology</span>
-                <span class="material-symbols-outlined text-[16px]">{{ sectionOpen[side].methodology ? "expand_less" : "expand_more" }}</span>
-              </button>
-              <div v-if="sectionOpen[side].methodology" class="p-4 space-y-4 text-body-sm">
-                <p class="text-on-surface-variant">{{ staticResults[side]!.ecqs.methodology.description }}</p>
-
-                <div>
-                  <h4 class="text-label-caps font-label-caps text-on-surface-variant uppercase mb-1">Score Benchmarks</h4>
-                  <table class="w-full text-left border-collapse">
-                    <tbody class="divide-y divide-outline-variant">
-                      <tr v-for="b in benchmarkRanges(side)" :key="b.label">
-                        <td class="py-1 pr-4 font-medium" :class="interpretationColor(b.label)">{{ b.label }}</td>
-                        <td class="py-1 text-on-surface-variant">{{ b.range }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-
-                <div>
-                  <h4 class="text-label-caps font-label-caps text-on-surface-variant uppercase mb-1">
-                    Dimensions (weighted into the ECQS score)
-                  </h4>
-                  <ul class="space-y-1.5">
-                    <li v-for="c in componentRows(side)" :key="c.key">
-                      <span class="font-medium text-on-surface">{{ c.label }}</span>
-                      <span class="text-on-surface-variant"> ({{ Math.round((c.entry?.weight ?? 0) * 100) }}%)</span>
-                      <span class="block text-on-surface-variant">{{ staticResults[side]!.ecqs.methodology.componentDescriptions[c.key] }}</span>
-                    </li>
-                  </ul>
-                </div>
-
-                <div>
-                  <h4 class="text-label-caps font-label-caps text-on-surface-variant uppercase mb-1">Metrics Feeding Those Dimensions</h4>
-                  <ul class="space-y-1.5">
-                    <li v-for="m in metricRows(side)" :key="m.name">
-                      <span class="font-medium text-on-surface">{{ m.label }}</span>
-                      <span class="block text-on-surface-variant">{{ staticResults[side]!.ecqs.methodology.metricDescriptions[m.name] }}</span>
-                    </li>
-                  </ul>
-                </div>
-              </div>
-            </div>
-
-            <div class="border-b border-outline-variant">
-              <button
-                class="w-full px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider flex items-center justify-between hover:bg-surface-container-high transition-colors"
-                @click="toggleSection(side, 'summary')"
-              >
-                <span>Summary</span>
-                <span class="material-symbols-outlined text-[16px]">{{ sectionOpen[side].summary ? "expand_less" : "expand_more" }}</span>
-              </button>
-              <dl v-if="sectionOpen[side].summary" class="px-4 py-2 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-body-sm">
-                <div v-for="stat in signalStats(side)" :key="stat.label">
-                  <dt class="text-code-xs font-code-xs text-on-surface-variant">{{ stat.label }}</dt>
-                  <dd class="text-on-surface font-medium">{{ stat.value }}</dd>
-                </div>
-              </dl>
-            </div>
-
-            <div class="border-b border-outline-variant">
-              <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">
-                Security (OWASP + secrets)
-              </div>
-              <div
-                v-if="staticResults[side]!.security.owaspFindings.length === 0 && staticResults[side]!.security.secrets.length === 0"
-                class="px-4 py-2 text-body-sm text-on-surface-variant"
-              >
-                No OWASP patterns or secrets detected.
-              </div>
-              <ul v-else class="divide-y divide-outline-variant">
-                <li v-for="(f, i) in staticResults[side]!.security.owaspFindings" :key="`owasp-${i}`" class="px-4 py-2 text-body-sm flex gap-3">
-                  <span class="font-code-xs font-code-xs text-on-surface-variant w-12 shrink-0">L{{ f.line }}</span>
-                  <span class="font-bold text-error text-[10px] w-20 shrink-0">{{ f.cweId }}</span>
-                  <span class="text-on-surface">
-                    {{ f.owaspCategory }}
-                    <span class="block text-on-surface-variant">{{ f.remediationHint }}</span>
-                  </span>
-                </li>
-                <li v-for="(f, i) in staticResults[side]!.security.secrets" :key="`secret-${i}`" class="px-4 py-2 text-body-sm flex gap-3">
-                  <span class="font-code-xs font-code-xs text-on-surface-variant w-12 shrink-0">L{{ f.line }}</span>
-                  <span class="font-bold text-error text-[10px] w-20 shrink-0">Secret</span>
-                  <span class="text-on-surface">{{ f.kind }}</span>
-                </li>
-              </ul>
-            </div>
-
-            <div>
-              <button
-                class="w-full px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider flex items-center justify-between hover:bg-surface-container-high transition-colors border-b border-outline-variant"
-                @click="toggleSection(side, 'eslint')"
-              >
-                <span>ESLint Findings</span>
-                <span class="material-symbols-outlined text-[16px]">{{ sectionOpen[side].eslint ? "expand_less" : "expand_more" }}</span>
-              </button>
-              <template v-if="sectionOpen[side].eslint">
-                <div v-if="!staticResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
-                  ESLint findings are not available for this language (tree-sitter signals above still apply).
-                </div>
-                <div v-else-if="staticResults[side]!.findings.length === 0" class="p-4 text-body-sm text-on-surface-variant">No ESLint issues found.</div>
-                <ul v-else class="divide-y divide-outline-variant">
-                  <li v-for="(f, i) in staticResults[side]!.findings" :key="i" class="px-4 py-2 text-body-sm flex gap-3">
-                    <span class="font-code-xs font-code-xs text-on-surface-variant w-16 shrink-0">{{ f.line }}:{{ f.column }}</span>
-                    <span :class="f.severity === 'error' ? 'text-error' : 'text-tertiary'" class="font-bold uppercase text-[10px] w-16 shrink-0">{{ f.severity }}</span>
-                    <span class="text-on-surface">{{ f.message }} <span class="text-on-surface-variant">({{ f.ruleId }})</span></span>
-                  </li>
-                </ul>
-              </template>
-            </div>
+            <StaticAnalysisReport :result="staticResults[side]!" :section-open="sectionOpen[side]" @toggle-section="toggleSection(side, $event)" />
           </div>
         </div>
       </div>
     </section>
 
+    <Teleport to="body">
+      <div v-for="side in (['A', 'B'] as const)" :key="`static-modal-${side}`">
+        <div v-if="maximized.static[side] && staticResults[side]" class="fixed inset-0 z-[100] bg-black/60 flex items-center justify-center p-6">
+          <div class="bg-surface-container border border-outline-variant rounded-lg w-full h-full max-w-5xl flex flex-col overflow-hidden">
+            <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between gap-3 shrink-0">
+              <span class="font-headline-md text-headline-md text-on-surface">Static Analysis — Source {{ side }}</span>
+              <div class="flex items-center gap-2">
+                <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">ECQS</span>
+                <span class="font-code-md text-code-md font-bold" :class="interpretationColor(staticResults[side]!.ecqs.interpretation)">
+                  {{ staticResults[side]!.ecqs.score.toFixed(1) }}
+                </span>
+                <span class="text-label-caps font-label-caps uppercase" :class="interpretationColor(staticResults[side]!.ecqs.interpretation)">
+                  {{ staticResults[side]!.ecqs.interpretation }}
+                </span>
+                <button class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center" title="Close" @click="closeMaximized('static', side)">
+                  <span class="material-symbols-outlined text-[18px]">close</span>
+                </button>
+              </div>
+            </div>
+            <div class="flex-1 overflow-y-auto bg-surface-container">
+              <StaticAnalysisReport :result="staticResults[side]!" :section-open="sectionOpen[side]" @toggle-section="toggleSection(side, $event)" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
     <section v-if="dynamicResults.A || dynamicResults.B" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div v-for="side in (['A', 'B'] as const)" :key="side">
         <div v-if="dynamicResults[side]" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
-          <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between">
+          <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between gap-3">
             <span class="font-headline-md text-headline-md text-on-surface">Dynamic Analysis — Source {{ side }}</span>
-            <span v-if="dynamicResults[side]!.supported" class="text-code-xs font-code-xs text-on-surface-variant">
-              exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms
-            </span>
+            <div class="flex items-center gap-2">
+              <span v-if="dynamicResults[side]!.supported" class="text-code-xs font-code-xs text-on-surface-variant">
+                exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms
+              </span>
+              <button
+                class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center"
+                title="Full-screen view"
+                @click="openMaximized('dynamic', side)"
+              >
+                <span class="material-symbols-outlined text-[16px]">open_in_full</span>
+              </button>
+            </div>
           </div>
           <div v-if="!dynamicResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
             Dynamic execution supports: {{ dynamicResults[side]!.supportedLanguages.join(", ") }}.
@@ -823,6 +640,30 @@ async function runCompare() {
         </div>
       </div>
     </section>
+
+    <Teleport to="body">
+      <div v-for="side in (['A', 'B'] as const)" :key="`dynamic-modal-${side}`">
+        <div v-if="maximized.dynamic[side] && dynamicResults[side]" class="fixed inset-0 z-[100] bg-black/60 flex items-center justify-center p-6">
+          <div class="bg-surface-container border border-outline-variant rounded-lg w-full h-full max-w-5xl flex flex-col overflow-hidden">
+            <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between gap-3 shrink-0">
+              <span class="font-headline-md text-headline-md text-on-surface">Dynamic Analysis — Source {{ side }}</span>
+              <div class="flex items-center gap-2">
+                <span v-if="dynamicResults[side]!.supported" class="text-code-xs font-code-xs text-on-surface-variant">
+                  exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms
+                </span>
+                <button class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center" title="Close" @click="closeMaximized('dynamic', side)">
+                  <span class="material-symbols-outlined text-[18px]">close</span>
+                </button>
+              </div>
+            </div>
+            <div v-if="!dynamicResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
+              Dynamic execution supports: {{ dynamicResults[side]!.supportedLanguages.join(", ") }}.
+            </div>
+            <pre v-else class="flex-1 p-4 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low overflow-auto">{{ dynamicResults[side]!.output }}</pre>
+          </div>
+        </div>
+      </div>
+    </Teleport>
 
     <section v-if="refactorResult" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
       <div class="px-6 py-4 border-b border-outline-variant bg-surface-container-highest">
