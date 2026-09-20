@@ -89,12 +89,23 @@ export const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
 // auto-detector, so a plain Java snippet (System.out.println, import java.*) isn't
 // silently sent to the backend labelled "csharp" - which has no server-side signal
 // extractor, so real Java analysis would never run.
+// `namespace X { ... }` is deliberately not a marker here - C++ has
+// namespaces too (see CPP_MARKER below), so it isn't unique to C#.
 const JAVA_MARKER = /\bSystem\s*\.\s*(out|err)\s*\.\s*(print|println)\s*\(|\bpublic\s+static\s+void\s+main\s*\(\s*String\s*\[\s*\]|^\s*import\s+java\./m;
-const CSHARP_MARKER = /\bConsole\s*\.\s*(Write|WriteLine)\s*\(|^\s*using\s+System\s*;|\bnamespace\s+[\w.]+\s*\{/m;
+const CSHARP_MARKER = /\bConsole\s*\.\s*(Write|WriteLine)\s*\(|^\s*using\s+System(\.\w+)*\s*;/m;
+
+// hljs.highlightAuto also has no strong signal to break the C/C++ tie on
+// short snippets - a bare `#include <stdio.h>` C snippet with no C++-only
+// construct is genuinely ambiguous and is left to the generic auto-detector
+// (which leans C++, a reasonable default since C++ is a near-superset for
+// parsing purposes). This only catches unambiguous C++-only constructs so a
+// real C++ file isn't misdetected via an overly broad C# marker.
+const CPP_MARKER = /\bstd\s*::|\btemplate\s*</m;
 
 function sniffConfusableLanguage(code: string): string | null {
   if (JAVA_MARKER.test(code)) return "java";
   if (CSHARP_MARKER.test(code)) return "csharp";
+  if (CPP_MARKER.test(code)) return "cpp";
   return null;
 }
 
