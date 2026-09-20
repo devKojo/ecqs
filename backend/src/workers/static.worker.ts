@@ -11,7 +11,7 @@ import { detectSecrets } from "@infra/signals/security-signals";
 import { computeDocumentationCoverage } from "@infra/signals/documentation-signals";
 import { computeMaintainabilitySignal } from "@infra/signals/maintainability-signals";
 import { computeArchitectureSignal } from "@infra/signals/architecture-signals";
-import { computeCyclomaticComplexity } from "@infra/signals/performance-signals";
+import { computeCyclomaticComplexity } from "@infra/signals/complexity-signals";
 import { computeTestingSignal } from "@infra/signals/testing-signals";
 import { computeReliabilitySignal } from "@infra/signals/reliability-signals";
 import { scanOwaspPatterns, type OwaspFinding } from "@infra/security/owasp-patterns";

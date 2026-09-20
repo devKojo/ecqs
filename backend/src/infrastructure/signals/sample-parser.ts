@@ -39,6 +39,9 @@ const EXTENSION_LANGUAGE: Record<string, string> = {
   tsx: "tsx",
   js: "javascript",
   jsx: "jsx",
+  py: "python",
+  java: "java",
+  go: "go",
 };
 
 export function languageForPath(filePath: string): string | null {

@@ -1,4 +1,6 @@
+import type Parser from "tree-sitter";
 import type { SampledFile } from "./sample-parser";
+import { parseFiles } from "@infra/parsing/ast-utils";
 
 export interface SecretFinding {
   file: string;
@@ -13,7 +15,6 @@ const CREDENTIAL_PATTERNS: { kind: string; pattern: RegExp }[] = [
   { kind: "AWS Access Key", pattern: /AKIA[0-9A-Z]{16}/ },
   { kind: "JWT", pattern: /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/ },
   { kind: "PEM Private Key", pattern: /-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
-  { kind: "Generic API Key Assignment", pattern: /(api[_-]?key|secret|token|password)\s*[:=]\s*["'][A-Za-z0-9+/_-]{16,}["']/i },
 ];
 
 function shannonEntropy(value: string): number {
@@ -28,32 +29,53 @@ function shannonEntropy(value: string): number {
   return entropy;
 }
 
-// High-entropy quoted string literals (>=20 chars, entropy >= 4.0 bits/char)
-// are flagged as likely secrets even when they don't match a named format.
-const QUOTED_STRING = /["']([A-Za-z0-9+/=_-]{20,})["']/g;
+// High-entropy string literals (>=20 chars, entropy >= 4.0 bits/char) are
+// flagged as likely secrets even when they don't match a named format.
 const HIGH_ENTROPY_THRESHOLD = 4.0;
+const HIGH_ENTROPY_MIN_LENGTH = 20;
 
+const CREDENTIAL_NAME_PATTERN = /^(api[_-]?key|secret|token|password)$/i;
+
+// A string literal assigned to (or keyed by) a credential-shaped name, e.g.
+// `apiKey = "..."`, `{ password: "..." }`, `password="..."` — approximates
+// the old "Generic API Key Assignment" line regex using the AST's assignment/
+// property-key fields instead of matching name+value on one source line.
+function hasCredentialLikeName(stringNode: Parser.SyntaxNode): boolean {
+  const parent = stringNode.parent;
+  if (!parent) return false;
+  const candidates = [parent.childForFieldName("name"), parent.childForFieldName("left"), parent.childForFieldName("key")];
+  return candidates.some((c) => c && CREDENTIAL_NAME_PATTERN.test(c.text.replace(/["'`]/g, "")));
+}
+
+// Same regex/entropy detection as before, but scoped to AST string-literal
+// nodes (LanguageProfile.stringNodeTypes) instead of scanning raw source
+// lines — cuts false positives from matches inside comments or non-string
+// tokens, and works uniformly across JS/TS/Python/Java/Go string syntaxes.
 export function detectSecrets(files: SampledFile[]): SecretFinding[] {
+  const astFiles = parseFiles(files);
   const findings: SecretFinding[] = [];
 
-  for (const file of files) {
-    const lines = file.content.split("\n");
-    lines.forEach((line, idx) => {
+  for (const file of astFiles) {
+    for (const stringNode of file.root.descendantsOfType(file.profile.stringNodeTypes)) {
+      const text = stringNode.text;
+      const line = stringNode.startPosition.row + 1;
+      const snippet = text.trim().slice(0, 120);
+
       for (const { kind, pattern } of CREDENTIAL_PATTERNS) {
-        if (pattern.test(line)) {
-          findings.push({ file: file.path, line: idx + 1, kind, snippet: line.trim().slice(0, 120) });
+        if (pattern.test(text)) {
+          findings.push({ file: file.path, line, kind, snippet });
         }
       }
 
-      let match: RegExpExecArray | null;
-      QUOTED_STRING.lastIndex = 0;
-      while ((match = QUOTED_STRING.exec(line))) {
-        const candidate = match[1]!;
-        if (shannonEntropy(candidate) >= HIGH_ENTROPY_THRESHOLD) {
-          findings.push({ file: file.path, line: idx + 1, kind: "High-Entropy String", snippet: line.trim().slice(0, 120) });
-        }
+      if (hasCredentialLikeName(stringNode)) {
+        findings.push({ file: file.path, line, kind: "Generic API Key Assignment", snippet });
       }
-    });
+
+      const inner = text.slice(1, -1); // strip the surrounding quote characters
+      if (inner.length >= HIGH_ENTROPY_MIN_LENGTH && shannonEntropy(inner) >= HIGH_ENTROPY_THRESHOLD) {
+        findings.push({ file: file.path, line, kind: "High-Entropy String", snippet });
+      }
+    }
   }
 
   return findings;

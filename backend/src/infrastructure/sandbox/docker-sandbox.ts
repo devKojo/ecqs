@@ -175,12 +175,11 @@ export async function collectSourceSample(sourceUrl: string): Promise<SandboxRun
 }
 
 // Same clone-and-dump shape as SAMPLE_SCRIPT, but for static analysis rather
-// than an LLM prompt: full file contents (no 4000-byte truncation) so ESLint
-// doesn't produce spurious "Unexpected end of input" parse errors on files
-// cut off mid-statement. Bounded by file count and a per-file size cap
-// instead, and restricted to JS/TS/JSON (the only languages the static
-// extractors actually parse) plus package.json for the OSV.dev dependency
-// check.
+// than an LLM prompt: full file contents (no 4000-byte truncation) so the
+// tree-sitter extractors don't parse a statement cut off mid-way. Bounded by
+// file count and a per-file size cap instead, and restricted to the
+// languages the static extractors actually parse (JS/TS/Python/Java/Go) plus
+// package.json for the OSV.dev dependency check.
 const STATIC_SAMPLE_SCRIPT = `
 git clone --depth 1 --quiet "$SOURCE_URL" repo
 CLONE_STATUS=$?
@@ -190,7 +189,8 @@ if [ $CLONE_STATUS -ne 0 ]; then
 fi
 cd repo
 FILES=$(find . -type f \\
-  \\( -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' -o -name 'package.json' \\) \\
+  \\( -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' \\
+     -o -name '*.py' -o -name '*.java' -o -name '*.go' -o -name 'package.json' \\) \\
   -not -path './node_modules/*' -not -path './.git/*' -not -name '*.test.*' -not -name '*.spec.*' | sort | head -n 40)
 if [ -z "$FILES" ]; then
   echo NO_SAMPLEABLE_FILES
