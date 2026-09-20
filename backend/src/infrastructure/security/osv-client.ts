@@ -171,16 +171,23 @@ function extractSeverity(vuln: { database_specific?: { severity?: string }; seve
 interface OsvVulnDetail {
   id: string;
   summary?: string;
+  aliases?: string[];
   database_specific?: { severity?: string };
   severity?: { type: string; score: string }[];
+}
+
+interface VulnDetail {
+  summary: string;
+  severity: string;
+  aliases: string[];
 }
 
 // The batch endpoint only returns {id, modified} per vuln - no severity or
 // summary. Those live on the full vuln record, so fetch each unique ID
 // individually to fill them in. A failed lookup degrades to UNKNOWN/empty
 // for that one vuln rather than failing the whole dependency check.
-async function fetchVulnDetails(ids: string[]): Promise<Map<string, { summary: string; severity: string }>> {
-  const details = new Map<string, { summary: string; severity: string }>();
+async function fetchVulnDetails(ids: string[]): Promise<Map<string, VulnDetail>> {
+  const details = new Map<string, VulnDetail>();
   const uniqueIds = [...new Set(ids)].slice(0, MAX_DETAIL_LOOKUPS);
 
   await Promise.all(
@@ -191,7 +198,7 @@ async function fetchVulnDetails(ids: string[]): Promise<Map<string, { summary: s
         const response = await fetch(`${OSV_VULN_URL}${id}`, { signal: controller.signal });
         if (!response.ok) return;
         const vuln = (await response.json()) as OsvVulnDetail;
-        details.set(id, { summary: vuln.summary ?? "", severity: extractSeverity(vuln) });
+        details.set(id, { summary: vuln.summary ?? "", severity: extractSeverity(vuln), aliases: vuln.aliases ?? [] });
       } catch {
         // leave this id out of the map - callers fall back to UNKNOWN/empty
       } finally {
@@ -201,6 +208,50 @@ async function fetchVulnDetails(ids: string[]): Promise<Map<string, { summary: s
   );
 
   return details;
+}
+
+// OSV records the same underlying vulnerability under multiple database IDs
+// (e.g. a PYSEC-* Python advisory and its GHSA-* equivalent both showing up
+// in one querybatch response), linked via each record's `aliases` field.
+// Left undeduplicated, that looks like two findings for one bug - and the
+// non-GHSA alias frequently carries no severity of its own, showing up as
+// an "UNKNOWN"-severity duplicate right next to the real one. Groups vuln
+// IDs that alias each other (within this one package's vuln list) and keeps
+// a single representative per group: prefer one with real severity data,
+// and among those prefer a GHSA ID since GitHub's advisories are the most
+// consistently populated source OSV aggregates from.
+function dedupeAliasedVulns(vulnIds: string[], details: Map<string, VulnDetail>): string[] {
+  const idSet = new Set(vulnIds);
+  const parent = new Map(vulnIds.map((id) => [id, id]));
+  function find(id: string): string {
+    let root = id;
+    while (parent.get(root) !== root) root = parent.get(root)!;
+    return root;
+  }
+  function union(a: string, b: string) {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent.set(ra, rb);
+  }
+
+  for (const id of vulnIds) {
+    for (const alias of details.get(id)?.aliases ?? []) {
+      if (idSet.has(alias)) union(id, alias);
+    }
+  }
+
+  const groups = new Map<string, string[]>();
+  for (const id of vulnIds) {
+    const root = find(id);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root)!.push(id);
+  }
+
+  const pickBest = (candidates: string[]) => candidates.find((id) => id.startsWith("GHSA-")) ?? candidates[0]!;
+  return [...groups.values()].map((group) => {
+    const withSeverity = group.filter((id) => (details.get(id)?.severity ?? "UNKNOWN") !== "UNKNOWN");
+    return pickBest(withSeverity.length > 0 ? withSeverity : group);
+  });
 }
 
 // Batches every declared dependency to OSV.dev's free public API (no key
@@ -236,14 +287,15 @@ export async function checkDependencies(manifest: ManifestMatch): Promise<Depend
 
     return entries
       .map(({ name, version }, i) => {
-        const vulns = results[i]?.vulns ?? [];
+        const vulnIds = results[i]?.vulns?.map((v) => v.id) ?? [];
+        const dedupedIds = dedupeAliasedVulns(vulnIds, details);
         return {
           package: name,
           version,
           ecosystem: manifest.ecosystem,
-          vulnerabilities: vulns.map((v) => {
-            const detail = details.get(v.id);
-            return { id: v.id, summary: detail?.summary ?? "", severity: detail?.severity ?? "UNKNOWN" };
+          vulnerabilities: dedupedIds.map((id) => {
+            const detail = details.get(id);
+            return { id, summary: detail?.summary ?? "", severity: detail?.severity ?? "UNKNOWN" };
           }),
         };
       })

@@ -110,4 +110,62 @@ describe("checkDependencies", () => {
     const body = JSON.parse(batchCall![1]!.body!);
     expect(body.queries[0].package.ecosystem).toBe("PyPI");
   });
+
+  it("collapses alias IDs for the same underlying bug into one finding, preferring the GHSA copy's severity", async () => {
+    const vulnDetails: Record<string, unknown> = {
+      "GHSA-m2qf-hxjv-5gpq": {
+        id: "GHSA-m2qf-hxjv-5gpq",
+        summary: "Flask vulnerable to session cookie disclosure",
+        aliases: ["CVE-2023-30861", "PYSEC-2023-62"],
+        database_specific: { severity: "HIGH" },
+      },
+      "PYSEC-2023-62": {
+        id: "PYSEC-2023-62",
+        summary: "",
+        aliases: ["CVE-2023-30861", "GHSA-m2qf-hxjv-5gpq"],
+        // no severity field at all - mirrors the real OSV record
+      },
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("querybatch")) {
+        return { ok: true, json: async () => ({ results: [{ vulns: [{ id: "GHSA-m2qf-hxjv-5gpq" }, { id: "PYSEC-2023-62" }] }] }) };
+      }
+      const id = url.split("/").pop()!;
+      return { ok: true, json: async () => vulnDetails[id] };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await checkDependencies({ ecosystem: "PyPI", entries: [{ name: "flask", version: "2.0.1" }] });
+
+    expect(result).toEqual([
+      {
+        package: "flask",
+        version: "2.0.1",
+        ecosystem: "PyPI",
+        vulnerabilities: [
+          { id: "GHSA-m2qf-hxjv-5gpq", summary: "Flask vulnerable to session cookie disclosure", severity: "HIGH" },
+        ],
+      },
+    ]);
+  });
+
+  it("does not merge unrelated vulns that happen to share no alias", async () => {
+    const vulnDetails: Record<string, unknown> = {
+      "GHSA-aaaa": { id: "GHSA-aaaa", summary: "Bug one", database_specific: { severity: "HIGH" } },
+      "GHSA-bbbb": { id: "GHSA-bbbb", summary: "Bug two", database_specific: { severity: "LOW" } },
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("querybatch")) {
+        return { ok: true, json: async () => ({ results: [{ vulns: [{ id: "GHSA-aaaa" }, { id: "GHSA-bbbb" }] }] }) };
+      }
+      const id = url.split("/").pop()!;
+      return { ok: true, json: async () => vulnDetails[id] };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await checkDependencies({ ecosystem: "npm", entries: [{ name: "lodash", version: "4.17.15" }] });
+
+    expect(result[0]!.vulnerabilities).toHaveLength(2);
+    expect(result[0]!.vulnerabilities.map((v) => v.id).sort()).toEqual(["GHSA-aaaa", "GHSA-bbbb"]);
+  });
 });
