@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { detectManifest } from "./osv-client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { checkDependencies, detectManifest } from "./osv-client";
 
 describe("detectManifest", () => {
   it("detects an npm manifest via package.json filename", () => {
@@ -84,5 +84,30 @@ require (
 
   it("returns null for content that matches no known manifest format", () => {
     expect(detectManifest("function add(a, b) { return a + b; }")).toBeNull();
+  });
+});
+
+describe("checkDependencies", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("tags each result with the manifest's ecosystem", async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: { body?: string }) => {
+      if (url.includes("querybatch")) {
+        return { ok: true, json: async () => ({ results: [{ vulns: [{ id: "GHSA-abc" }] }] }) };
+      }
+      return { ok: true, json: async () => ({ id: "GHSA-abc", summary: "A ReDoS bug", database_specific: { severity: "MODERATE" } }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await checkDependencies({ ecosystem: "PyPI", entries: [{ name: "django", version: "3.2.0" }] });
+
+    expect(result).toEqual([
+      { package: "django", version: "3.2.0", ecosystem: "PyPI", vulnerabilities: [{ id: "GHSA-abc", summary: "A ReDoS bug", severity: "MODERATE" }] },
+    ]);
+    const batchCall = fetchMock.mock.calls.find(([url]) => url.includes("querybatch"));
+    const body = JSON.parse(batchCall![1]!.body!);
+    expect(body.queries[0].package.ecosystem).toBe("PyPI");
   });
 });

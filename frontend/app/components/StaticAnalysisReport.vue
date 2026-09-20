@@ -26,6 +26,7 @@ interface DependencyVulnerability {
 interface DependencyVulnerabilityResult {
   package: string;
   version: string;
+  ecosystem: string;
   vulnerabilities: DependencyVulnerability[];
 }
 interface EcqsBreakdownEntry {
@@ -110,7 +111,7 @@ const METRIC_METADATA: Record<string, { label: string; unit?: "%" | "count" }> =
 // OWASP/secret findings instead of a separate nested block.
 const dependencyVulnRows = computed(() =>
   props.result.security.dependencyVulnerabilities.flatMap((dep) =>
-    dep.vulnerabilities.map((v) => ({ package: dep.package, version: dep.version, ...v }))
+    dep.vulnerabilities.map((v) => ({ package: dep.package, version: dep.version, ecosystem: dep.ecosystem, ...v }))
   )
 );
 
@@ -475,7 +476,7 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
               </tr>
               <tr v-for="(v, i) in dependencyVulnRows" :key="`dep-vuln-${i}`" class="hover:bg-surface-container-highest/50 transition-colors">
                 <td class="p-3 pl-4 font-code-md text-code-md font-semibold text-primary">{{ v.package }}@{{ v.version }}</td>
-                <td class="p-3"><span class="px-2 py-0.5 rounded bg-surface-container font-code-sm text-[11px]">CVE</span></td>
+                <td class="p-3"><span class="px-2 py-0.5 rounded bg-surface-container font-code-sm text-[11px]">{{ v.ecosystem }}</span></td>
                 <td class="p-3 font-code-sm text-code-sm">
                   {{ v.id }}
                   <span class="block text-secondary text-[11px] font-body-sm">{{ v.summary }}</span>

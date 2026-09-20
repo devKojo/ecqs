@@ -10,17 +10,18 @@ export interface DependencyVulnerability {
   severity: string;
 }
 
-export interface DependencyVulnerabilityResult {
-  package: string;
-  version: string;
-  vulnerabilities: DependencyVulnerability[];
-}
-
 // The ecosystem names OSV.dev expects on a query - one per manifest format
 // this app recognises, covering every language the static/tree-sitter
 // signal extractors already parse (JS/TS via npm, Python via PyPI, Java via
 // Maven, Go via Go modules).
 export type ManifestEcosystem = "npm" | "PyPI" | "Maven" | "Go";
+
+export interface DependencyVulnerabilityResult {
+  package: string;
+  version: string;
+  ecosystem: ManifestEcosystem;
+  vulnerabilities: DependencyVulnerability[];
+}
 
 export interface ManifestEntry {
   name: string;
@@ -239,6 +240,7 @@ export async function checkDependencies(manifest: ManifestMatch): Promise<Depend
         return {
           package: name,
           version,
+          ecosystem: manifest.ecosystem,
           vulnerabilities: vulns.map((v) => {
             const detail = details.get(v.id);
             return { id: v.id, summary: detail?.summary ?? "", severity: detail?.severity ?? "UNKNOWN" };

@@ -46,6 +46,7 @@ interface OwaspFinding {
 interface DependencyVulnerability {
   package: string;
   version: string;
+  ecosystem: string;
   vulnerabilities: { id: string; summary: string; severity: string }[];
 }
 
@@ -319,7 +320,7 @@ const totalContributionString = computed(() => {
 // submission or a pasted snippet.
 const dependencyVulnRows = computed(() =>
   (security.value?.dependencyVulnerabilities ?? []).flatMap((dep) =>
-    dep.vulnerabilities.map((v) => ({ package: dep.package, version: dep.version, ...v }))
+    dep.vulnerabilities.map((v) => ({ package: dep.package, version: dep.version, ecosystem: dep.ecosystem, ...v }))
   )
 );
 
@@ -688,7 +689,7 @@ onMounted(() => {
                   <tbody class="divide-y divide-outline-variant text-on-surface">
                     <tr v-for="(v, i) in dependencyVulnRows" :key="i" class="hover:bg-surface-container-highest/50 transition-colors">
                       <td class="p-3 pl-4 font-code-md text-code-md font-semibold text-primary">{{ v.package }}@{{ v.version }}</td>
-                      <td class="p-3"><span class="px-2 py-0.5 rounded bg-surface-container font-code-sm text-[11px]">CVE</span></td>
+                      <td class="p-3"><span class="px-2 py-0.5 rounded bg-surface-container font-code-sm text-[11px]">{{ v.ecosystem }}</span></td>
                       <td class="p-3 font-code-sm text-code-sm">
                         {{ v.id }}
                         <span class="block text-secondary text-[11px] font-body-sm">{{ v.summary }}</span>

@@ -34,6 +34,7 @@ interface OwaspFinding {
 interface DependencyVulnerability {
   package: string;
   version: string;
+  ecosystem: string;
   vulnerabilities: { id: string; summary: string; severity: string }[];
 }
 
@@ -147,7 +148,7 @@ function securityFindingsRows(security: SecurityPayload | null) {
   const deps = (security?.dependencyVulnerabilities ?? []).flatMap((dep) =>
     dep.vulnerabilities.map((v) => ({
       location: `${dep.package}@${dep.version}`,
-      category: "CVE",
+      category: dep.ecosystem,
       finding: v.id,
       detail: v.summary,
       severity: v.severity,

@@ -83,7 +83,7 @@ describe("analyzeStatic ecqs report", () => {
 
   it("runs a dependency CVE check when the filename is package.json", async () => {
     vi.mocked(checkDependencies).mockResolvedValueOnce([
-      { package: "lodash", version: "4.17.15", vulnerabilities: [{ id: "GHSA-xxx", summary: "Prototype pollution", severity: "HIGH" }] },
+      { package: "lodash", version: "4.17.15", ecosystem: "npm", vulnerabilities: [{ id: "GHSA-xxx", summary: "Prototype pollution", severity: "HIGH" }] },
     ]);
     const pkgJson = JSON.stringify({ dependencies: { lodash: "4.17.15" } });
 
