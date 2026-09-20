@@ -746,7 +746,9 @@ onMounted(() => {
             <h3 class="font-headline-md text-headline-md text-on-surface">Dynamic Test Output</h3>
             <span class="text-code-xs font-code-xs text-on-surface-variant">exit {{ dynamicResult.exitCode }} · {{ dynamicResult.durationMs }}ms</span>
           </div>
-          <pre class="p-4 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low overflow-x-auto max-h-64 overflow-y-auto">{{ dynamicResult.output }}</pre>
+          <div class="p-4">
+            <ErrorTerminal :message="dynamicResult.output" label="Output" />
+          </div>
         </section>
       </div>
     </template>
