@@ -46,6 +46,7 @@ onMounted(async () => {
 
 <template>
   <div class="max-w-[1100px] mx-auto space-y-6">
+    <AppBreadcrumbs :items="[{ label: 'Dashboard', to: '/dashboard' }, { label: 'All Analyses' }]" />
     <h1 class="font-display-lg text-display-lg text-on-surface mb-2">All Analyses</h1>
 
     <div class="bg-surface-container border border-outline-variant rounded overflow-hidden">

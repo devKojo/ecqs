@@ -60,6 +60,7 @@ useHead({ title: computed(() => (project.value ? `${project.value.name} | ECQS` 
     <div v-if="loading" class="text-body-sm text-on-surface-variant">Loading…</div>
     <div v-else-if="notFound" class="text-body-sm text-error">Project not found.</div>
     <template v-else-if="project">
+      <AppBreadcrumbs :items="[{ label: 'Dashboard', to: '/dashboard' }, { label: 'Projects', to: '/projects' }, { label: project.name }]" />
       <div class="flex items-center justify-between">
         <div>
           <h1 class="font-display-lg text-display-lg text-on-surface mb-2">{{ project.name }}</h1>

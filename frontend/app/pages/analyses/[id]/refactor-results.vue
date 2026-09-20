@@ -12,6 +12,7 @@ interface RefactorPayload {
 
 interface AnalysisDetailDTO {
   id: string;
+  submissionId: string;
   results: { id: string; kind: string; payload: Record<string, unknown> }[];
 }
 
@@ -29,6 +30,15 @@ const refactors = computed(() => {
     .filter((r) => r.kind === "refactor")
     .map((r) => ({ id: r.id, ...(r.payload as unknown as RefactorPayload) }));
 });
+
+const submissionId = computed(() => analysis.value?.submissionId);
+const { projectId, projectName } = useProjectBreadcrumb(submissionId);
+const breadcrumbItems = computed(() => [
+  { label: "Dashboard", to: "/dashboard" },
+  ...(projectId.value && projectName.value ? [{ label: projectName.value, to: `/projects/${projectId.value}` }] : []),
+  { label: "Analysis Results", to: `/analyses/${analysisId}/results` },
+  { label: "Refactor Results" },
+]);
 
 async function load() {
   loading.value = true;
@@ -49,6 +59,7 @@ onMounted(load);
     <div v-if="loading" class="text-body-sm text-on-surface-variant">Loading…</div>
     <div v-else-if="notFound" class="text-body-sm text-error">Analysis not found.</div>
     <template v-else>
+      <AppBreadcrumbs :items="breadcrumbItems" />
       <div class="flex items-center justify-between">
         <div>
           <h1 class="font-display text-display text-on-surface">Refactor Results</h1>

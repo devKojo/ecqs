@@ -110,6 +110,7 @@ onMounted(load);
 
 <template>
   <div class="max-w-[900px] mx-auto space-y-6 pb-12">
+    <AppBreadcrumbs :items="[{ label: 'Dashboard', to: '/dashboard' }, { label: 'Weight Profiles' }]" />
     <div class="flex items-center justify-between">
       <div>
         <h1 class="font-display-lg text-display-lg text-on-surface mb-2">Weight Profiles</h1>

@@ -51,6 +51,7 @@ onUnmounted(() => {
   <div class="max-w-[700px] mx-auto space-y-6">
     <div v-if="notFound" class="text-body-sm text-error">Analysis not found.</div>
     <template v-else-if="analysis">
+      <AppBreadcrumbs :items="[{ label: 'Dashboard', to: '/dashboard' }, { label: 'Analysis Pipeline' }]" />
       <div>
         <h1 class="font-display-lg text-display-lg text-on-surface mb-2">Analysis Pipeline</h1>
         <p class="text-body-sm text-on-surface-variant">Tracking submission {{ analysis.submissionId }}</p>

@@ -154,6 +154,14 @@ const selectedProfileId = ref<string>("");
 const evaluating = ref(false);
 const evaluateError = ref("");
 
+const submissionId = computed(() => analysis.value?.submissionId);
+const { projectId, projectName } = useProjectBreadcrumb(submissionId);
+const breadcrumbItems = computed(() => [
+  { label: "Dashboard", to: "/dashboard" },
+  ...(projectId.value && projectName.value ? [{ label: projectName.value, to: `/projects/${projectId.value}` }] : []),
+  { label: "Analysis Results" },
+]);
+
 const aiReview = computed<AiReview | null>(() => {
   const r = analysis.value?.results.find((r) => r.kind === "ai");
   return (r?.payload as AiReview) ?? null;
@@ -347,6 +355,7 @@ onMounted(() => {
     <div v-if="loading" class="text-body-sm text-on-surface-variant">Loading…</div>
     <div v-else-if="notFound" class="text-body-sm text-error">Analysis not found.</div>
     <template v-else-if="analysis">
+      <AppBreadcrumbs :items="breadcrumbItems" />
       <div class="flex items-center justify-between">
         <div>
           <h1 class="font-display text-display text-on-surface">Analysis Results</h1>

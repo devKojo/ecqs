@@ -47,6 +47,7 @@ onMounted(load);
 
 <template>
   <div class="max-w-[1000px] mx-auto space-y-6">
+    <AppBreadcrumbs :items="[{ label: 'Dashboard', to: '/dashboard' }, { label: 'Projects' }]" />
     <div class="flex items-center justify-between">
       <div>
         <h1 class="font-display-lg text-display-lg text-on-surface mb-2">Projects</h1>

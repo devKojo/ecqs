@@ -48,6 +48,7 @@ onMounted(loadProjects);
 
 <template>
   <div class="max-w-[600px] mx-auto">
+    <AppBreadcrumbs :items="[{ label: 'Dashboard', to: '/dashboard' }, { label: 'New Analysis' }]" />
     <h1 class="font-display-lg text-display-lg text-on-surface mb-2">New Analysis</h1>
     <p class="text-body-sm text-on-surface-variant mb-6">Submit a public Git repository for static, dynamic, and AI-based code quality analysis.</p>
 

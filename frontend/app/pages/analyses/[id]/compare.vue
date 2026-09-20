@@ -37,6 +37,14 @@ const loading = ref(true);
 const notFound = ref(false);
 const current = ref<Side | null>(null);
 const previous = ref<Side | null>(null);
+const projectName = ref<string | null>(null);
+
+const breadcrumbItems = computed(() => [
+  { label: "Dashboard", to: "/dashboard" },
+  ...(current.value && projectName.value ? [{ label: projectName.value, to: `/projects/${current.value.submission.projectId}` }] : []),
+  { label: "Analysis Results", to: `/analyses/${analysisId}/results` },
+  { label: "Compare" },
+]);
 
 async function buildSide(submission: SubmissionDTO): Promise<Side> {
   let evaluation: EvaluationDTO | null = null;
@@ -64,6 +72,12 @@ async function load() {
     const analysis = await request<AnalysisDetailDTO>(`/analyses/${analysisId}`);
     const submission = await request<SubmissionDTO>(`/submissions/${analysis.submissionId}`);
     current.value = await buildSide(submission);
+    try {
+      const project = await request<{ name: string }>(`/projects/${submission.projectId}`);
+      projectName.value = project.name;
+    } catch {
+      projectName.value = null;
+    }
 
     const siblings = await request<SubmissionDTO[]>("/submissions", { query: { projectId: submission.projectId } });
     const sorted = siblings
@@ -96,6 +110,7 @@ onMounted(load);
     <div v-if="loading" class="text-body-sm text-on-surface-variant">Loading…</div>
     <div v-else-if="notFound" class="text-body-sm text-error">Analysis not found.</div>
     <template v-else-if="current">
+      <AppBreadcrumbs :items="breadcrumbItems" />
       <div>
         <h1 class="font-display-lg text-display-lg text-on-surface">Code Comparison Workspace</h1>
         <p class="text-on-surface-variant font-body-sm mt-1">Comparing this submission against the previous submission for the same project.</p>

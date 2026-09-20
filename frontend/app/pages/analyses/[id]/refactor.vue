@@ -4,6 +4,7 @@ useHead({ title: "AI-Powered Refactor Workspace | ECQS" });
 
 interface AnalysisDetailDTO {
   id: string;
+  submissionId: string;
   status: string;
   results: { id: string; kind: string; payload: Record<string, unknown> }[];
 }
@@ -38,6 +39,15 @@ const concerns = computed(() => {
   const r = analysis.value?.results.find((r) => r.kind === "ai");
   return ((r?.payload as AiReview)?.concerns ?? []) as string[];
 });
+
+const submissionId = computed(() => analysis.value?.submissionId);
+const { projectId, projectName } = useProjectBreadcrumb(submissionId);
+const breadcrumbItems = computed(() => [
+  { label: "Dashboard", to: "/dashboard" },
+  ...(projectId.value && projectName.value ? [{ label: projectName.value, to: `/projects/${projectId.value}` }] : []),
+  { label: "Analysis Results", to: `/analyses/${analysisId}/results` },
+  { label: "Refactor" },
+]);
 
 async function load() {
   loading.value = true;
@@ -76,6 +86,7 @@ onMounted(load);
     <div v-if="loading" class="text-body-sm text-on-surface-variant">Loading…</div>
     <div v-else-if="notFound" class="text-body-sm text-error">Analysis not found.</div>
     <template v-else>
+      <AppBreadcrumbs :items="breadcrumbItems" />
       <div class="flex items-center justify-between">
         <div>
           <h1 class="font-display-lg text-display-lg text-on-surface mb-2">AI-Powered Refactor Workspace</h1>

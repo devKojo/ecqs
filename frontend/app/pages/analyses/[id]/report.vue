@@ -18,6 +18,15 @@ const loading = ref(true);
 const generating = ref(false);
 const error = ref("");
 
+const submissionId = ref<string | undefined>();
+const { projectId, projectName } = useProjectBreadcrumb(submissionId);
+const breadcrumbItems = computed(() => [
+  { label: "Dashboard", to: "/dashboard" },
+  ...(projectId.value && projectName.value ? [{ label: projectName.value, to: `/projects/${projectId.value}` }] : []),
+  { label: "Analysis Results", to: `/analyses/${analysisId}/results` },
+  { label: "Diagnostic Report" },
+]);
+
 async function loadReport() {
   loading.value = true;
   try {
@@ -26,6 +35,15 @@ async function loadReport() {
     report.value = null;
   } finally {
     loading.value = false;
+  }
+}
+
+async function loadBreadcrumbContext() {
+  try {
+    const analysis = await request<{ submissionId: string }>(`/analyses/${analysisId}`);
+    submissionId.value = analysis.submissionId;
+  } catch {
+    // breadcrumb project link is a nice-to-have - not fetching it is not fatal
   }
 }
 
@@ -42,11 +60,15 @@ async function generateReport() {
   }
 }
 
-onMounted(loadReport);
+onMounted(() => {
+  loadReport();
+  loadBreadcrumbContext();
+});
 </script>
 
 <template>
   <div class="max-w-[700px] mx-auto space-y-6">
+    <AppBreadcrumbs :items="breadcrumbItems" />
     <div>
       <h1 class="font-display-lg text-display-lg text-on-surface mb-2">Diagnostic Report</h1>
       <p class="text-body-sm text-on-surface-variant">Exportable JSON artifact for analysis {{ analysisId }}</p>
