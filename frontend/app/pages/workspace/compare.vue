@@ -163,6 +163,20 @@ function onLanguageDetected(side: "A" | "B", language: string) {
   (side === "A" ? sourceA : sourceB).language = language;
 }
 
+function signalStats(side: "A" | "B"): { label: string; value: string }[] {
+  const s = staticResults[side]?.signals;
+  if (!s) return [];
+  return [
+    { label: "Avg. cyclomatic complexity", value: s.avgCyclomaticComplexity.toFixed(1) },
+    { label: "Max. cyclomatic complexity", value: s.maxCyclomaticComplexity.toFixed(1) },
+    { label: "Duplication", value: `${s.duplicationPercent.toFixed(0)}%` },
+    { label: "Avg. function length", value: `${s.avgFunctionLength.toFixed(1)} lines` },
+    { label: "Doc coverage", value: `${s.docCoveragePercent.toFixed(0)}%` },
+    { label: "Error-handling coverage", value: `${s.errorHandlingCoveragePercent.toFixed(0)}%` },
+    { label: "Logging coverage", value: `${s.loggingCoveragePercent.toFixed(0)}%` },
+  ];
+}
+
 async function runStaticAnalysis() {
   actionError.value = "";
   runningStatic.value = true;
@@ -412,16 +426,29 @@ async function runCompare() {
           <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant font-headline-md text-headline-md text-on-surface">
             Static Analysis — Source {{ side }}
           </div>
-          <div class="px-4 py-2 flex flex-wrap gap-x-4 gap-y-1 text-code-xs font-code-xs text-on-surface-variant border-b border-outline-variant bg-surface-container-low">
-            <span>complexity {{ staticResults[side]!.signals.avgCyclomaticComplexity.toFixed(1) }}</span>
-            <span>duplication {{ staticResults[side]!.signals.duplicationPercent.toFixed(0) }}%</span>
-            <span>doc coverage {{ staticResults[side]!.signals.docCoveragePercent.toFixed(0) }}%</span>
-            <span>error handling {{ staticResults[side]!.signals.errorHandlingCoveragePercent.toFixed(0) }}%</span>
+          <div class="border-b border-outline-variant">
+            <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">
+              Signals (tree-sitter)
+            </div>
+            <dl class="px-4 py-2 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-body-sm">
+              <div v-for="stat in signalStats(side)" :key="stat.label">
+                <dt class="text-code-xs font-code-xs text-on-surface-variant">{{ stat.label }}</dt>
+                <dd class="text-on-surface font-medium">{{ stat.value }}</dd>
+              </div>
+            </dl>
           </div>
 
-          <div v-if="staticResults[side]!.security.owaspFindings.length > 0 || staticResults[side]!.security.secrets.length > 0" class="border-b border-outline-variant">
-            <div class="px-4 py-1.5 bg-error-container/40 text-label-caps font-label-caps text-error uppercase tracking-wider">Security</div>
-            <ul class="divide-y divide-outline-variant">
+          <div class="border-b border-outline-variant">
+            <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">
+              Security (OWASP + secrets)
+            </div>
+            <div
+              v-if="staticResults[side]!.security.owaspFindings.length === 0 && staticResults[side]!.security.secrets.length === 0"
+              class="px-4 py-2 text-body-sm text-on-surface-variant"
+            >
+              No OWASP patterns or secrets detected.
+            </div>
+            <ul v-else class="divide-y divide-outline-variant">
               <li v-for="(f, i) in staticResults[side]!.security.owaspFindings" :key="`owasp-${i}`" class="px-4 py-2 text-body-sm flex gap-3">
                 <span class="font-code-xs font-code-xs text-on-surface-variant w-12 shrink-0">L{{ f.line }}</span>
                 <span class="font-bold text-error text-[10px] w-20 shrink-0">{{ f.cweId }}</span>
@@ -438,6 +465,9 @@ async function runCompare() {
             </ul>
           </div>
 
+          <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider border-b border-outline-variant">
+            ESLint Findings
+          </div>
           <div v-if="!staticResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
             ESLint findings are not available for this language (tree-sitter signals above still apply).
           </div>
