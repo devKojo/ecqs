@@ -10,6 +10,7 @@ const codeSchema = z.string().min(1).max(MAX_CODE_LENGTH);
 export const staticAnalysisSchema = z.object({
   code: codeSchema,
   language: z.string().min(1),
+  filename: z.string().min(1).optional(),
 });
 
 export const dynamicAnalysisSchema = z.object({

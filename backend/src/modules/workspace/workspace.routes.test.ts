@@ -44,7 +44,7 @@ describe("workspace routes", () => {
     const result = {
       supported: true,
       findings: [],
-      security: { owaspFindings: [], secrets: [] },
+      security: { owaspFindings: [], secrets: [], dependencyVulnerabilities: [] },
       signals: {
         avgCyclomaticComplexity: 0,
         maxCyclomaticComplexity: 0,
@@ -67,7 +67,7 @@ describe("workspace routes", () => {
         breakdown: {},
       },
     };
-    vi.mocked(workspaceService.analyzeStatic).mockReturnValue(result);
+    vi.mocked(workspaceService.analyzeStatic).mockResolvedValue(result);
 
     const res = await request(buildApp()).post("/api/workspace/static-analysis").send({ code: "let x=1;", language: "javascript" });
     expect(res.status).toBe(200);

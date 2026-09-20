@@ -29,6 +29,16 @@ interface SecretFinding {
   kind: string;
   snippet: string;
 }
+interface DependencyVulnerability {
+  id: string;
+  summary: string;
+  severity: string;
+}
+interface DependencyVulnerabilityResult {
+  package: string;
+  version: string;
+  vulnerabilities: DependencyVulnerability[];
+}
 interface EcqsBreakdownEntry {
   value: number;
   weight: number;
@@ -48,6 +58,7 @@ interface StaticResult {
   security: {
     owaspFindings: OwaspFinding[];
     secrets: SecretFinding[];
+    dependencyVulnerabilities: DependencyVulnerabilityResult[];
   };
   signals: {
     avgCyclomaticComplexity: number;
@@ -316,7 +327,7 @@ async function runStaticAnalysis() {
       jobs.push(
         request<StaticResult>("/workspace/static-analysis", {
           method: "POST",
-          body: { code: sourceA.code, language: sourceA.language ?? "plaintext" },
+          body: { code: sourceA.code, language: sourceA.language ?? "plaintext", filename: sourceA.filename },
         }).then((r) => {
           staticResults.A = r;
         })
@@ -326,7 +337,7 @@ async function runStaticAnalysis() {
       jobs.push(
         request<StaticResult>("/workspace/static-analysis", {
           method: "POST",
-          body: { code: sourceB.code, language: sourceB.language ?? "plaintext" },
+          body: { code: sourceB.code, language: sourceB.language ?? "plaintext", filename: sourceB.filename },
         }).then((r) => {
           staticResults.B = r;
         })

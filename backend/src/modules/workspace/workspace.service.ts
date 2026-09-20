@@ -3,6 +3,7 @@ import { runStaticAnalysis, type StaticAnalysisResult } from "@infra/static-anal
 import { isSnippetLanguageSupported, runSnippet, supportedSnippetLanguages } from "@infra/sandbox/docker-sandbox";
 import { compareSnippets, refactorSnippet, type SnippetComparison, type SnippetRefactorSuggestion } from "@infra/ai/code-review-chain";
 import { scanOwaspPatterns, type OwaspFinding } from "@infra/security/owasp-patterns";
+import { checkDependencies, type DependencyVulnerabilityResult } from "@infra/security/osv-client";
 import { detectSecrets, type SecretFinding } from "@infra/signals/security-signals";
 import { computeCyclomaticComplexity } from "@infra/signals/complexity-signals";
 import { computeMaintainabilitySignal } from "@infra/signals/maintainability-signals";
@@ -36,6 +37,19 @@ const EXTENSION_FOR_LANGUAGE: Record<string, string> = {
 function toSampledFile(code: string, language: string): SampledFile {
   const ext = EXTENSION_FOR_LANGUAGE[language.toLowerCase()] ?? "txt";
   return { path: `snippet.${ext}`, content: code };
+}
+
+function isPackageJson(filename: string | undefined): boolean {
+  return filename === "package.json" || (filename?.endsWith("/package.json") ?? false);
+}
+
+// Mirrors static.worker.ts's severityBucket - kept as a local copy since
+// that one isn't exported and the two pipelines don't share a module today.
+function severityBucket(severity: string): "critical" | "high" | "medium" {
+  const s = severity.toUpperCase();
+  if (s.includes("CRIT")) return "critical";
+  if (s.includes("HIGH")) return "high";
+  return "medium";
 }
 
 export interface EcqsBreakdownEntry {
@@ -74,6 +88,7 @@ export interface StaticAnalysisWithSignalsResult extends StaticAnalysisResult {
   security: {
     owaspFindings: OwaspFinding[];
     secrets: SecretFinding[];
+    dependencyVulnerabilities: DependencyVulnerabilityResult[];
   };
   signals: {
     avgCyclomaticComplexity: number;
@@ -126,6 +141,9 @@ const ECQS_METRIC_DESCRIPTIONS: Record<string, string> = {
   owaspFindingsCount: "Count of structural matches against common OWASP Top 10 vulnerability patterns.",
   godClassCandidates: "Count of classes exceeding 500 lines and 20 methods.",
   circularDependencyCount: "Count of circular import clusters detected in the sample.",
+  dependencyVulnCriticalCount: "Count of declared dependencies with a known critical-severity CVE (via OSV.dev).",
+  dependencyVulnHighCount: "Count of declared dependencies with a known high-severity CVE (via OSV.dev).",
+  dependencyVulnMediumCount: "Count of declared dependencies with a known medium/moderate-severity CVE (via OSV.dev).",
 };
 
 // No interpretation/grading text exists anywhere else in the codebase for a
@@ -148,6 +166,7 @@ function buildEcqsReport(
   signals: StaticAnalysisWithSignalsResult["signals"],
   security: StaticAnalysisWithSignalsResult["security"],
   architecture: { godClassCandidates: number; circularDependencyCount: number },
+  severityCounts: { critical: number; high: number; medium: number },
   totalLoc: number
 ): EcqsReport {
   const metrics: RawMetric[] = [
@@ -159,6 +178,9 @@ function buildEcqsReport(
     { name: "docCoveragePercent", value: signals.docCoveragePercent },
     { name: "secretsFound", value: security.secrets.length },
     { name: "owaspFindingsCount", value: security.owaspFindings.length },
+    { name: "dependencyVulnCriticalCount", value: severityCounts.critical },
+    { name: "dependencyVulnHighCount", value: severityCounts.high },
+    { name: "dependencyVulnMediumCount", value: severityCounts.medium },
   ];
 
   const componentScores = computeComponentScores(metrics);
@@ -206,7 +228,12 @@ function buildEcqsReport(
 // the same tree-sitter-based signal/OWASP-pattern extractors the full repo
 // submission pipeline uses (static.worker.ts), scoped to this one snippet,
 // so the workspace's "Static Analysis" panel isn't limited to ESLint output.
-export function analyzeStatic(code: string, language: string): StaticAnalysisWithSignalsResult {
+// When the pasted/uploaded snippet's filename is package.json, this also
+// runs the same OSV.dev dependency-CVE check the full repo submission
+// pipeline runs (static.worker.ts) - so pasting a manifest into the
+// workspace surfaces known-vulnerable dependencies too, not just OWASP
+// pattern/secret findings.
+export async function analyzeStatic(code: string, language: string, filename?: string): Promise<StaticAnalysisWithSignalsResult> {
   const eslintResult = runStaticAnalysis(code, language);
   const files = [toSampledFile(code, language)];
 
@@ -216,9 +243,16 @@ export function analyzeStatic(code: string, language: string): StaticAnalysisWit
   const reliability = computeReliabilitySignal(files);
   const architecture = computeArchitectureSignal(files);
 
+  const dependencyVulnerabilities = isPackageJson(filename) ? await checkDependencies(code) : [];
+  const severityCounts = { critical: 0, high: 0, medium: 0 };
+  for (const dep of dependencyVulnerabilities) {
+    for (const vuln of dep.vulnerabilities) severityCounts[severityBucket(vuln.severity)] += 1;
+  }
+
   const security = {
     owaspFindings: scanOwaspPatterns(files),
     secrets: detectSecrets(files),
+    dependencyVulnerabilities,
   };
   const signals = {
     avgCyclomaticComplexity: complexity.avgCyclomaticComplexity,
@@ -240,6 +274,7 @@ export function analyzeStatic(code: string, language: string): StaticAnalysisWit
       signals,
       security,
       { godClassCandidates: architecture.godClassCandidates, circularDependencyCount: architecture.circularDependencyCount },
+      severityCounts,
       totalLoc
     ),
   };

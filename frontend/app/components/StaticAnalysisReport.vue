@@ -18,6 +18,16 @@ interface SecretFinding {
   kind: string;
   snippet: string;
 }
+interface DependencyVulnerability {
+  id: string;
+  summary: string;
+  severity: string;
+}
+interface DependencyVulnerabilityResult {
+  package: string;
+  version: string;
+  vulnerabilities: DependencyVulnerability[];
+}
 interface EcqsBreakdownEntry {
   value: number;
   weight: number;
@@ -37,6 +47,7 @@ export interface StaticResult {
   security: {
     owaspFindings: OwaspFinding[];
     secrets: SecretFinding[];
+    dependencyVulnerabilities: DependencyVulnerabilityResult[];
   };
   signals: {
     avgCyclomaticComplexity: number;
@@ -89,7 +100,26 @@ const METRIC_METADATA: Record<string, { label: string; unit?: "%" | "count" }> =
   owaspFindingsCount: { label: "OWASP Pattern Findings", unit: "count" },
   godClassCandidates: { label: "God Class Candidates", unit: "count" },
   circularDependencyCount: { label: "Circular Dependencies", unit: "count" },
+  dependencyVulnCriticalCount: { label: "Critical Dependency CVEs", unit: "count" },
+  dependencyVulnHighCount: { label: "High Dependency CVEs", unit: "count" },
+  dependencyVulnMediumCount: { label: "Medium Dependency CVEs", unit: "count" },
 };
+
+// Flattens each vulnerable dependency's advisories into one row per
+// (package, advisory) pair, so the security table can list them alongside
+// OWASP/secret findings instead of a separate nested block.
+const dependencyVulnRows = computed(() =>
+  props.result.security.dependencyVulnerabilities.flatMap((dep) =>
+    dep.vulnerabilities.map((v) => ({ package: dep.package, version: dep.version, ...v }))
+  )
+);
+
+function severityBadgeClass(severity: string) {
+  const s = severity.toUpperCase();
+  if (s.includes("CRIT") || s.includes("HIGH")) return "bg-error text-on-error";
+  if (s.includes("MED") || s.includes("MOD")) return "bg-tertiary text-on-tertiary";
+  return "bg-surface-container text-secondary";
+}
 
 function humanizeMetricName(name: string): string {
   return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
@@ -398,12 +428,15 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
       <span class="material-symbols-outlined text-[16px]">{{ sectionOpen.security ? "expand_less" : "expand_more" }}</span>
     </button>
     <template v-if="sectionOpen.security">
-      <div v-if="result.security.owaspFindings.length === 0 && result.security.secrets.length === 0" class="flex flex-col items-center justify-center py-8 px-4 text-center">
+      <div
+        v-if="result.security.owaspFindings.length === 0 && result.security.secrets.length === 0 && dependencyVulnRows.length === 0"
+        class="flex flex-col items-center justify-center py-8 px-4 text-center"
+      >
         <div class="w-12 h-12 rounded-full bg-secondary-container flex items-center justify-center mb-2">
           <span class="material-symbols-outlined text-[24px] text-primary">check_circle</span>
         </div>
-        <h4 class="font-headline-md text-[15px] font-bold text-on-surface">No OWASP Patterns or Secrets Detected</h4>
-        <p class="font-body-sm text-body-sm text-secondary mt-1">This snippet contains no matched injection sinks or high-entropy credential strings.</p>
+        <h4 class="font-headline-md text-[15px] font-bold text-on-surface">No OWASP Patterns, Secrets, or Dependency CVEs Detected</h4>
+        <p class="font-body-sm text-body-sm text-secondary mt-1">This snippet contains no matched injection sinks, high-entropy credential strings, or known-vulnerable dependencies.</p>
       </div>
       <div v-else class="p-4 flex flex-col gap-3">
         <div class="bg-error-container/30 p-3 rounded-xl flex items-center gap-3">
@@ -411,7 +444,7 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
             <span class="material-symbols-outlined text-[20px]">key_off</span>
           </div>
           <p class="font-body-sm text-body-sm text-on-surface">
-            <strong>{{ result.security.owaspFindings.length + result.security.secrets.length }} security finding(s)</strong> identified — review and remediate before merging.
+            <strong>{{ result.security.owaspFindings.length + result.security.secrets.length + dependencyVulnRows.length }} security finding(s)</strong> identified — review and remediate before merging.
           </p>
         </div>
         <div class="overflow-x-auto rounded-xl bg-surface-container-low">
@@ -439,6 +472,15 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
                 <td class="p-3"><span class="px-2 py-0.5 rounded bg-surface-container font-code-sm text-[11px]">Secret</span></td>
                 <td class="p-3 font-code-sm text-code-sm">{{ f.kind }}</td>
                 <td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-error text-on-error">Critical</span></td>
+              </tr>
+              <tr v-for="(v, i) in dependencyVulnRows" :key="`dep-vuln-${i}`" class="hover:bg-surface-container-highest/50 transition-colors">
+                <td class="p-3 pl-4 font-code-md text-code-md font-semibold text-primary">{{ v.package }}@{{ v.version }}</td>
+                <td class="p-3"><span class="px-2 py-0.5 rounded bg-surface-container font-code-sm text-[11px]">CVE</span></td>
+                <td class="p-3 font-code-sm text-code-sm">
+                  {{ v.id }}
+                  <span class="block text-secondary text-[11px] font-body-sm">{{ v.summary }}</span>
+                </td>
+                <td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase" :class="severityBadgeClass(v.severity)">{{ v.severity }}</span></td>
               </tr>
             </tbody>
           </table>

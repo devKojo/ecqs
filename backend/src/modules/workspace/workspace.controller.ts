@@ -27,10 +27,10 @@ export async function fetchSourceHandler(req: Request, res: Response, next: Next
   }
 }
 
-export function staticAnalysisHandler(req: Request, res: Response, next: NextFunction) {
+export async function staticAnalysisHandler(req: Request, res: Response, next: NextFunction) {
   try {
     const input = staticAnalysisSchema.parse(req.body);
-    res.json(analyzeStatic(input.code, input.language));
+    res.json(await analyzeStatic(input.code, input.language, input.filename));
   } catch (err) {
     next(err);
   }
