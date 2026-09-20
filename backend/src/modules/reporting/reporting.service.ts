@@ -49,6 +49,14 @@ export async function generateReport(analysisId: string): Promise<ReportDTO> {
 
   const metrics = await prisma.metric.findMany({ where: { analysisId } });
 
+  // The metrics above only carry aggregate counts (e.g.
+  // dependencyVulnHighCount) - the actual OWASP/secret/dependency-CVE
+  // findings live on the static AnalysisResult's payload. Pull them in too
+  // so the exported report is consistent with what the Analysis Results,
+  // Workspace, and Submission Comparison pages already show.
+  const staticResult = await prisma.analysisResult.findFirst({ where: { analysisId, kind: "static" } });
+  const security = (staticResult?.payload as { security?: unknown } | undefined)?.security ?? null;
+
   const reportId = randomUUID();
   const s3Key = `reports/${analysisId}/${reportId}.json`;
   const payload = JSON.stringify(
@@ -58,6 +66,7 @@ export async function generateReport(analysisId: string): Promise<ReportDTO> {
       score: score.score,
       breakdown: score.breakdown,
       metrics: metrics.map((m) => ({ name: m.name, value: m.value })),
+      security,
       generatedAt: new Date().toISOString(),
     },
     null,
