@@ -313,11 +313,21 @@ const totalContributionString = computed(() => {
   return COMPONENT_ROWS.map((c) => (evaluation.value!.breakdown[c.key]?.contribution ?? 0).toFixed(1)).join(" + ");
 });
 
-function severityColor(severity: string) {
-  const s = severity.toLowerCase();
-  if (s === "critical" || s === "high") return "text-error";
-  if (s === "medium" || s === "moderate") return "text-tertiary";
-  return "text-on-surface-variant";
+// Flattens each vulnerable dependency's advisories into one row per
+// (package, advisory) pair, matching StaticAnalysisReport.vue's workspace
+// table so a dependency CVE reads the same whether it came from a full
+// submission or a pasted snippet.
+const dependencyVulnRows = computed(() =>
+  (security.value?.dependencyVulnerabilities ?? []).flatMap((dep) =>
+    dep.vulnerabilities.map((v) => ({ package: dep.package, version: dep.version, ...v }))
+  )
+);
+
+function severityBadgeClass(severity: string) {
+  const s = severity.toUpperCase();
+  if (s.includes("CRIT") || s.includes("HIGH")) return "bg-error text-on-error";
+  if (s.includes("MED") || s.includes("MOD")) return "bg-tertiary text-on-tertiary";
+  return "bg-surface-container text-secondary";
 }
 
 async function load() {
@@ -665,19 +675,35 @@ onMounted(() => {
             </div>
             <div>
               <h4 class="text-label-caps font-label-caps text-error uppercase mb-2">Dependency Vulnerabilities</h4>
-              <template v-if="security.dependencyVulnerabilities?.length">
-                <div v-for="(d, i) in security.dependencyVulnerabilities" :key="i" class="mb-3">
-                  <p class="text-body-sm font-medium text-on-surface">{{ d.package }}@{{ d.version }}</p>
-                  <ul class="ml-4 list-disc">
-                    <li v-for="v in d.vulnerabilities" :key="v.id" class="text-body-sm text-on-surface-variant">
-                      <span :class="severityColor(v.severity)" class="font-medium uppercase text-[10px] mr-2">{{ v.severity }}</span>{{ v.id }} — {{ v.summary }}
-                    </li>
-                  </ul>
+              <div v-if="dependencyVulnRows.length" class="overflow-x-auto rounded-xl bg-surface-container-low">
+                <table class="w-full text-left border-collapse font-body-sm text-body-sm">
+                  <thead>
+                    <tr class="bg-surface-container text-secondary font-label-caps text-label-caps uppercase tracking-wider">
+                      <th class="p-3 pl-4">Location</th>
+                      <th class="p-3">Category</th>
+                      <th class="p-3">Finding</th>
+                      <th class="p-3 pr-4">Severity</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-outline-variant text-on-surface">
+                    <tr v-for="(v, i) in dependencyVulnRows" :key="i" class="hover:bg-surface-container-highest/50 transition-colors">
+                      <td class="p-3 pl-4 font-code-md text-code-md font-semibold text-primary">{{ v.package }}@{{ v.version }}</td>
+                      <td class="p-3"><span class="px-2 py-0.5 rounded bg-surface-container font-code-sm text-[11px]">CVE</span></td>
+                      <td class="p-3 font-code-sm text-code-sm">
+                        {{ v.id }}
+                        <span class="block text-secondary text-[11px] font-body-sm">{{ v.summary }}</span>
+                      </td>
+                      <td class="p-3 pr-4"><span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase" :class="severityBadgeClass(v.severity)">{{ v.severity }}</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div v-else class="flex flex-col items-center justify-center py-6 text-center">
+                <div class="w-10 h-10 rounded-full bg-secondary-container flex items-center justify-center mb-1.5">
+                  <span class="material-symbols-outlined text-[20px] text-primary">check_circle</span>
                 </div>
-              </template>
-              <p v-else class="text-body-sm text-on-surface-variant flex items-center gap-2">
-                <span class="material-symbols-outlined text-[16px] text-primary">check_circle</span>No known dependency CVEs found via OSV.dev.
-              </p>
+                <p class="text-body-sm text-on-surface-variant">No known dependency CVEs found via OSV.dev.</p>
+              </div>
             </div>
           </div>
         </section>
