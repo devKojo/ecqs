@@ -20,10 +20,22 @@ describe("analyzeStatic ecqs report", () => {
     const result = analyzeStatic(code, "javascript");
 
     expect(result.ecqs.score).toBeGreaterThan(70);
+    expect(result.ecqs.interpretation).toBeTruthy();
     for (const key of COMPONENT_KEYS) {
       expect(result.ecqs.breakdown[key]).toBeDefined();
       expect(result.ecqs.breakdown[key]!.interpretation).toBeTruthy();
     }
+  });
+
+  it("includes methodology metadata describing the score", () => {
+    const result = analyzeStatic("function add(a, b) { return a + b; }", "javascript");
+    expect(result.ecqs.methodology.description).toBeTruthy();
+    expect(result.ecqs.methodology.benchmarks.length).toBe(4);
+    for (const key of COMPONENT_KEYS) {
+      expect(result.ecqs.methodology.weights[key]).toBeGreaterThan(0);
+      expect(result.ecqs.methodology.componentDescriptions[key]).toBeTruthy();
+    }
+    expect(result.ecqs.methodology.metricDescriptions.avgCyclomaticComplexity).toBeTruthy();
   });
 
   it("scores security lower when secrets and OWASP patterns are present", () => {

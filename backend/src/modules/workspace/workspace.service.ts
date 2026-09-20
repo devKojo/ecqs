@@ -45,10 +45,30 @@ export interface EcqsBreakdownEntry {
   interpretation: string;
 }
 
+export interface EcqsMethodology {
+  description: string;
+  weights: Record<string, number>;
+  benchmarks: readonly { min: number; label: string }[];
+  componentDescriptions: Record<string, string>;
+  metricDescriptions: Record<string, string>;
+}
+
 export interface EcqsReport {
   score: number;
+  interpretation: string;
+  methodology: EcqsMethodology;
   breakdown: Record<string, EcqsBreakdownEntry>;
 }
+
+// The score-interpretation benchmark thresholds, returned on every report so
+// the frontend can render the same "benchmarks used" table in its report
+// methodology section instead of hardcoding a second copy of these numbers.
+const ECQS_SCORE_BENCHMARKS = [
+  { min: 85, label: "Excellent" },
+  { min: 70, label: "Good" },
+  { min: 50, label: "Fair" },
+  { min: 0, label: "Needs Attention" },
+] as const;
 
 export interface StaticAnalysisWithSignalsResult extends StaticAnalysisResult {
   security: {
@@ -82,13 +102,36 @@ const COMPONENT_WEIGHT_KEY: Record<string, keyof typeof BALANCED_DEFAULT_WEIGHTS
   performance: "ps",
 };
 
+// Human-readable description of what each ECQS component and raw metric
+// measures — surfaced in the workspace report's methodology section so a
+// reader can see not just the numbers but what they mean and how they're
+// weighted into the final score.
+const ECQS_COMPONENT_DESCRIPTIONS: Record<string, string> = {
+  maintainability: "How easy the code is to read, change, and extend safely — lint hygiene, duplication, and function size.",
+  architecturalIntegrity: "Structural health of the codebase — god classes and circular dependencies, penalised from a starting score of 100.",
+  security: "Presence of hardcoded secrets and OWASP-pattern vulnerabilities (SQL injection, XSS, path traversal, etc.).",
+  testing: "How well the code is exercised by tests — neutral (70) for a single snippet with no test suite to measure.",
+  documentation: "Coverage of doc comments (JSDoc, docstrings) on functions and classes.",
+  performance: "Cyclomatic complexity of functions — how many independent paths through the code a reader/tester must consider.",
+};
+
+const ECQS_METRIC_DESCRIPTIONS: Record<string, string> = {
+  eslintErrorDensity: "ESLint errors per 100 lines of code.",
+  eslintWarningDensity: "ESLint warnings per 100 lines of code.",
+  duplicationPercent: "Percentage of token-shingles that recur elsewhere in the sample (near-duplicate code).",
+  avgFunctionLength: "Average number of lines per function.",
+  avgCyclomaticComplexity: "Average number of decision points (branches, logical operators) per function, plus 1.",
+  docCoveragePercent: "Percentage of functions/classes with a leading doc comment or docstring.",
+  secretsFound: "Count of likely hardcoded credentials (named patterns or high-entropy strings).",
+  owaspFindingsCount: "Count of structural matches against common OWASP Top 10 vulnerability patterns.",
+  godClassCandidates: "Count of classes exceeding 500 lines and 20 methods.",
+  circularDependencyCount: "Count of circular import clusters detected in the sample.",
+};
+
 // No interpretation/grading text exists anywhere else in the codebase for a
 // 0-100 score — this bucketing is new and only defined once, here.
 function interpret(score: number): string {
-  if (score >= 85) return "Excellent";
-  if (score >= 70) return "Good";
-  if (score >= 50) return "Fair";
-  return "Needs Attention";
+  return ECQS_SCORE_BENCHMARKS.find((b) => score >= b.min)!.label;
 }
 
 function countDensity(findings: StaticFinding[], severity: "error" | "warning", totalLoc: number): number {
@@ -141,7 +184,22 @@ function buildEcqsReport(
     breakdown[name] = { value, weight: 1, contribution: value, interpretation: value === 0 ? "Good" : "Needs Attention" };
   }
 
-  return { score, breakdown };
+  const weights = Object.fromEntries(Object.entries(COMPONENT_WEIGHT_KEY).map(([component, key]) => [component, BALANCED_DEFAULT_WEIGHTS[key]]));
+
+  return {
+    score,
+    interpretation: interpret(score),
+    methodology: {
+      description:
+        "ECQS (Enterprise Code Quality Score) is a weighted composite of 6 dimensions, each normalised to a 0-100 scale " +
+        "where higher is better. The final score is the sum of each dimension's score multiplied by its weight below.",
+      weights,
+      benchmarks: ECQS_SCORE_BENCHMARKS,
+      componentDescriptions: ECQS_COMPONENT_DESCRIPTIONS,
+      metricDescriptions: ECQS_METRIC_DESCRIPTIONS,
+    },
+    breakdown,
+  };
 }
 
 // ESLint (JS/TS-only, `findings`) stays exactly as before; this now also runs

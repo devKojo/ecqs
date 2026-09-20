@@ -35,6 +35,13 @@ interface EcqsBreakdownEntry {
   contribution: number;
   interpretation: string;
 }
+interface EcqsMethodology {
+  description: string;
+  weights: Record<string, number>;
+  benchmarks: { min: number; label: string }[];
+  componentDescriptions: Record<string, string>;
+  metricDescriptions: Record<string, string>;
+}
 interface StaticResult {
   supported: boolean;
   findings: StaticFinding[];
@@ -53,6 +60,8 @@ interface StaticResult {
   };
   ecqs: {
     score: number;
+    interpretation: string;
+    methodology: EcqsMethodology;
     breakdown: Record<string, EcqsBreakdownEntry>;
   };
 }
@@ -225,6 +234,18 @@ function formatMetricValue(name: string, value: number): string {
   return meta?.unit === "%" ? `${formatted}%` : formatted;
 }
 
+// Backend sends benchmarks ordered highest-to-lowest ({min:85,...},
+// {min:70,...}, ...) with no explicit upper bound — derive one from the
+// previous (higher) tier's min so the table reads as a real range instead of
+// every row ending in "100".
+function benchmarkRanges(side: "A" | "B") {
+  const benchmarks = staticResults[side]?.ecqs.methodology.benchmarks ?? [];
+  return benchmarks.map((b, i) => ({
+    label: b.label,
+    range: i === 0 ? `${b.min}+` : `${b.min} – ${(benchmarks[i - 1]!.min - 0.1).toFixed(1)}`,
+  }));
+}
+
 function componentRows(side: "A" | "B") {
   const breakdown = staticResults[side]?.ecqs.breakdown;
   if (!breakdown) return [];
@@ -244,21 +265,24 @@ function metricRows(side: "A" | "B") {
     }));
 }
 
-function scoreColor(score: number) {
-  if (score >= 75) return "text-primary";
-  if (score >= 50) return "text-tertiary";
-  return "text-error";
-}
-
+// Colors the score/interpretation consistently with the same 4-tier
+// benchmark the backend uses to derive the "interpretation" string
+// (workspace.service.ts's ECQS_SCORE_BENCHMARKS) — one color scale, driven
+// by the same thresholds, instead of a separate hardcoded numeric cutoff.
 function interpretationColor(interpretation: string) {
-  if (interpretation === "Excellent" || interpretation === "Good") return "text-primary";
+  if (interpretation === "Excellent") return "text-primary";
+  if (interpretation === "Good") return "text-primary";
   if (interpretation === "Fair") return "text-tertiary";
   return "text-error";
 }
 
-const showBreakdown = reactive<{ A: boolean; B: boolean }>({ A: false, B: false });
-function toggleBreakdown(side: "A" | "B") {
-  showBreakdown[side] = !showBreakdown[side];
+type SectionKey = "breakdown" | "methodology" | "summary" | "eslint";
+const sectionOpen = reactive<Record<"A" | "B", Record<SectionKey, boolean>>>({
+  A: { breakdown: false, methodology: false, summary: true, eslint: true },
+  B: { breakdown: false, methodology: false, summary: true, eslint: true },
+});
+function toggleSection(side: "A" | "B", section: SectionKey) {
+  sectionOpen[side][section] = !sectionOpen[side][section];
 }
 
 const reportRefs = reactive<{ A: HTMLElement | null; B: HTMLElement | null }>({ A: null, B: null });
@@ -273,6 +297,23 @@ async function exportStaticAnalysisPdf(side: "A" | "B") {
   const result = staticResults[side];
   if (!el || !result) return;
   exportingPdf[side] = true;
+
+  // The exported PDF must always show every section regardless of what the
+  // reader happens to have collapsed on screen — expand everything, wait for
+  // the DOM to update, capture, then restore whatever state the user had.
+  const previousSectionState = { ...sectionOpen[side] };
+  (Object.keys(sectionOpen[side]) as SectionKey[]).forEach((key) => (sectionOpen[side][key] = true));
+  await nextTick();
+
+  // The report container is deliberately max-height + scrollable on screen
+  // (so the panel doesn't grow the whole page) — html2canvas only rasterises
+  // what's visible, so temporarily lift that constraint for the capture or
+  // the PDF would be cropped to whatever was scrolled into view.
+  const previousMaxHeight = el.style.maxHeight;
+  const previousOverflow = el.style.overflow;
+  el.style.maxHeight = "none";
+  el.style.overflow = "visible";
+
   try {
     const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
 
@@ -331,6 +372,9 @@ async function exportStaticAnalysisPdf(side: "A" | "B") {
 
     pdf.save(`ecqs-report-source-${side}.pdf`);
   } finally {
+    el.style.maxHeight = previousMaxHeight;
+    el.style.overflow = previousOverflow;
+    Object.assign(sectionOpen[side], previousSectionState);
     exportingPdf[side] = false;
   }
 }
@@ -442,7 +486,7 @@ async function runCompare() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4 -m-margin p-margin min-h-[calc(100vh-64px)]">
+  <div class="flex flex-col gap-4 -m-margin p-margin pb-24 min-h-[calc(100vh-64px)]">
     <div>
       <h1 class="font-display-lg text-display-lg text-on-surface mb-1">Code Comparison Workspace</h1>
       <p class="text-body-sm text-on-surface-variant">Paste, upload, or link two code sources for pairwise AI comparison and per-side analysis.</p>
@@ -521,7 +565,7 @@ async function runCompare() {
       />
     </section>
 
-    <section class="bg-surface-container border border-outline-variant rounded-lg px-6 py-4 flex flex-wrap items-center gap-4">
+    <section class="fixed bottom-0 left-64 right-0 z-20 px-margin py-4 flex flex-wrap items-center gap-4 bg-surface-container border-t border-outline-variant shadow-[0_-4px_12px_rgba(0,0,0,0.08)]">
       <button
         :disabled="!anyLoaded || runningStatic"
         class="bg-primary text-on-primary px-6 py-2.5 rounded-lg flex items-center gap-2 font-bold hover:shadow-lg transition-all active:scale-[0.98] disabled:opacity-50"
@@ -585,16 +629,12 @@ async function runCompare() {
             <span class="font-headline-md text-headline-md text-on-surface">Static Analysis — Source {{ side }}</span>
             <div class="flex items-center gap-2">
               <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">ECQS</span>
-              <span class="font-code-md text-code-md font-bold" :class="scoreColor(staticResults[side]!.ecqs.score)">
+              <span class="font-code-md text-code-md font-bold" :class="interpretationColor(staticResults[side]!.ecqs.interpretation)">
                 {{ staticResults[side]!.ecqs.score.toFixed(1) }}
               </span>
-              <button
-                class="text-body-sm px-2.5 py-1 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center gap-1"
-                @click="toggleBreakdown(side)"
-              >
-                <span class="material-symbols-outlined text-[16px]">{{ showBreakdown[side] ? "expand_less" : "expand_more" }}</span>
-                {{ showBreakdown[side] ? "Hide" : "View" }} Breakdown Report
-              </button>
+              <span class="text-label-caps font-label-caps uppercase" :class="interpretationColor(staticResults[side]!.ecqs.interpretation)">
+                {{ staticResults[side]!.ecqs.interpretation }}
+              </span>
               <button
                 :disabled="exportingPdf[side]"
                 class="text-body-sm px-2.5 py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center gap-1 disabled:opacity-60"
@@ -607,47 +647,105 @@ async function runCompare() {
           </div>
 
           <div :ref="(el) => setReportRef(side, el as Element | null)" class="max-h-[28rem] overflow-y-auto bg-surface-container">
-            <div v-if="showBreakdown[side]" class="border-b border-outline-variant">
-              <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">
-                ECQS Breakdown Report
-              </div>
-              <table class="w-full text-left border-collapse text-body-sm">
-                <thead>
-                  <tr class="border-b border-outline-variant">
-                    <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant">Dimension</th>
-                    <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant text-center">Weight</th>
-                    <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant text-right">Score</th>
-                    <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant text-right">Interpretation</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-outline-variant">
-                  <tr v-for="c in componentRows(side)" :key="c.key">
-                    <td class="px-4 py-1.5 font-medium text-on-surface">{{ c.label }}</td>
-                    <td class="px-4 py-1.5 text-center text-on-surface-variant">{{ Math.round((c.entry?.weight ?? 0) * 100) }}%</td>
-                    <td class="px-4 py-1.5 font-code-xs text-code-xs text-right">{{ (c.entry?.value ?? 0).toFixed(1) }}</td>
-                    <td class="px-4 py-1.5 text-right font-medium" :class="interpretationColor(c.entry?.interpretation ?? '')">{{ c.entry?.interpretation }}</td>
-                  </tr>
-                </tbody>
-              </table>
-              <div class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider bg-surface-container-low">
-                Per-Metric Interpretation
-              </div>
-              <ul class="divide-y divide-outline-variant">
-                <li v-for="m in metricRows(side)" :key="m.name" class="px-4 py-1.5 text-body-sm flex items-center justify-between gap-3">
-                  <span class="text-on-surface">{{ m.label }}</span>
-                  <span class="flex items-center gap-3">
-                    <span class="font-code-xs font-code-xs text-on-surface-variant">{{ m.display }}</span>
-                    <span class="font-medium w-28 text-right" :class="interpretationColor(m.interpretation)">{{ m.interpretation }}</span>
-                  </span>
-                </li>
-              </ul>
+            <div class="border-b border-outline-variant">
+              <button
+                class="w-full px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider flex items-center justify-between hover:bg-surface-container-high transition-colors"
+                @click="toggleSection(side, 'breakdown')"
+              >
+                <span>ECQS Breakdown Report</span>
+                <span class="material-symbols-outlined text-[16px]">{{ sectionOpen[side].breakdown ? "expand_less" : "expand_more" }}</span>
+              </button>
+              <template v-if="sectionOpen[side].breakdown">
+                <table class="w-full text-left border-collapse text-body-sm">
+                  <thead>
+                    <tr class="border-b border-outline-variant">
+                      <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant">Dimension</th>
+                      <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant text-center">Weight</th>
+                      <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant text-right">Score</th>
+                      <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant text-right">Interpretation</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-outline-variant">
+                    <tr v-for="c in componentRows(side)" :key="c.key">
+                      <td class="px-4 py-1.5 font-medium text-on-surface">{{ c.label }}</td>
+                      <td class="px-4 py-1.5 text-center text-on-surface-variant">{{ Math.round((c.entry?.weight ?? 0) * 100) }}%</td>
+                      <td class="px-4 py-1.5 font-code-xs text-code-xs text-right">{{ (c.entry?.value ?? 0).toFixed(1) }}</td>
+                      <td class="px-4 py-1.5 text-right font-medium" :class="interpretationColor(c.entry?.interpretation ?? '')">{{ c.entry?.interpretation }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <div class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider bg-surface-container-low">
+                  Per-Metric Interpretation
+                </div>
+                <ul class="divide-y divide-outline-variant">
+                  <li v-for="m in metricRows(side)" :key="m.name" class="px-4 py-1.5 text-body-sm flex items-center justify-between gap-3">
+                    <span class="text-on-surface">{{ m.label }}</span>
+                    <span class="flex items-center gap-3">
+                      <span class="font-code-xs font-code-xs text-on-surface-variant">{{ m.display }}</span>
+                      <span class="font-medium w-28 text-right" :class="interpretationColor(m.interpretation)">{{ m.interpretation }}</span>
+                    </span>
+                  </li>
+                </ul>
+              </template>
             </div>
 
             <div class="border-b border-outline-variant">
-              <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">
-                Signals (tree-sitter)
+              <button
+                class="w-full px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider flex items-center justify-between hover:bg-surface-container-high transition-colors"
+                @click="toggleSection(side, 'methodology')"
+              >
+                <span>Scoring Methodology</span>
+                <span class="material-symbols-outlined text-[16px]">{{ sectionOpen[side].methodology ? "expand_less" : "expand_more" }}</span>
+              </button>
+              <div v-if="sectionOpen[side].methodology" class="p-4 space-y-4 text-body-sm">
+                <p class="text-on-surface-variant">{{ staticResults[side]!.ecqs.methodology.description }}</p>
+
+                <div>
+                  <h4 class="text-label-caps font-label-caps text-on-surface-variant uppercase mb-1">Score Benchmarks</h4>
+                  <table class="w-full text-left border-collapse">
+                    <tbody class="divide-y divide-outline-variant">
+                      <tr v-for="b in benchmarkRanges(side)" :key="b.label">
+                        <td class="py-1 pr-4 font-medium" :class="interpretationColor(b.label)">{{ b.label }}</td>
+                        <td class="py-1 text-on-surface-variant">{{ b.range }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div>
+                  <h4 class="text-label-caps font-label-caps text-on-surface-variant uppercase mb-1">
+                    Dimensions (weighted into the ECQS score)
+                  </h4>
+                  <ul class="space-y-1.5">
+                    <li v-for="c in componentRows(side)" :key="c.key">
+                      <span class="font-medium text-on-surface">{{ c.label }}</span>
+                      <span class="text-on-surface-variant"> ({{ Math.round((c.entry?.weight ?? 0) * 100) }}%)</span>
+                      <span class="block text-on-surface-variant">{{ staticResults[side]!.ecqs.methodology.componentDescriptions[c.key] }}</span>
+                    </li>
+                  </ul>
+                </div>
+
+                <div>
+                  <h4 class="text-label-caps font-label-caps text-on-surface-variant uppercase mb-1">Metrics Feeding Those Dimensions</h4>
+                  <ul class="space-y-1.5">
+                    <li v-for="m in metricRows(side)" :key="m.name">
+                      <span class="font-medium text-on-surface">{{ m.label }}</span>
+                      <span class="block text-on-surface-variant">{{ staticResults[side]!.ecqs.methodology.metricDescriptions[m.name] }}</span>
+                    </li>
+                  </ul>
+                </div>
               </div>
-              <dl class="px-4 py-2 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-body-sm">
+            </div>
+
+            <div class="border-b border-outline-variant">
+              <button
+                class="w-full px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider flex items-center justify-between hover:bg-surface-container-high transition-colors"
+                @click="toggleSection(side, 'summary')"
+              >
+                <span>Summary</span>
+                <span class="material-symbols-outlined text-[16px]">{{ sectionOpen[side].summary ? "expand_less" : "expand_more" }}</span>
+              </button>
+              <dl v-if="sectionOpen[side].summary" class="px-4 py-2 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-body-sm">
                 <div v-for="stat in signalStats(side)" :key="stat.label">
                   <dt class="text-code-xs font-code-xs text-on-surface-variant">{{ stat.label }}</dt>
                   <dd class="text-on-surface font-medium">{{ stat.value }}</dd>
@@ -682,20 +780,28 @@ async function runCompare() {
               </ul>
             </div>
 
-            <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider border-b border-outline-variant">
-              ESLint Findings
+            <div>
+              <button
+                class="w-full px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider flex items-center justify-between hover:bg-surface-container-high transition-colors border-b border-outline-variant"
+                @click="toggleSection(side, 'eslint')"
+              >
+                <span>ESLint Findings</span>
+                <span class="material-symbols-outlined text-[16px]">{{ sectionOpen[side].eslint ? "expand_less" : "expand_more" }}</span>
+              </button>
+              <template v-if="sectionOpen[side].eslint">
+                <div v-if="!staticResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
+                  ESLint findings are not available for this language (tree-sitter signals above still apply).
+                </div>
+                <div v-else-if="staticResults[side]!.findings.length === 0" class="p-4 text-body-sm text-on-surface-variant">No ESLint issues found.</div>
+                <ul v-else class="divide-y divide-outline-variant">
+                  <li v-for="(f, i) in staticResults[side]!.findings" :key="i" class="px-4 py-2 text-body-sm flex gap-3">
+                    <span class="font-code-xs font-code-xs text-on-surface-variant w-16 shrink-0">{{ f.line }}:{{ f.column }}</span>
+                    <span :class="f.severity === 'error' ? 'text-error' : 'text-tertiary'" class="font-bold uppercase text-[10px] w-16 shrink-0">{{ f.severity }}</span>
+                    <span class="text-on-surface">{{ f.message }} <span class="text-on-surface-variant">({{ f.ruleId }})</span></span>
+                  </li>
+                </ul>
+              </template>
             </div>
-            <div v-if="!staticResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
-              ESLint findings are not available for this language (tree-sitter signals above still apply).
-            </div>
-            <div v-else-if="staticResults[side]!.findings.length === 0" class="p-4 text-body-sm text-on-surface-variant">No ESLint issues found.</div>
-            <ul v-else class="divide-y divide-outline-variant">
-              <li v-for="(f, i) in staticResults[side]!.findings" :key="i" class="px-4 py-2 text-body-sm flex gap-3">
-                <span class="font-code-xs font-code-xs text-on-surface-variant w-16 shrink-0">{{ f.line }}:{{ f.column }}</span>
-                <span :class="f.severity === 'error' ? 'text-error' : 'text-tertiary'" class="font-bold uppercase text-[10px] w-16 shrink-0">{{ f.severity }}</span>
-                <span class="text-on-surface">{{ f.message }} <span class="text-on-surface-variant">({{ f.ruleId }})</span></span>
-              </li>
-            </ul>
           </div>
         </div>
       </div>
