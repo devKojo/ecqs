@@ -8,6 +8,28 @@ describe("scanOwaspPatterns", () => {
     expect(findings.some((f) => f.cweId === "CWE-89")).toBe(true);
   });
 
+  it("flags SQL built via string concatenation with no query() call in view", () => {
+    const content = `
+      const username = req.body.username;
+      const password = req.body.password;
+
+      const sql =
+        "SELECT * FROM users WHERE username = '" +
+        username +
+        "' AND password = '" +
+        password +
+        "'";
+    `;
+    const findings = scanOwaspPatterns([{ path: "a.js", content }]);
+    expect(findings.some((f) => f.cweId === "CWE-89")).toBe(true);
+  });
+
+  it("does not flag a pure string literal with no concatenated identifier", () => {
+    const content = 'const sql = "SELECT * FROM users";';
+    const findings = scanOwaspPatterns([{ path: "a.js", content }]);
+    expect(findings.some((f) => f.cweId === "CWE-89")).toBe(false);
+  });
+
   it("does not flag a parameterised SQL query", () => {
     const content = 'db.query("SELECT * FROM users WHERE id = ?", [id]);';
     const findings = scanOwaspPatterns([{ path: "a.js", content }]);

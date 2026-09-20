@@ -60,6 +60,55 @@ function scanSqlInjection(file: AstFile, findings: OwaspFinding[]): void {
   }
 }
 
+// Node type used for `+` string concatenation, per language — distinct from
+// scanSqlInjection above, which only catches SQL handed straight to a
+// `.query()`/`.execute()` call. This catches the vulnerability at the point
+// the tainted SQL string is *built*, even if the executing call is out of
+// view (a different function, a different file) — the common real-world
+// shape of `"SELECT ... WHERE x = '" + userInput + "'"`.
+const CONCAT_NODE_TYPE: Partial<Record<AstFile["language"], string>> = {
+  javascript: "binary_expression",
+  typescript: "binary_expression",
+  tsx: "binary_expression",
+  jsx: "binary_expression",
+  java: "binary_expression",
+  go: "binary_expression",
+  python: "binary_operator",
+};
+const SQL_KEYWORD_PATTERN = /\b(SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|DROP\s+TABLE|UNION\s+SELECT|ALTER\s+TABLE)\b/i;
+
+function isPlusOperator(node: Parser.SyntaxNode): boolean {
+  for (let i = 0; i < node.childCount; i++) {
+    const child = node.child(i);
+    if (child && !child.isNamed && child.text === "+") return true;
+  }
+  return false;
+}
+
+function scanSqlStringConcatenation(file: AstFile, findings: OwaspFinding[]): void {
+  const nodeType = CONCAT_NODE_TYPE[file.language];
+  if (!nodeType) return;
+
+  for (const node of file.root.descendantsOfType([nodeType])) {
+    if (!isPlusOperator(node)) continue;
+    // Only flag the outermost node of a concatenation chain (a+b)+c+d — an
+    // inner +-node's parent is itself a matching +-node.
+    if (node.parent?.type === nodeType && isPlusOperator(node.parent)) continue;
+    if (!SQL_KEYWORD_PATTERN.test(node.text)) continue;
+    if (node.descendantsOfType(["identifier"]).length === 0) continue; // no variable involved — not tainted
+
+    findings.push(
+      finding(
+        file,
+        node,
+        "A03:2021 - Injection (SQL)",
+        "CWE-89",
+        "Use parameterised queries / prepared statements instead of building SQL via string concatenation or interpolation."
+      )
+    );
+  }
+}
+
 function scanXssInnerHtml(file: AstFile, findings: OwaspFinding[]): void {
   if (!isJsFamily(file)) return;
   for (const assignment of file.root.descendantsOfType(["assignment_expression"])) {
@@ -264,6 +313,7 @@ export function scanOwaspPatterns(files: SampledFile[]): OwaspFinding[] {
 
   for (const file of astFiles) {
     scanSqlInjection(file, findings);
+    scanSqlStringConcatenation(file, findings);
     scanXssInnerHtml(file, findings);
     scanPathTraversal(file, findings);
     scanInsecureDeserialization(file, findings);

@@ -41,11 +41,25 @@ describe("workspace routes", () => {
   });
 
   it("POST /static-analysis returns findings", async () => {
-    vi.mocked(workspaceService.analyzeStatic).mockReturnValue({ supported: true, findings: [] });
+    const result = {
+      supported: true,
+      findings: [],
+      security: { owaspFindings: [], secrets: [] },
+      signals: {
+        avgCyclomaticComplexity: 0,
+        maxCyclomaticComplexity: 0,
+        duplicationPercent: 0,
+        avgFunctionLength: 0,
+        docCoveragePercent: 100,
+        errorHandlingCoveragePercent: 100,
+        loggingCoveragePercent: 0,
+      },
+    };
+    vi.mocked(workspaceService.analyzeStatic).mockReturnValue(result);
 
     const res = await request(buildApp()).post("/api/workspace/static-analysis").send({ code: "let x=1;", language: "javascript" });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ supported: true, findings: [] });
+    expect(res.body).toEqual(result);
   });
 
   it("POST /dynamic-analysis returns execution results", async () => {

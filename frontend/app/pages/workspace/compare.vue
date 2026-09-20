@@ -17,9 +17,34 @@ interface StaticFinding {
   severity: "warning" | "error";
   message: string;
 }
+interface OwaspFinding {
+  owaspCategory: string;
+  cweId: string;
+  line: number;
+  snippet: string;
+  remediationHint: string;
+}
+interface SecretFinding {
+  line: number;
+  kind: string;
+  snippet: string;
+}
 interface StaticResult {
   supported: boolean;
   findings: StaticFinding[];
+  security: {
+    owaspFindings: OwaspFinding[];
+    secrets: SecretFinding[];
+  };
+  signals: {
+    avgCyclomaticComplexity: number;
+    maxCyclomaticComplexity: number;
+    duplicationPercent: number;
+    avgFunctionLength: number;
+    docCoveragePercent: number;
+    errorHandlingCoveragePercent: number;
+    loggingCoveragePercent: number;
+  };
 }
 interface DynamicResult {
   supported: boolean;
@@ -387,10 +412,36 @@ async function runCompare() {
           <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant font-headline-md text-headline-md text-on-surface">
             Static Analysis — Source {{ side }}
           </div>
-          <div v-if="!staticResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
-            Static analysis is not yet supported for this language.
+          <div class="px-4 py-2 flex flex-wrap gap-x-4 gap-y-1 text-code-xs font-code-xs text-on-surface-variant border-b border-outline-variant bg-surface-container-low">
+            <span>complexity {{ staticResults[side]!.signals.avgCyclomaticComplexity.toFixed(1) }}</span>
+            <span>duplication {{ staticResults[side]!.signals.duplicationPercent.toFixed(0) }}%</span>
+            <span>doc coverage {{ staticResults[side]!.signals.docCoveragePercent.toFixed(0) }}%</span>
+            <span>error handling {{ staticResults[side]!.signals.errorHandlingCoveragePercent.toFixed(0) }}%</span>
           </div>
-          <div v-else-if="staticResults[side]!.findings.length === 0" class="p-4 text-body-sm text-on-surface-variant">No issues found.</div>
+
+          <div v-if="staticResults[side]!.security.owaspFindings.length > 0 || staticResults[side]!.security.secrets.length > 0" class="border-b border-outline-variant">
+            <div class="px-4 py-1.5 bg-error-container/40 text-label-caps font-label-caps text-error uppercase tracking-wider">Security</div>
+            <ul class="divide-y divide-outline-variant">
+              <li v-for="(f, i) in staticResults[side]!.security.owaspFindings" :key="`owasp-${i}`" class="px-4 py-2 text-body-sm flex gap-3">
+                <span class="font-code-xs font-code-xs text-on-surface-variant w-12 shrink-0">L{{ f.line }}</span>
+                <span class="font-bold text-error text-[10px] w-20 shrink-0">{{ f.cweId }}</span>
+                <span class="text-on-surface">
+                  {{ f.owaspCategory }}
+                  <span class="block text-on-surface-variant">{{ f.remediationHint }}</span>
+                </span>
+              </li>
+              <li v-for="(f, i) in staticResults[side]!.security.secrets" :key="`secret-${i}`" class="px-4 py-2 text-body-sm flex gap-3">
+                <span class="font-code-xs font-code-xs text-on-surface-variant w-12 shrink-0">L{{ f.line }}</span>
+                <span class="font-bold text-error text-[10px] w-20 shrink-0">Secret</span>
+                <span class="text-on-surface">{{ f.kind }}</span>
+              </li>
+            </ul>
+          </div>
+
+          <div v-if="!staticResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
+            ESLint findings are not available for this language (tree-sitter signals above still apply).
+          </div>
+          <div v-else-if="staticResults[side]!.findings.length === 0" class="p-4 text-body-sm text-on-surface-variant">No ESLint issues found.</div>
           <ul v-else class="divide-y divide-outline-variant">
             <li v-for="(f, i) in staticResults[side]!.findings" :key="i" class="px-4 py-2 text-body-sm flex gap-3">
               <span class="font-code-xs font-code-xs text-on-surface-variant w-16 shrink-0">{{ f.line }}:{{ f.column }}</span>
