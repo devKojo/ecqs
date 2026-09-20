@@ -636,7 +636,9 @@ async function runCompare() {
           <div v-if="!dynamicResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
             Dynamic execution supports: {{ dynamicResults[side]!.supportedLanguages.join(", ") }}.
           </div>
-          <pre v-else class="p-4 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low overflow-x-auto max-h-64 overflow-y-auto">{{ dynamicResults[side]!.output }}</pre>
+          <div v-else class="p-4">
+            <ErrorTerminal :message="dynamicResults[side]!.output" label="Output" />
+          </div>
         </div>
       </div>
     </section>
@@ -659,7 +661,14 @@ async function runCompare() {
             <div v-if="!dynamicResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
               Dynamic execution supports: {{ dynamicResults[side]!.supportedLanguages.join(", ") }}.
             </div>
-            <pre v-else class="flex-1 p-4 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low overflow-auto">{{ dynamicResults[side]!.output }}</pre>
+            <div v-else class="flex-1 p-4 min-h-0">
+              <ErrorTerminal
+                :message="dynamicResults[side]!.output"
+                label="Output"
+                class="h-full flex flex-col"
+                pre-class="flex-1 overflow-auto"
+              />
+            </div>
           </div>
         </div>
       </div>
