@@ -179,7 +179,8 @@ export async function collectSourceSample(sourceUrl: string): Promise<SandboxRun
 // tree-sitter extractors don't parse a statement cut off mid-way. Bounded by
 // file count and a per-file size cap instead, and restricted to the
 // languages the static extractors actually parse (JS/TS/Python/Java/Go) plus
-// package.json for the OSV.dev dependency check.
+// each ecosystem's dependency manifest for the OSV.dev CVE check
+// (package.json/npm, requirements.txt/PyPI, pom.xml/Maven, go.mod/Go).
 const STATIC_SAMPLE_SCRIPT = `
 git clone --depth 1 --quiet "$SOURCE_URL" repo
 CLONE_STATUS=$?
@@ -190,7 +191,8 @@ fi
 cd repo
 FILES=$(find . -type f \\
   \\( -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' \\
-     -o -name '*.py' -o -name '*.java' -o -name '*.go' -o -name 'package.json' \\) \\
+     -o -name '*.py' -o -name '*.java' -o -name '*.go' -o -name 'package.json' \\
+     -o -name 'requirements.txt' -o -name 'pom.xml' -o -name 'go.mod' \\) \\
   -not -path './node_modules/*' -not -path './.git/*' -not -name '*.test.*' -not -name '*.spec.*' | sort | head -n 40)
 if [ -z "$FILES" ]; then
   echo NO_SAMPLEABLE_FILES

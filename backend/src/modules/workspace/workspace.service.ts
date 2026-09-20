@@ -3,7 +3,13 @@ import { runStaticAnalysis, type StaticAnalysisResult } from "@infra/static-anal
 import { isSnippetLanguageSupported, runSnippet, supportedSnippetLanguages } from "@infra/sandbox/docker-sandbox";
 import { compareSnippets, refactorSnippet, type SnippetComparison, type SnippetRefactorSuggestion } from "@infra/ai/code-review-chain";
 import { scanOwaspPatterns, type OwaspFinding } from "@infra/security/owasp-patterns";
-import { checkDependencies, type DependencyVulnerabilityResult } from "@infra/security/osv-client";
+import {
+  checkDependencies,
+  detectManifest,
+  MANIFEST_FILENAMES,
+  type DependencyVulnerabilityResult,
+  type ManifestEcosystem,
+} from "@infra/security/osv-client";
 import { detectSecrets, type SecretFinding } from "@infra/signals/security-signals";
 import { computeCyclomaticComplexity } from "@infra/signals/complexity-signals";
 import { computeMaintainabilitySignal } from "@infra/signals/maintainability-signals";
@@ -39,19 +45,41 @@ function toSampledFile(code: string, language: string): SampledFile {
   return { path: `snippet.${ext}`, content: code };
 }
 
-// Filename match covers the common case (a real package.json pasted/
-// uploaded with its real name), but a user who pastes manifest content
-// without renaming the source shouldn't silently skip the CVE check - so
-// this also recognises the shape of a package.json (a JSON object with a
-// dependencies/devDependencies map) regardless of what the file is called.
-function isPackageJson(code: string, filename: string | undefined): boolean {
-  if (filename === "package.json" || filename?.endsWith("/package.json")) return true;
-  try {
-    const parsed = JSON.parse(code);
-    return typeof parsed === "object" && parsed !== null && ("dependencies" in parsed || "devDependencies" in parsed);
-  } catch {
-    return false;
-  }
+export interface SupportedLanguagesInfo {
+  staticAnalysisLanguages: { key: string; label: string }[];
+  dependencyManifests: { ecosystem: ManifestEcosystem; filename: string; label: string }[];
+  dynamicExecutionLanguages: string[];
+}
+
+// Single source of truth for the "Supported Languages" indicator in the
+// workspace UI - keys/order mirror EXTENSION_FOR_LANGUAGE above (tsx/jsx are
+// listed under their base language rather than as separate entries, since
+// they get the exact same signal extractors).
+const STATIC_ANALYSIS_LANGUAGES: { key: string; label: string }[] = [
+  { key: "javascript", label: "JavaScript (.js, .jsx)" },
+  { key: "typescript", label: "TypeScript (.ts, .tsx)" },
+  { key: "python", label: "Python" },
+  { key: "java", label: "Java" },
+  { key: "go", label: "Go" },
+];
+
+const MANIFEST_LABELS: Record<ManifestEcosystem, string> = {
+  npm: "JavaScript / TypeScript",
+  PyPI: "Python",
+  Maven: "Java",
+  Go: "Go",
+};
+
+export function getSupportedLanguages(): SupportedLanguagesInfo {
+  return {
+    staticAnalysisLanguages: STATIC_ANALYSIS_LANGUAGES,
+    dependencyManifests: Object.entries(MANIFEST_FILENAMES).map(([ecosystem, filename]) => ({
+      ecosystem: ecosystem as ManifestEcosystem,
+      filename,
+      label: MANIFEST_LABELS[ecosystem as ManifestEcosystem],
+    })),
+    dynamicExecutionLanguages: supportedSnippetLanguages(),
+  };
 }
 
 // Mirrors static.worker.ts's severityBucket - kept as a local copy since
@@ -239,8 +267,9 @@ function buildEcqsReport(
 // the same tree-sitter-based signal/OWASP-pattern extractors the full repo
 // submission pipeline uses (static.worker.ts), scoped to this one snippet,
 // so the workspace's "Static Analysis" panel isn't limited to ESLint output.
-// When the pasted/uploaded snippet's filename is package.json, this also
-// runs the same OSV.dev dependency-CVE check the full repo submission
+// When the pasted/uploaded snippet looks like a dependency manifest
+// (package.json/npm, requirements.txt/PyPI, pom.xml/Maven, go.mod/Go), this
+// also runs the same OSV.dev dependency-CVE check the full repo submission
 // pipeline runs (static.worker.ts) - so pasting a manifest into the
 // workspace surfaces known-vulnerable dependencies too, not just OWASP
 // pattern/secret findings.
@@ -254,7 +283,8 @@ export async function analyzeStatic(code: string, language: string, filename?: s
   const reliability = computeReliabilitySignal(files);
   const architecture = computeArchitectureSignal(files);
 
-  const dependencyVulnerabilities = isPackageJson(code, filename) ? await checkDependencies(code) : [];
+  const manifest = detectManifest(code, filename);
+  const dependencyVulnerabilities = manifest ? await checkDependencies(manifest) : [];
   const severityCounts = { critical: 0, high: 0, medium: 0 };
   for (const dep of dependencyVulnerabilities) {
     for (const vuln of dep.vulnerabilities) severityCounts[severityBucket(vuln.severity)] += 1;

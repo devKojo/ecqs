@@ -5,12 +5,13 @@ vi.mock("@infra/ai/code-review-chain", () => ({
   refactorSnippet: vi.fn(),
 }));
 
-vi.mock("@infra/security/osv-client", () => ({
-  checkDependencies: vi.fn().mockResolvedValue([]),
-}));
+vi.mock("@infra/security/osv-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@infra/security/osv-client")>();
+  return { ...actual, checkDependencies: vi.fn().mockResolvedValue([]) };
+});
 
 import { checkDependencies } from "@infra/security/osv-client";
-import { analyzeStatic } from "./workspace.service";
+import { analyzeStatic, getSupportedLanguages } from "./workspace.service";
 
 const COMPONENT_KEYS = ["maintainability", "architecturalIntegrity", "security", "testing", "documentation", "performance"];
 
@@ -88,29 +89,70 @@ describe("analyzeStatic ecqs report", () => {
 
     const result = await analyzeStatic(pkgJson, "json", "package.json");
 
-    expect(checkDependencies).toHaveBeenCalledWith(pkgJson);
+    expect(checkDependencies).toHaveBeenCalledWith({ ecosystem: "npm", entries: [{ name: "lodash", version: "4.17.15" }] });
     expect(result.security.dependencyVulnerabilities[0]!.package).toBe("lodash");
     expect(result.ecqs.breakdown.dependencyVulnHighCount!.value).toBe(1);
     expect(result.ecqs.breakdown.security!.value).toBeLessThan(100);
   });
 
   it("detects a package.json nested under a directory path too", async () => {
-    vi.mocked(checkDependencies).mockResolvedValueOnce([]);
-    await analyzeStatic("{}", "json", "project/package.json");
-    expect(checkDependencies).toHaveBeenCalledWith("{}");
+    const pkgJson = JSON.stringify({ dependencies: {} });
+    await analyzeStatic(pkgJson, "json", "project/package.json");
+    expect(checkDependencies).toHaveBeenCalledWith({ ecosystem: "npm", entries: [] });
   });
 
   it("runs a dependency CVE check when the content looks like a manifest, even under the default filename", async () => {
-    vi.mocked(checkDependencies).mockResolvedValueOnce([]);
     const pkgJson = JSON.stringify({ dependencies: { lodash: "4.17.15" } });
 
     await analyzeStatic(pkgJson, "json", "source_a.txt");
 
-    expect(checkDependencies).toHaveBeenCalledWith(pkgJson);
+    expect(checkDependencies).toHaveBeenCalledWith({ ecosystem: "npm", entries: [{ name: "lodash", version: "4.17.15" }] });
   });
 
   it("does not treat arbitrary JSON without a dependencies/devDependencies field as a manifest", async () => {
     await analyzeStatic(JSON.stringify({ foo: "bar" }), "json", "source_a.txt");
     expect(checkDependencies).not.toHaveBeenCalled();
+  });
+
+  it("detects a requirements.txt (PyPI) manifest by content under any filename", async () => {
+    const requirements = "flask==2.0.1\ndjango==3.2.0\n# a comment\n";
+    await analyzeStatic(requirements, "python", "source_a.txt");
+    expect(checkDependencies).toHaveBeenCalledWith({
+      ecosystem: "PyPI",
+      entries: [
+        { name: "flask", version: "2.0.1" },
+        { name: "django", version: "3.2.0" },
+      ],
+    });
+  });
+
+  it("detects a go.mod (Go) manifest by content under any filename", async () => {
+    const goMod = "module example.com/app\n\ngo 1.21\n\nrequire golang.org/x/text v0.3.0\n";
+    await analyzeStatic(goMod, "go", "source_a.txt");
+    expect(checkDependencies).toHaveBeenCalledWith({ ecosystem: "Go", entries: [{ name: "golang.org/x/text", version: "v0.3.0" }] });
+  });
+
+  it("detects a pom.xml (Maven) manifest by content under any filename", async () => {
+    const pom = `<project><dependencies><dependency><groupId>org.apache.commons</groupId><artifactId>commons-lang3</artifactId><version>3.9</version></dependency></dependencies></project>`;
+    await analyzeStatic(pom, "java", "source_a.txt");
+    expect(checkDependencies).toHaveBeenCalledWith({ ecosystem: "Maven", entries: [{ name: "org.apache.commons:commons-lang3", version: "3.9" }] });
+  });
+});
+
+describe("getSupportedLanguages", () => {
+  it("lists every static-analysis language and its dependency manifest", () => {
+    const info = getSupportedLanguages();
+    const languageKeys = info.staticAnalysisLanguages.map((l) => l.key);
+    expect(languageKeys).toEqual(["javascript", "typescript", "python", "java", "go"]);
+
+    const ecosystems = info.dependencyManifests.map((m) => m.ecosystem);
+    expect(ecosystems.sort()).toEqual(["Go", "Maven", "PyPI", "npm"].sort());
+    expect(info.dependencyManifests.find((m) => m.ecosystem === "npm")?.filename).toBe("package.json");
+    expect(info.dependencyManifests.find((m) => m.ecosystem === "PyPI")?.filename).toBe("requirements.txt");
+    expect(info.dependencyManifests.find((m) => m.ecosystem === "Maven")?.filename).toBe("pom.xml");
+    expect(info.dependencyManifests.find((m) => m.ecosystem === "Go")?.filename).toBe("go.mod");
+
+    expect(info.dynamicExecutionLanguages).toContain("javascript");
+    expect(info.dynamicExecutionLanguages).toContain("python");
   });
 });

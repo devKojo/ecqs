@@ -95,8 +95,23 @@ interface CompareResult {
   summary: string;
   differences: string[];
 }
+interface SupportedLanguagesInfo {
+  staticAnalysisLanguages: { key: string; label: string }[];
+  dependencyManifests: { ecosystem: string; filename: string; label: string }[];
+  dynamicExecutionLanguages: string[];
+}
 
 const { request } = useApi();
+
+const supportedLanguages = ref<SupportedLanguagesInfo | null>(null);
+const showManifestDetails = ref(false);
+onMounted(async () => {
+  try {
+    supportedLanguages.value = await request<SupportedLanguagesInfo>("/workspace/supported-languages");
+  } catch {
+    // purely informational - a fetch failure just means the indicator stays hidden
+  }
+});
 
 const sourceA = reactive<Side>({ filename: "source_a.txt", code: "", language: null });
 const sourceB = reactive<Side>({ filename: "source_b.txt", code: "", language: null });
@@ -430,6 +445,32 @@ async function runCompare() {
       <h1 class="font-display-lg text-display-lg text-on-surface mb-1">Code Comparison Workspace</h1>
       <p class="text-body-sm text-on-surface-variant">Paste, upload, or link two code sources for pairwise AI comparison and per-side analysis.</p>
     </div>
+
+    <section v-if="supportedLanguages" class="border border-outline-variant rounded-lg px-4 py-3 bg-surface-container flex flex-col gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="material-symbols-outlined text-[16px] text-primary">verified</span>
+        <span class="text-body-sm text-on-surface-variant">Full static analysis + dependency CVE checks:</span>
+        <span
+          v-for="lang in supportedLanguages.staticAnalysisLanguages"
+          :key="lang.key"
+          class="px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface text-[11px] font-medium"
+        >{{ lang.label }}</span>
+        <button class="ml-auto text-primary text-[11px] font-medium underline underline-offset-2" @click="showManifestDetails = !showManifestDetails">
+          {{ showManifestDetails ? "Hide manifest details" : "Show manifest details" }}
+        </button>
+      </div>
+      <div v-if="showManifestDetails" class="text-body-sm text-on-surface-variant pl-6 space-y-1">
+        <p>
+          Dependency manifests are recognized by filename or content, so pasting the manifest text is enough even without renaming the source:
+        </p>
+        <ul class="list-disc ml-4">
+          <li v-for="m in supportedLanguages.dependencyManifests" :key="m.ecosystem">
+            <span class="font-code-sm text-code-sm text-on-surface">{{ m.filename }}</span> — {{ m.label }} ({{ m.ecosystem }} ecosystem)
+          </li>
+        </ul>
+        <p>Dynamic (run-and-observe) execution currently supports: {{ supportedLanguages.dynamicExecutionLanguages.join(", ") }}.</p>
+      </div>
+    </section>
 
     <section class="h-auto py-3 border border-outline-variant rounded-lg flex flex-wrap items-center px-4 gap-3 bg-surface-container">
       <span class="font-label-caps text-label-caps text-on-surface-variant uppercase tracking-wider">Input Mode:</span>

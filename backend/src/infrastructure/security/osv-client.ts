@@ -2,6 +2,7 @@ const OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch";
 const OSV_VULN_URL = "https://api.osv.dev/v1/vulns/";
 const REQUEST_TIMEOUT_MS = 8_000;
 const MAX_DETAIL_LOOKUPS = 200; // cap on unique vuln IDs to fetch full details for, per analysis
+const MAX_MANIFEST_ENTRIES = 100; // batch size cap, mirrors other sandboxed extraction caps in this codebase
 
 export interface DependencyVulnerability {
   id: string;
@@ -15,13 +16,149 @@ export interface DependencyVulnerabilityResult {
   vulnerabilities: DependencyVulnerability[];
 }
 
-interface PackageJsonShape {
+// The ecosystem names OSV.dev expects on a query - one per manifest format
+// this app recognises, covering every language the static/tree-sitter
+// signal extractors already parse (JS/TS via npm, Python via PyPI, Java via
+// Maven, Go via Go modules).
+export type ManifestEcosystem = "npm" | "PyPI" | "Maven" | "Go";
+
+export interface ManifestEntry {
+  name: string;
+  version: string;
+}
+
+export interface ManifestMatch {
+  ecosystem: ManifestEcosystem;
+  entries: ManifestEntry[];
+}
+
+export const MANIFEST_FILENAMES: Record<ManifestEcosystem, string> = {
+  npm: "package.json",
+  PyPI: "requirements.txt",
+  Maven: "pom.xml",
+  Go: "go.mod",
+};
+
+function stripVersionRange(version: string): string {
+  return version.replace(/^[\^~>=<]+/, "").trim();
+}
+
+function matchesFilename(filename: string | undefined, name: string): boolean {
+  return filename === name || (filename?.endsWith(`/${name}`) ?? false);
+}
+
+interface NpmManifestShape {
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
 }
 
-function stripVersionRange(version: string): string {
-  return version.replace(/^[\^~>=<]+/, "").trim();
+function parseNpmManifest(content: string): ManifestEntry[] | null {
+  let manifest: NpmManifestShape;
+  try {
+    manifest = JSON.parse(content);
+  } catch {
+    return null;
+  }
+  if (typeof manifest !== "object" || manifest === null) return null;
+  if (!("dependencies" in manifest) && !("devDependencies" in manifest)) return null;
+
+  const deps = { ...manifest.dependencies, ...manifest.devDependencies };
+  return Object.entries(deps).map(([name, version]) => ({ name, version: stripVersionRange(version) }));
+}
+
+// requirements.txt: one requirement per line, e.g. "flask==2.0.1". Skips
+// comments, blank lines, and non-pinned lines (options like `-r other.txt`,
+// editable/VCS installs, or a bare package name with no version) since OSV
+// needs a concrete version to query against.
+const PYTHON_REQUIREMENT_LINE = /^([A-Za-z0-9_.-]+)\s*==\s*([A-Za-z0-9_.!+-]+)/;
+
+function parsePythonRequirements(content: string): ManifestEntry[] | null {
+  const lines = content.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  if (lines.length === 0) return null;
+
+  const entries: ManifestEntry[] = [];
+  for (const line of lines) {
+    const match = PYTHON_REQUIREMENT_LINE.exec(line);
+    if (match) entries.push({ name: match[1]!, version: match[2]! });
+  }
+  // Require most lines to be recognisable requirement pins before treating
+  // this as a manifest at all - otherwise arbitrary text with an occasional
+  // "a==b"-shaped substring would false-positive as a Python project.
+  return entries.length > 0 && entries.length >= lines.length / 2 ? entries : null;
+}
+
+// go.mod: a top-level `module` declaration plus `require` directives, either
+// a single line (`require golang.org/x/text v0.3.0`) or a `require (...)`
+// block with one "path version" pair per line.
+function parseGoMod(content: string): ManifestEntry[] | null {
+  if (!/^module\s+\S+/m.test(content)) return null;
+
+  const entries: ManifestEntry[] = [];
+  const blockMatch = /require\s*\(([\s\S]*?)\)/.exec(content);
+  const REQUIRE_LINE = /^\s*([^\s]+)\s+(v[\w.+-]+)/;
+  if (blockMatch) {
+    for (const line of blockMatch[1]!.split("\n")) {
+      const m = REQUIRE_LINE.exec(line.replace(/\/\/.*$/, ""));
+      if (m) entries.push({ name: m[1]!, version: m[2]! });
+    }
+  }
+  for (const line of content.split("\n")) {
+    const m = /^require\s+([^\s]+)\s+(v[\w.+-]+)/.exec(line);
+    if (m) entries.push({ name: m[1]!, version: m[2]! });
+  }
+  return entries.length > 0 ? entries : null;
+}
+
+// pom.xml: extracts groupId/artifactId/version triples from each
+// <dependency> block. OSV's Maven package name is "groupId:artifactId".
+// Regex rather than a full XML parser - this app has no XML dependency
+// today and pom.xml's <dependency> shape is simple/well-known enough that
+// a scoped regex is proportionate to the rest of this file's approach.
+function parseMavenPom(content: string): ManifestEntry[] | null {
+  if (!/<project[\s>]/.test(content) || !/<dependenc(y|ies)>/.test(content)) return null;
+
+  const entries: ManifestEntry[] = [];
+  const DEPENDENCY_BLOCK = /<dependency>([\s\S]*?)<\/dependency>/g;
+  let block: RegExpExecArray | null;
+  while ((block = DEPENDENCY_BLOCK.exec(content))) {
+    const body = block[1]!;
+    const groupId = /<groupId>(.*?)<\/groupId>/.exec(body)?.[1];
+    const artifactId = /<artifactId>(.*?)<\/artifactId>/.exec(body)?.[1];
+    const version = /<version>(.*?)<\/version>/.exec(body)?.[1];
+    if (groupId && artifactId && version && !version.includes("${")) {
+      entries.push({ name: `${groupId.trim()}:${artifactId.trim()}`, version: version.trim() });
+    }
+  }
+  return entries.length > 0 ? entries : null;
+}
+
+const MANIFEST_PARSERS: { ecosystem: ManifestEcosystem; parse: (content: string) => ManifestEntry[] | null }[] = [
+  { ecosystem: "npm", parse: parseNpmManifest },
+  { ecosystem: "Go", parse: parseGoMod },
+  { ecosystem: "Maven", parse: parseMavenPom },
+  { ecosystem: "PyPI", parse: parsePythonRequirements },
+];
+
+// Filename match covers the common case (a real manifest pasted/uploaded
+// with its real name), but a user who pastes manifest content without
+// renaming the source shouldn't silently skip the CVE check - so this also
+// recognises each format by content shape regardless of what the file is
+// called. Filename match is tried first and, when it matches a known
+// manifest name, only that ecosystem's parser runs (so a same-named file
+// with malformed content is reported as "not a manifest" rather than
+// falling through to a different ecosystem's looser heuristic).
+export function detectManifest(content: string, filename?: string): ManifestMatch | null {
+  for (const { ecosystem, parse } of MANIFEST_PARSERS) {
+    if (matchesFilename(filename, MANIFEST_FILENAMES[ecosystem])) {
+      const entries = parse(content);
+      return entries ? { ecosystem, entries } : null;
+    }
+  }
+  for (const { ecosystem, parse } of MANIFEST_PARSERS) {
+    const entries = parse(content);
+    if (entries) return { ecosystem, entries };
+  }
+  return null;
 }
 
 function extractSeverity(vuln: { database_specific?: { severity?: string }; severity?: { type: string; score: string }[] }): string {
@@ -69,21 +206,13 @@ async function fetchVulnDetails(ids: string[]): Promise<Map<string, { summary: s
 // required). Network failure or a malformed manifest degrades to an empty
 // result rather than failing the analysis — dependency CVE data is a
 // nice-to-have security signal, not a hard requirement for scoring to proceed.
-export async function checkDependencies(packageJsonContent: string): Promise<DependencyVulnerabilityResult[]> {
-  let manifest: PackageJsonShape;
-  try {
-    manifest = JSON.parse(packageJsonContent);
-  } catch {
-    return [];
-  }
-
-  const deps = { ...manifest.dependencies, ...manifest.devDependencies };
-  const entries = Object.entries(deps).slice(0, 100); // batch size cap, mirrors other sandboxed extraction caps in this codebase
+export async function checkDependencies(manifest: ManifestMatch): Promise<DependencyVulnerabilityResult[]> {
+  const entries = manifest.entries.slice(0, MAX_MANIFEST_ENTRIES);
   if (entries.length === 0) return [];
 
-  const queries = entries.map(([name, version]) => ({
-    package: { name, ecosystem: "npm" },
-    version: stripVersionRange(version),
+  const queries = entries.map(({ name, version }) => ({
+    package: { name, ecosystem: manifest.ecosystem },
+    version,
   }));
 
   const controller = new AbortController();
@@ -105,11 +234,11 @@ export async function checkDependencies(packageJsonContent: string): Promise<Dep
     const details = await fetchVulnDetails(allIds);
 
     return entries
-      .map(([name, version], i) => {
+      .map(({ name, version }, i) => {
         const vulns = results[i]?.vulns ?? [];
         return {
           package: name,
-          version: stripVersionRange(version),
+          version,
           vulnerabilities: vulns.map((v) => {
             const detail = details.get(v.id);
             return { id: v.id, summary: detail?.summary ?? "", severity: detail?.severity ?? "UNKNOWN" };

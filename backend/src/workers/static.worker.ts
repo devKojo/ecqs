@@ -15,7 +15,7 @@ import { computeCyclomaticComplexity } from "@infra/signals/complexity-signals";
 import { computeTestingSignal } from "@infra/signals/testing-signals";
 import { computeReliabilitySignal } from "@infra/signals/reliability-signals";
 import { scanOwaspPatterns, type OwaspFinding } from "@infra/security/owasp-patterns";
-import { checkDependencies, type DependencyVulnerabilityResult } from "@infra/security/osv-client";
+import { checkDependencies, detectManifest, type DependencyVulnerabilityResult } from "@infra/security/osv-client";
 
 interface FindingWithFile extends StaticFinding {
   file: string;
@@ -53,10 +53,13 @@ async function analyzeSample(files: SampledFile[]) {
   const testing = computeTestingSignal(files);
   const reliability = computeReliabilitySignal(files);
 
-  let dependencyVulnerabilities: DependencyVulnerabilityResult[] = [];
-  const packageJsonFile = files.find((f) => f.path === "package.json" || f.path.endsWith("/package.json"));
-  if (packageJsonFile) {
-    dependencyVulnerabilities = await checkDependencies(packageJsonFile.content);
+  // A repo can carry more than one manifest (e.g. a monorepo with both
+  // package.json and requirements.txt), so every sampled file is checked
+  // rather than stopping at the first match.
+  const dependencyVulnerabilities: DependencyVulnerabilityResult[] = [];
+  for (const file of files) {
+    const manifest = detectManifest(file.content, file.path);
+    if (manifest) dependencyVulnerabilities.push(...(await checkDependencies(manifest)));
   }
 
   const severityCounts = { critical: 0, high: 0, medium: 0 };

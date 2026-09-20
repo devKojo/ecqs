@@ -7,7 +7,11 @@ import {
   refactorSnippetSchema,
   staticAnalysisSchema,
 } from "./workspace.types";
-import { analyzeDynamic, analyzeStatic, compareSources, fetchSource, generateSnippetRefactor } from "./workspace.service";
+import { analyzeDynamic, analyzeStatic, compareSources, fetchSource, generateSnippetRefactor, getSupportedLanguages } from "./workspace.service";
+
+export function supportedLanguagesHandler(_req: Request, res: Response) {
+  res.json(getSupportedLanguages());
+}
 
 export async function fetchSourceHandler(req: Request, res: Response, next: NextFunction) {
   try {

@@ -18,6 +18,19 @@ function buildApp() {
 }
 
 describe("workspace routes", () => {
+  it("GET /supported-languages returns the supported language/manifest info", async () => {
+    const info = {
+      staticAnalysisLanguages: [{ key: "javascript", label: "JavaScript (.js, .jsx)" }],
+      dependencyManifests: [{ ecosystem: "npm", filename: "package.json", label: "JavaScript / TypeScript" }],
+      dynamicExecutionLanguages: ["javascript", "python"],
+    };
+    vi.mocked(workspaceService.getSupportedLanguages).mockReturnValue(info as never);
+
+    const res = await request(buildApp()).get("/api/workspace/supported-languages");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(info);
+  });
+
   it("POST /fetch-source returns the fetched content", async () => {
     vi.mocked(workspaceService.fetchSource).mockResolvedValue({ filename: "foo.js", content: "console.log(1)" });
 
