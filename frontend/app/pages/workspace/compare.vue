@@ -91,10 +91,19 @@ interface RefactorResult {
   before: string;
   after: string;
 }
+interface EcqsReport {
+  score: number;
+  interpretation: string;
+  methodology: EcqsMethodology;
+  breakdown: Record<string, EcqsBreakdownEntry>;
+}
 interface CompareResult {
   winner: "A" | "B" | "tie";
   summary: string;
   differences: string[];
+  refactorQuality: { A: EcqsReport; B: EcqsReport };
+  staticRunId: { A: string | null; B: string | null };
+  runId: string | null;
 }
 interface SupportedLanguagesInfo {
   staticAnalysisLanguages: { key: string; label: string }[];
@@ -272,6 +281,39 @@ function clearResultsExcept(kind: ResultKind) {
 const drawerOpen = ref(false);
 const hasDrawerContent = computed(() => !!compareResult.value || !!refactorResult.value);
 
+const COMPONENT_ROWS: { key: string; label: string }[] = [
+  { key: "maintainability", label: "Maintainability" },
+  { key: "architecturalIntegrity", label: "Architectural Integrity" },
+  { key: "security", label: "Security" },
+  { key: "testing", label: "Testing" },
+  { key: "documentation", label: "Documentation" },
+  { key: "performance", label: "Performance" },
+];
+const showRefactorBreakdown = reactive<{ A: boolean; B: boolean }>({ A: false, B: false });
+const compareSectionRef = ref<HTMLElement | null>(null);
+const exportingComparePdf = ref(false);
+
+async function exportComparePdf() {
+  const el = compareSectionRef.value;
+  if (!el || !compareResult.value) return;
+  exportingComparePdf.value = true;
+  const previousBreakdownState = { ...showRefactorBreakdown };
+  showRefactorBreakdown.A = true;
+  showRefactorBreakdown.B = true;
+  await nextTick();
+  try {
+    await exportElementToPdf({
+      el,
+      filename: "ecqs-source-comparison.pdf",
+      title: "ECQS Source Comparison",
+      subtitleLines: [`Source A — ${sourceA.filename}  ·  Source B — ${sourceB.filename}`, `Generated ${new Date().toLocaleString()}`],
+    });
+  } finally {
+    Object.assign(showRefactorBreakdown, previousBreakdownState);
+    exportingComparePdf.value = false;
+  }
+}
+
 async function exportStaticAnalysisPdf(side: "A" | "B") {
   const el = reportRefs[side];
   const result = staticResults[side];
@@ -285,75 +327,14 @@ async function exportStaticAnalysisPdf(side: "A" | "B") {
   (Object.keys(sectionOpen[side]) as SectionKey[]).forEach((key) => (sectionOpen[side][key] = true));
   await nextTick();
 
-  // The report container is deliberately max-height + scrollable on screen
-  // (so the panel doesn't grow the whole page) — html2canvas only rasterises
-  // what's visible, so temporarily lift that constraint for the capture or
-  // the PDF would be cropped to whatever was scrolled into view.
-  const previousMaxHeight = el.style.maxHeight;
-  const previousOverflow = el.style.overflow;
-  el.style.maxHeight = "none";
-  el.style.overflow = "visible";
-
   try {
-    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
-
-    const resolvedBg = getComputedStyle(el).backgroundColor;
-    const bg = resolvedBg && resolvedBg !== "rgba(0, 0, 0, 0)" ? resolvedBg : "#ffffff";
-    const canvas = await html2canvas(el, { backgroundColor: bg, scale: 2, useCORS: true });
-
-    const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
-    const pageWidth = pdf.internal.pageSize.getWidth();
-    const pageHeight = pdf.internal.pageSize.getHeight();
-    const margin = 32;
-    const contentWidth = pageWidth - margin * 2;
-    const contentHeight = pageHeight - margin * 2;
-    const headerHeight = 54;
-
-    pdf.setFontSize(16);
-    pdf.setTextColor(20, 20, 20);
-    pdf.text("ECQS Snippet Report", margin, margin + 6);
-    pdf.setFontSize(9);
-    pdf.setTextColor(110, 110, 110);
-    pdf.text(`Source ${side} — ${(side === "A" ? sourceA : sourceB).filename}`, margin, margin + 22);
-    pdf.text(`Generated ${new Date().toLocaleString()}`, margin, margin + 35);
-
-    const scaleFactor = contentWidth / canvas.width;
-    const firstPageCanvasPx = (contentHeight - headerHeight) / scaleFactor;
-    const pageCanvasPx = contentHeight / scaleFactor;
-
-    let renderedPx = 0;
-    let pageIndex = 0;
-
-    while (renderedPx < canvas.height) {
-      const sliceHeightPx = Math.min(pageIndex === 0 ? firstPageCanvasPx : pageCanvasPx, canvas.height - renderedPx);
-      const sliceCanvas = document.createElement("canvas");
-      sliceCanvas.width = canvas.width;
-      sliceCanvas.height = sliceHeightPx;
-      const ctx = sliceCanvas.getContext("2d");
-      ctx?.drawImage(canvas, 0, renderedPx, canvas.width, sliceHeightPx, 0, 0, canvas.width, sliceHeightPx);
-
-      const sliceData = sliceCanvas.toDataURL("image/png");
-      const sliceHeightPt = sliceHeightPx * scaleFactor;
-      const y = pageIndex === 0 ? margin + headerHeight : margin;
-      pdf.addImage(sliceData, "PNG", margin, y, contentWidth, sliceHeightPt);
-
-      renderedPx += sliceHeightPx;
-      pageIndex += 1;
-      if (renderedPx < canvas.height) pdf.addPage();
-    }
-
-    const totalPages = pdf.getNumberOfPages();
-    for (let p = 1; p <= totalPages; p++) {
-      pdf.setPage(p);
-      pdf.setFontSize(8);
-      pdf.setTextColor(150, 150, 150);
-      pdf.text(`ECQS Enterprise · Page ${p} of ${totalPages}`, pageWidth / 2, pageHeight - 16, { align: "center" });
-    }
-
-    pdf.save(`ecqs-report-source-${side}.pdf`);
+    await exportElementToPdf({
+      el,
+      filename: `ecqs-report-source-${side}.pdf`,
+      title: "ECQS Snippet Report",
+      subtitleLines: [`Source ${side} — ${(side === "A" ? sourceA : sourceB).filename}`, `Generated ${new Date().toLocaleString()}`],
+    });
   } finally {
-    el.style.maxHeight = previousMaxHeight;
-    el.style.overflow = previousOverflow;
     Object.assign(sectionOpen[side], previousSectionState);
     exportingPdf[side] = false;
   }
@@ -471,9 +452,18 @@ async function runCompare() {
 
 <template>
   <div class="flex flex-col gap-4 -m-margin p-margin pb-24 min-h-[calc(100vh-64px)]">
-    <div>
-      <h1 class="font-display-lg text-display-lg text-on-surface mb-1">Code Comparison Workspace</h1>
-      <p class="text-body-sm text-on-surface-variant">Paste, upload, or link two code sources for pairwise AI comparison and per-side analysis.</p>
+    <div class="flex items-start justify-between gap-4">
+      <div>
+        <h1 class="font-display-lg text-display-lg text-on-surface mb-1">Code Comparison Workspace</h1>
+        <p class="text-body-sm text-on-surface-variant">Paste, upload, or link two code sources for pairwise AI comparison and per-side analysis.</p>
+      </div>
+      <NuxtLink
+        to="/workspace/history"
+        class="shrink-0 px-3 py-2 rounded-lg border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center gap-2 text-body-sm font-medium"
+      >
+        <span class="material-symbols-outlined text-[18px]">history</span>
+        History
+      </NuxtLink>
     </div>
 
     <section v-if="supportedLanguages" class="border border-outline-variant rounded-lg px-4 py-3 bg-surface-container flex flex-col gap-2">
@@ -766,18 +756,74 @@ async function runCompare() {
           </button>
         </div>
         <div class="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
-          <section v-if="compareResult" class="bg-surface-container border border-outline-variant rounded-lg p-4">
-            <div class="flex items-center gap-3 mb-2">
+          <section v-if="compareResult" ref="compareSectionRef" class="bg-surface-container border border-outline-variant rounded-lg p-4">
+            <div class="flex items-center justify-between gap-3 mb-2">
               <span class="bg-primary text-on-primary text-label-caps font-label-caps px-3 py-1 rounded-full uppercase tracking-wider">
                 Winner: {{ compareResult.winner === "tie" ? "Tie" : `Source ${compareResult.winner}` }}
               </span>
+              <button
+                :disabled="exportingComparePdf"
+                class="text-body-sm px-2.5 py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center gap-1 disabled:opacity-60"
+                @click="exportComparePdf"
+              >
+                <span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>
+                {{ exportingComparePdf ? "Exporting…" : "Export PDF" }}
+              </button>
             </div>
             <p class="text-body-md text-on-surface mb-3">{{ compareResult.summary }}</p>
-            <ul class="space-y-1">
+            <ul class="space-y-1 mb-4">
               <li v-for="(d, i) in compareResult.differences" :key="i" class="text-body-sm text-on-surface-variant flex gap-2">
                 <span class="material-symbols-outlined text-[16px] text-primary">arrow_right</span>{{ d }}
               </li>
             </ul>
+
+            <div class="border-t border-outline-variant pt-3">
+              <h4 class="text-label-caps font-label-caps text-secondary uppercase tracking-wider mb-2">
+                Refactor Quality Score
+                <span class="block text-[11px] font-body-sm text-on-surface-variant normal-case font-normal mt-0.5">
+                  Derived from each side's ECQS score — the more refactoring a side needs, the lower its relative quality here.
+                </span>
+              </h4>
+              <div class="grid grid-cols-2 gap-3">
+                <div v-for="side in (['A', 'B'] as const)" :key="side" class="bg-surface-container-low rounded-lg p-3">
+                  <div class="flex items-center justify-between mb-1">
+                    <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">Source {{ side }}</span>
+                    <NuxtLink
+                      v-if="compareResult.staticRunId[side]"
+                      :to="`/workspace/history/${compareResult.staticRunId[side]}`"
+                      class="text-[11px] text-primary hover:underline flex items-center gap-0.5"
+                    >
+                      Full report<span class="material-symbols-outlined text-[13px]">open_in_new</span>
+                    </NuxtLink>
+                  </div>
+                  <div class="flex items-baseline gap-2">
+                    <span class="font-headline-md text-headline-md font-bold" :class="interpretationColor(compareResult.refactorQuality[side].interpretation)">
+                      {{ compareResult.refactorQuality[side].score.toFixed(1) }}
+                    </span>
+                    <span class="text-label-caps font-label-caps uppercase" :class="interpretationColor(compareResult.refactorQuality[side].interpretation)">
+                      {{ compareResult.refactorQuality[side].interpretation }}
+                    </span>
+                  </div>
+                  <button
+                    class="text-[11px] text-secondary hover:underline mt-1 flex items-center gap-0.5"
+                    @click="showRefactorBreakdown[side] = !showRefactorBreakdown[side]"
+                  >
+                    {{ showRefactorBreakdown[side] ? "Hide" : "Show" }} breakdown
+                    <span class="material-symbols-outlined text-[13px]">{{ showRefactorBreakdown[side] ? "expand_less" : "expand_more" }}</span>
+                  </button>
+                  <table v-if="showRefactorBreakdown[side]" class="w-full mt-2 text-left">
+                    <tbody class="divide-y divide-outline-variant">
+                      <tr v-for="c in COMPONENT_ROWS" :key="c.key">
+                        <td class="py-1 text-[11px] text-on-surface-variant">{{ c.label }}</td>
+                        <td class="py-1 text-[11px] font-code-sm font-semibold text-on-surface text-right">
+                          {{ (compareResult.refactorQuality[side].breakdown[c.key]?.value ?? 0).toFixed(1) }}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           </section>
 
           <section v-if="refactorResult" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">

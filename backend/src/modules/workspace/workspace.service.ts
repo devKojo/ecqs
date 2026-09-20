@@ -350,6 +350,36 @@ export async function generateSnippetRefactor(code: string, language: string, fi
   return refactorSnippet(code, language, filename);
 }
 
-export async function compareSources(input: CompareSnippetsInput): Promise<SnippetComparison> {
-  return compareSnippets(input.sourceA, input.sourceB);
+export interface WorkspaceComparisonResult extends SnippetComparison {
+  // Reuses each side's own ECQS report (workspace.service.ts's own
+  // analyzeStatic, the same scoring the Static Analysis panel uses) rather
+  // than a second AI judgement of "quality" — the ECQS score already is an
+  // objective refactor-quality signal: the lower a side's score, the more
+  // refactoring it needs, and so the lower its relative quality here.
+  refactorQuality: {
+    A: EcqsReport;
+    B: EcqsReport;
+  };
+}
+
+// Not sent to the frontend as part of the comparison response (that would
+// duplicate the whole per-side report inline) - kept server-side so the
+// controller can auto-save a linkable, full static-analysis history entry
+// per side alongside the comparison itself.
+export interface WorkspaceComparisonWithFullStatic extends WorkspaceComparisonResult {
+  fullStaticResult: { A: StaticAnalysisWithSignalsResult; B: StaticAnalysisWithSignalsResult };
+}
+
+export async function compareSources(input: CompareSnippetsInput): Promise<WorkspaceComparisonWithFullStatic> {
+  const [comparison, staticA, staticB] = await Promise.all([
+    compareSnippets(input.sourceA, input.sourceB),
+    analyzeStatic(input.sourceA.code, input.sourceA.language, input.sourceA.filename),
+    analyzeStatic(input.sourceB.code, input.sourceB.language, input.sourceB.filename),
+  ]);
+
+  return {
+    ...comparison,
+    refactorQuality: { A: staticA.ecqs, B: staticB.ecqs },
+    fullStaticResult: { A: staticA, B: staticB },
+  };
 }

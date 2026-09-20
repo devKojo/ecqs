@@ -10,6 +10,7 @@ import { evaluationRouter } from "@modules/evaluation/evaluation.routes";
 import { reportingRouter } from "@modules/reporting/reporting.routes";
 import { analysisRouter } from "@modules/analysis/analysis.routes";
 import { workspaceRouter } from "@modules/workspace/workspace.routes";
+import { workspaceHistoryRouter } from "@modules/workspace-history/workspace-history.routes";
 import { weightProfilesRouter } from "@modules/weight-profiles/weight-profiles.routes";
 
 export function createApp() {
@@ -28,6 +29,7 @@ export function createApp() {
   app.use("/api/reports", reportingRouter);
   app.use("/api/analyses", analysisRouter);
   app.use("/api/workspace", workspaceRouter);
+  app.use("/api/workspace-history", workspaceHistoryRouter);
   app.use("/api/weight-profiles", weightProfilesRouter);
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

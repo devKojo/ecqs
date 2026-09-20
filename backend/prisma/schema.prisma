@@ -72,6 +72,18 @@ model Report {
   s3Key      String
 }
 
+// Auto-saved record of a workspace (paste/upload snippet) action, so a
+// static/dynamic/compare/refactor run can be revisited later from
+// /workspace/history instead of being lost the moment the tab closes.
+model WorkspaceRun {
+  id        String   @id @default(uuid())
+  kind      String // static | dynamic | compare | refactor
+  sourceA   Json?
+  sourceB   Json?
+  result    Json
+  createdAt DateTime @default(now())
+}
+
 // Weight Profile store (CodeLens spec §10.3 named ECQS weight profiles).
 model AnalysisConfiguration {
   id          String   @id @default(uuid())

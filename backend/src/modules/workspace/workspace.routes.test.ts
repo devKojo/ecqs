@@ -1,11 +1,13 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import request from "supertest";
 import express from "express";
 import { workspaceRouter } from "./workspace.routes";
 import * as workspaceService from "./workspace.service";
+import * as workspaceHistoryService from "@modules/workspace-history/workspace-history.service";
 import { UnsafeUrlError, FetchFailedError } from "@infra/net/safe-fetch";
 
 vi.mock("./workspace.service");
+vi.mock("@modules/workspace-history/workspace-history.service");
 
 function buildApp() {
   const app = express();
@@ -18,6 +20,10 @@ function buildApp() {
 }
 
 describe("workspace routes", () => {
+  beforeEach(() => {
+    vi.mocked(workspaceHistoryService.saveWorkspaceRun).mockResolvedValue({ id: "run-id" });
+  });
+
   it("GET /supported-languages returns the supported language/manifest info", async () => {
     const info = {
       staticAnalysisLanguages: [{ key: "javascript", label: "JavaScript (.js, .jsx)" }],
@@ -84,7 +90,7 @@ describe("workspace routes", () => {
 
     const res = await request(buildApp()).post("/api/workspace/static-analysis").send({ code: "let x=1;", language: "javascript" });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual(result);
+    expect(res.body).toEqual({ ...result, runId: "run-id" });
   });
 
   it("POST /dynamic-analysis returns execution results", async () => {
@@ -110,11 +116,17 @@ describe("workspace routes", () => {
       .post("/api/workspace/refactor")
       .send({ code: "let x=1;", language: "javascript", filename: "a.js" });
     expect(res.status).toBe(201);
-    expect(res.body).toEqual(suggestion);
+    expect(res.body).toEqual({ ...suggestion, runId: "run-id" });
   });
 
   it("POST /compare returns a verdict", async () => {
-    const verdict = { winner: "A", summary: "A is better", differences: ["x"] };
+    const verdict = {
+      winner: "A",
+      summary: "A is better",
+      differences: ["x"],
+      refactorQuality: { A: { score: 90 }, B: { score: 60 } },
+      fullStaticResult: { A: { ecqs: { score: 90 } }, B: { ecqs: { score: 60 } } },
+    };
     vi.mocked(workspaceService.compareSources).mockResolvedValue(verdict as never);
 
     const res = await request(buildApp())
@@ -124,7 +136,14 @@ describe("workspace routes", () => {
         sourceB: { code: "b", language: "javascript", filename: "b.js" },
       });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual(verdict);
+    expect(res.body).toEqual({
+      winner: "A",
+      summary: "A is better",
+      differences: ["x"],
+      refactorQuality: { A: { score: 90 }, B: { score: 60 } },
+      staticRunId: { A: "run-id", B: "run-id" },
+      runId: "run-id",
+    });
   });
 
   it("POST /static-analysis rejects an empty code body", async () => {
