@@ -230,7 +230,7 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
         <div class="lg:col-span-5 bg-surface-container-low rounded-xl p-4 flex flex-col gap-4">
           <div class="flex items-center gap-6 justify-center">
             <div class="relative w-28 h-28 shrink-0 flex items-center justify-center">
-              <svg class="w-full h-full -rotate-90" viewbox="0 0 120 120">
+              <svg class="w-full h-full -rotate-90" viewBox="0 0 120 120">
                 <circle class="text-surface-container" cx="60" cy="60" fill="none" r="50" stroke="currentColor" stroke-width="10" />
                 <circle
                   :class="interpretationColor(result.ecqs.interpretation)"

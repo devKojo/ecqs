@@ -469,9 +469,9 @@ async function runCompare() {
         </button>
       </div>
     </section>
-    <section v-if="urlError.A || urlError.B" class="flex gap-4 text-body-sm text-error">
-      <p v-if="urlError.A" class="flex-1">{{ urlError.A }}</p>
-      <p v-if="urlError.B" class="flex-1">{{ urlError.B }}</p>
+    <section v-if="urlError.A || urlError.B" class="flex gap-4">
+      <ErrorTerminal v-if="urlError.A" class="flex-1" :message="urlError.A" />
+      <ErrorTerminal v-if="urlError.B" class="flex-1" :message="urlError.B" />
     </section>
 
     <section class="flex gap-4 flex-1">
@@ -534,7 +534,7 @@ async function runCompare() {
       </button>
     </section>
 
-    <p v-if="actionError" class="text-body-sm text-error">{{ actionError }}</p>
+    <ErrorTerminal v-if="actionError" :message="actionError" />
 
     <section v-if="compareResult" class="bg-surface-container border border-outline-variant rounded-lg p-6">
       <div class="flex items-center gap-3 mb-2">

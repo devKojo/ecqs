@@ -285,6 +285,16 @@ const groupedSignalRows = computed(() => {
   }));
 });
 
+// Each signal-breakdown category is independently collapsible - open by
+// default so existing behavior (everything visible) doesn't regress; a
+// category not yet in this set just falls back to "open" via the `?? true`
+// check at the call site below, rather than needing to be pre-populated
+// whenever groupedSignalRows changes.
+const openSignalGroups = reactive<Record<string, boolean>>({});
+function toggleSignalGroup(category: string) {
+  openSignalGroups[category] = !(openSignalGroups[category] ?? true);
+}
+
 function scoreColor(score: number) {
   const interpretation = interpretScore(score);
   if (interpretation === "Excellent" || interpretation === "Good") return "text-primary";
@@ -480,19 +490,21 @@ onMounted(() => {
         </div>
       </div>
 
-      <div v-if="weightProfiles.length > 0" class="flex items-center gap-3 bg-surface-container-lowest border border-outline-variant rounded-xl p-4">
-        <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">Weight Profile</span>
-        <select v-model="selectedProfileId" class="bg-surface border border-outline-variant rounded px-3 py-1.5 text-body-sm outline-none">
-          <option v-for="p in weightProfiles" :key="p.id" :value="p.id">{{ p.name }}</option>
-        </select>
-        <button
-          :disabled="evaluating"
-          class="bg-surface-container border border-outline-variant px-3 py-1.5 rounded text-label-caps font-label-caps uppercase tracking-wider hover:bg-surface-container-high transition-colors disabled:opacity-60"
-          @click="reEvaluate"
-        >
-          {{ evaluating ? "Evaluating…" : "Re-evaluate" }}
-        </button>
-        <p v-if="evaluateError" class="text-body-sm text-error">{{ evaluateError }}</p>
+      <div v-if="weightProfiles.length > 0" class="bg-surface-container-lowest border border-outline-variant rounded-xl p-4 flex flex-col gap-3">
+        <div class="flex items-center gap-3">
+          <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">Weight Profile</span>
+          <select v-model="selectedProfileId" class="bg-surface border border-outline-variant rounded px-3 py-1.5 text-body-sm outline-none">
+            <option v-for="p in weightProfiles" :key="p.id" :value="p.id">{{ p.name }}</option>
+          </select>
+          <button
+            :disabled="evaluating"
+            class="bg-surface-container border border-outline-variant px-3 py-1.5 rounded text-label-caps font-label-caps uppercase tracking-wider hover:bg-surface-container-high transition-colors disabled:opacity-60"
+            @click="reEvaluate"
+          >
+            {{ evaluating ? "Evaluating…" : "Re-evaluate" }}
+          </button>
+        </div>
+        <ErrorTerminal v-if="evaluateError" :message="evaluateError" />
       </div>
 
       <div ref="reportRef" class="space-y-6 bg-background p-1">
@@ -501,7 +513,7 @@ onMounted(() => {
             <template v-if="evaluation">
               <div class="flex items-center gap-5 justify-center">
                 <div class="relative w-28 h-28 shrink-0 flex items-center justify-center">
-                  <svg class="w-full h-full -rotate-90" viewbox="0 0 120 120">
+                  <svg class="w-full h-full -rotate-90" viewBox="0 0 120 120">
                     <circle class="text-surface-container" cx="60" cy="60" fill="none" r="50" stroke="currentColor" stroke-width="10" />
                     <circle
                       :class="scoreColor(evaluation.score)"
@@ -700,7 +712,7 @@ onMounted(() => {
             </div>
             <details class="mt-3">
               <summary class="text-label-caps font-label-caps text-on-surface-variant uppercase cursor-pointer select-none">Technical details</summary>
-              <pre class="mt-2 p-3 font-code-xs text-code-xs text-on-surface-variant bg-surface-container-low rounded overflow-x-auto whitespace-pre-wrap">{{ aiReview.error }}</pre>
+              <ErrorTerminal class="mt-2" :message="aiReview.error" />
             </details>
           </template>
           <p v-else class="text-body-sm text-on-surface-variant">AI review not available.</p>
@@ -710,10 +722,16 @@ onMounted(() => {
           <div class="px-6 py-4 border-b border-outline-variant bg-surface-container-low">
             <h3 class="font-headline-md text-headline-md text-on-surface">Detailed Signal Breakdown</h3>
           </div>
-          <div class="p-4 flex flex-col gap-4">
-            <div v-for="group in groupedSignalRows" :key="group.category">
-              <h4 class="text-label-caps font-label-caps text-primary uppercase tracking-wider mb-2">{{ group.category }}</h4>
-              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+          <div class="flex flex-col">
+            <div v-for="group in groupedSignalRows" :key="group.category" class="border-b border-outline-variant last:border-b-0">
+              <button
+                class="w-full px-4 py-2 flex items-center justify-between hover:bg-surface-container-high transition-colors"
+                @click="toggleSignalGroup(group.category)"
+              >
+                <span class="text-label-caps font-label-caps text-primary uppercase tracking-wider">{{ group.category }}</span>
+                <span class="material-symbols-outlined text-[16px] text-on-surface-variant">{{ (openSignalGroups[group.category] ?? true) ? "expand_less" : "expand_more" }}</span>
+              </button>
+              <div v-if="openSignalGroups[group.category] ?? true" class="p-4 pt-0 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                 <div v-for="row in group.rows" :key="row.name" class="p-3 rounded-lg bg-surface-container-low flex flex-col gap-1">
                   <span class="font-label-caps text-[10px] text-secondary uppercase font-semibold">{{ row.label }}</span>
                   <span class="font-headline-md text-headline-md font-bold text-on-surface font-code-md">{{ row.display }}</span>

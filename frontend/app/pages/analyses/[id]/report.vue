@@ -98,7 +98,7 @@ onMounted(() => {
 
       <div v-else class="space-y-4">
         <p class="text-body-sm text-on-surface-variant">No report has been generated for this analysis yet.</p>
-        <p v-if="error" class="text-body-sm text-error">{{ error }}</p>
+        <ErrorTerminal v-if="error" :message="error" />
         <button
           :disabled="generating"
           class="bg-primary text-on-primary px-4 py-2 rounded font-label-caps text-label-caps uppercase tracking-wider hover:bg-primary-container transition-all disabled:opacity-60 flex items-center gap-2"
