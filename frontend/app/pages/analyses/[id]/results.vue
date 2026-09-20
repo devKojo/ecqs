@@ -504,7 +504,7 @@ onMounted(() => {
                   <svg class="w-full h-full -rotate-90" viewbox="0 0 120 120">
                     <circle class="text-surface-container" cx="60" cy="60" fill="none" r="50" stroke="currentColor" stroke-width="10" />
                     <circle
-                      :class="barClass(interpretScore(evaluation.score))"
+                      :class="scoreColor(evaluation.score)"
                       cx="60"
                       cy="60"
                       fill="none"
