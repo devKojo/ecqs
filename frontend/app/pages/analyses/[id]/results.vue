@@ -191,24 +191,32 @@ const evaluating = ref(false);
 const evaluateError = ref("");
 
 const submissionIdCopied = ref(false);
+function fallbackCopy(text: string) {
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    document.execCommand("copy");
+  } catch {
+    // Nothing more we can do - both copy paths are unavailable in this context.
+  }
+  document.body.removeChild(textarea);
+}
 async function copySubmissionId() {
   if (!analysis.value) return;
   const id = analysis.value.submissionId;
-  try {
-    await navigator.clipboard.writeText(id);
-  } catch {
-    // Clipboard API can be unavailable/blocked (older browsers, missing
-    // permission, no user-activation context) - fall back to the classic
-    // execCommand approach via a throwaway textarea rather than failing silently.
-    const textarea = document.createElement("textarea");
-    textarea.value = id;
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    document.body.appendChild(textarea);
-    textarea.select();
-    document.execCommand("copy");
-    document.body.removeChild(textarea);
-  }
+  // navigator.clipboard.writeText() can reject OR hang indefinitely with no
+  // user-activation/permission context (observed: it never settles at all,
+  // not even a rejection) - race it against a short timeout so a stuck
+  // Clipboard API can never block the fallback or the "Copied!" feedback.
+  const clipboardSucceeded = await Promise.race([
+    navigator.clipboard?.writeText(id).then(() => true, () => false) ?? Promise.resolve(false),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 400)),
+  ]);
+  if (!clipboardSucceeded) fallbackCopy(id);
   submissionIdCopied.value = true;
   setTimeout(() => (submissionIdCopied.value = false), 1500);
 }
