@@ -54,7 +54,7 @@ export interface StaticResult {
     breakdown: Record<string, EcqsBreakdownEntry>;
   };
 }
-export type SectionKey = "breakdown" | "methodology" | "summary" | "eslint";
+export type SectionKey = "breakdown" | "methodology" | "summary" | "security" | "eslint";
 
 const props = defineProps<{
   result: StaticResult;
@@ -261,25 +261,33 @@ function interpretationColor(interpretation: string) {
   </div>
 
   <div class="border-b border-outline-variant">
-    <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">Security (OWASP + secrets)</div>
-    <div v-if="result.security.owaspFindings.length === 0 && result.security.secrets.length === 0" class="px-4 py-2 text-body-sm text-on-surface-variant">
-      No OWASP patterns or secrets detected.
-    </div>
-    <ul v-else class="divide-y divide-outline-variant">
-      <li v-for="(f, i) in result.security.owaspFindings" :key="`owasp-${i}`" class="px-4 py-2 text-body-sm flex gap-3">
-        <span class="font-code-xs font-code-xs text-on-surface-variant w-12 shrink-0">L{{ f.line }}</span>
-        <span class="font-bold text-error text-[10px] w-20 shrink-0">{{ f.cweId }}</span>
-        <span class="text-on-surface">
-          {{ f.owaspCategory }}
-          <span class="block text-on-surface-variant">{{ f.remediationHint }}</span>
-        </span>
-      </li>
-      <li v-for="(f, i) in result.security.secrets" :key="`secret-${i}`" class="px-4 py-2 text-body-sm flex gap-3">
-        <span class="font-code-xs font-code-xs text-on-surface-variant w-12 shrink-0">L{{ f.line }}</span>
-        <span class="font-bold text-error text-[10px] w-20 shrink-0">Secret</span>
-        <span class="text-on-surface">{{ f.kind }}</span>
-      </li>
-    </ul>
+    <button
+      class="w-full px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider flex items-center justify-between hover:bg-surface-container-high transition-colors"
+      @click="emit('toggle-section', 'security')"
+    >
+      <span>Security (OWASP + secrets)</span>
+      <span class="material-symbols-outlined text-[16px]">{{ sectionOpen.security ? "expand_less" : "expand_more" }}</span>
+    </button>
+    <template v-if="sectionOpen.security">
+      <div v-if="result.security.owaspFindings.length === 0 && result.security.secrets.length === 0" class="px-4 py-2 text-body-sm text-on-surface-variant">
+        No OWASP patterns or secrets detected.
+      </div>
+      <ul v-else class="divide-y divide-outline-variant">
+        <li v-for="(f, i) in result.security.owaspFindings" :key="`owasp-${i}`" class="px-4 py-2 text-body-sm flex gap-3">
+          <span class="font-code-xs font-code-xs text-on-surface-variant w-12 shrink-0">L{{ f.line }}</span>
+          <span class="font-bold text-error text-[10px] w-20 shrink-0">{{ f.cweId }}</span>
+          <span class="text-on-surface">
+            {{ f.owaspCategory }}
+            <span class="block text-on-surface-variant">{{ f.remediationHint }}</span>
+          </span>
+        </li>
+        <li v-for="(f, i) in result.security.secrets" :key="`secret-${i}`" class="px-4 py-2 text-body-sm flex gap-3">
+          <span class="font-code-xs font-code-xs text-on-surface-variant w-12 shrink-0">L{{ f.line }}</span>
+          <span class="font-bold text-error text-[10px] w-20 shrink-0">Secret</span>
+          <span class="text-on-surface">{{ f.kind }}</span>
+        </li>
+      </ul>
+    </template>
   </div>
 
   <div>

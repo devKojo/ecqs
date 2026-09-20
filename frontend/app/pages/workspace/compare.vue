@@ -193,10 +193,10 @@ function interpretationColor(interpretation: string) {
   return "text-error";
 }
 
-type SectionKey = "breakdown" | "methodology" | "summary" | "eslint";
+type SectionKey = "breakdown" | "methodology" | "summary" | "security" | "eslint";
 const sectionOpen = reactive<Record<"A" | "B", Record<SectionKey, boolean>>>({
-  A: { breakdown: false, methodology: false, summary: true, eslint: true },
-  B: { breakdown: false, methodology: false, summary: true, eslint: true },
+  A: { breakdown: false, methodology: false, summary: true, security: true, eslint: true },
+  B: { breakdown: false, methodology: false, summary: true, security: true, eslint: true },
 });
 function toggleSection(side: "A" | "B", section: SectionKey) {
   sectionOpen[side][section] = !sectionOpen[side][section];
