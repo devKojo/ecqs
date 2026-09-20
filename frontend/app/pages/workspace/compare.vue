@@ -37,6 +37,7 @@ interface DependencyVulnerability {
 interface DependencyVulnerabilityResult {
   package: string;
   version: string;
+  ecosystem: string;
   vulnerabilities: DependencyVulnerability[];
 }
 interface EcqsBreakdownEntry {
@@ -246,6 +247,31 @@ function closeMaximized(kind: "static" | "dynamic", side: "A" | "B") {
   maximized[kind][side] = false;
 }
 
+type ResultKind = "static" | "dynamic" | "compare" | "refactor";
+
+// Starting a different type of analysis clears every other type's result
+// from view - the workspace only ever shows one train of thought at a time
+// instead of accumulating stale cards from earlier runs.
+function clearResultsExcept(kind: ResultKind) {
+  if (kind !== "static") {
+    staticResults.A = null;
+    staticResults.B = null;
+    maximized.static.A = false;
+    maximized.static.B = false;
+  }
+  if (kind !== "dynamic") {
+    dynamicResults.A = null;
+    dynamicResults.B = null;
+    maximized.dynamic.A = false;
+    maximized.dynamic.B = false;
+  }
+  if (kind !== "compare") compareResult.value = null;
+  if (kind !== "refactor") refactorResult.value = null;
+}
+
+const drawerOpen = ref(false);
+const hasDrawerContent = computed(() => !!compareResult.value || !!refactorResult.value);
+
 async function exportStaticAnalysisPdf(side: "A" | "B") {
   const el = reportRefs[side];
   const result = staticResults[side];
@@ -335,6 +361,7 @@ async function exportStaticAnalysisPdf(side: "A" | "B") {
 
 async function runStaticAnalysis() {
   actionError.value = "";
+  clearResultsExcept("static");
   runningStatic.value = true;
   try {
     const jobs: Promise<void>[] = [];
@@ -368,6 +395,7 @@ async function runStaticAnalysis() {
 
 async function runDynamicAnalysis() {
   actionError.value = "";
+  clearResultsExcept("dynamic");
   runningDynamic.value = true;
   try {
     const jobs: Promise<void>[] = [];
@@ -404,13 +432,14 @@ async function runRefactor() {
   const source = side === "A" ? sourceA : sourceB;
   if (!source.code.trim()) return;
   actionError.value = "";
+  clearResultsExcept("refactor");
   runningRefactor.value = true;
-  refactorResult.value = null;
   try {
     refactorResult.value = await request<RefactorResult>("/workspace/refactor", {
       method: "POST",
       body: { code: source.code, language: source.language ?? "plaintext", filename: source.filename },
     });
+    drawerOpen.value = true;
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : "Refactor generation failed";
   } finally {
@@ -421,8 +450,8 @@ async function runRefactor() {
 async function runCompare() {
   if (!bothLoaded.value) return;
   actionError.value = "";
+  clearResultsExcept("compare");
   runningCompare.value = true;
-  compareResult.value = null;
   try {
     compareResult.value = await request<CompareResult>("/workspace/compare", {
       method: "POST",
@@ -431,6 +460,7 @@ async function runCompare() {
         sourceB: { code: sourceB.code, language: sourceB.language ?? "plaintext", filename: sourceB.filename },
       },
     });
+    drawerOpen.value = true;
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : "Comparison failed";
   } finally {
@@ -545,7 +575,10 @@ async function runCompare() {
       />
     </section>
 
-    <section class="fixed bottom-0 left-64 right-0 z-20 px-margin py-4 flex flex-wrap items-center gap-4 bg-surface-container border-t border-outline-variant shadow-[0_-4px_12px_rgba(0,0,0,0.08)]">
+    <section
+      class="fixed bottom-0 left-64 z-20 px-margin py-4 flex flex-wrap items-center gap-4 bg-surface-container border-t border-outline-variant shadow-[0_-4px_12px_rgba(0,0,0,0.08)] transition-[right] duration-300"
+      :class="drawerOpen && hasDrawerContent ? 'right-[440px]' : 'right-0'"
+    >
       <button
         :disabled="!anyLoaded || runningStatic"
         class="bg-primary text-on-primary px-6 py-2.5 rounded-lg flex items-center gap-2 font-bold hover:shadow-lg transition-all active:scale-[0.98] disabled:opacity-50"
@@ -584,23 +617,17 @@ async function runCompare() {
         <span class="material-symbols-outlined">compare_arrows</span>
         {{ runningCompare ? "Comparing…" : "Compare Sources" }}
       </button>
+      <button
+        v-if="hasDrawerContent && !drawerOpen"
+        class="p-2.5 rounded-lg border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center"
+        title="Reopen results drawer"
+        @click="drawerOpen = true"
+      >
+        <span class="material-symbols-outlined">dock_to_left</span>
+      </button>
     </section>
 
     <ErrorTerminal v-if="actionError" :message="actionError" />
-
-    <section v-if="compareResult" class="bg-surface-container border border-outline-variant rounded-lg p-6">
-      <div class="flex items-center gap-3 mb-2">
-        <span class="bg-primary text-on-primary text-label-caps font-label-caps px-3 py-1 rounded-full uppercase tracking-wider">
-          Winner: {{ compareResult.winner === "tie" ? "Tie" : `Source ${compareResult.winner}` }}
-        </span>
-      </div>
-      <p class="text-body-md text-on-surface mb-3">{{ compareResult.summary }}</p>
-      <ul class="space-y-1">
-        <li v-for="(d, i) in compareResult.differences" :key="i" class="text-body-sm text-on-surface-variant flex gap-2">
-          <span class="material-symbols-outlined text-[16px] text-primary">arrow_right</span>{{ d }}
-        </li>
-      </ul>
-    </section>
 
     <section v-if="staticResults.A || staticResults.B" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div v-for="side in (['A', 'B'] as const)" :key="side">
@@ -726,21 +753,51 @@ async function runCompare() {
       </div>
     </Teleport>
 
-    <section v-if="refactorResult" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
-      <div class="px-6 py-4 border-b border-outline-variant bg-surface-container-highest">
-        <h3 class="font-headline-md text-headline-md text-on-surface">{{ refactorResult.issue }}</h3>
-        <p class="text-body-sm text-on-surface-variant mt-1">{{ refactorResult.explanation }}</p>
-      </div>
-      <div class="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-outline-variant">
-        <div class="p-4">
-          <span class="text-label-caps font-label-caps text-error uppercase tracking-wider">Before</span>
-          <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-x-auto">{{ refactorResult.before }}</pre>
+    <Teleport to="body">
+      <div
+        v-if="hasDrawerContent"
+        class="fixed top-16 right-0 bottom-0 z-30 w-full max-w-[440px] bg-surface-container-lowest border-l border-outline-variant shadow-2xl flex flex-col transition-transform duration-300"
+        :class="drawerOpen ? 'translate-x-0' : 'translate-x-full'"
+      >
+        <div class="px-4 py-3 border-b border-outline-variant bg-surface-container flex items-center justify-between shrink-0">
+          <span class="font-headline-md text-headline-md text-on-surface">Comparison &amp; Refactor</span>
+          <button class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center" title="Close" @click="drawerOpen = false">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
         </div>
-        <div class="p-4">
-          <span class="text-label-caps font-label-caps text-primary uppercase tracking-wider">After</span>
-          <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-x-auto">{{ refactorResult.after }}</pre>
+        <div class="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+          <section v-if="compareResult" class="bg-surface-container border border-outline-variant rounded-lg p-4">
+            <div class="flex items-center gap-3 mb-2">
+              <span class="bg-primary text-on-primary text-label-caps font-label-caps px-3 py-1 rounded-full uppercase tracking-wider">
+                Winner: {{ compareResult.winner === "tie" ? "Tie" : `Source ${compareResult.winner}` }}
+              </span>
+            </div>
+            <p class="text-body-md text-on-surface mb-3">{{ compareResult.summary }}</p>
+            <ul class="space-y-1">
+              <li v-for="(d, i) in compareResult.differences" :key="i" class="text-body-sm text-on-surface-variant flex gap-2">
+                <span class="material-symbols-outlined text-[16px] text-primary">arrow_right</span>{{ d }}
+              </li>
+            </ul>
+          </section>
+
+          <section v-if="refactorResult" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
+            <div class="px-4 py-3 border-b border-outline-variant bg-surface-container-highest">
+              <h3 class="font-headline-md text-headline-md text-on-surface">{{ refactorResult.issue }}</h3>
+              <p class="text-body-sm text-on-surface-variant mt-1">{{ refactorResult.explanation }}</p>
+            </div>
+            <div class="flex flex-col divide-y divide-outline-variant">
+              <div class="p-3">
+                <span class="text-label-caps font-label-caps text-error uppercase tracking-wider">Before</span>
+                <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-x-auto">{{ refactorResult.before }}</pre>
+              </div>
+              <div class="p-3">
+                <span class="text-label-caps font-label-caps text-primary uppercase tracking-wider">After</span>
+                <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-x-auto">{{ refactorResult.after }}</pre>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
-    </section>
+    </Teleport>
   </div>
 </template>
