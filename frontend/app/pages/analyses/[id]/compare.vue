@@ -1,6 +1,6 @@
 <script setup lang="ts">
 definePageMeta({ middleware: "auth", layout: "app" });
-useHead({ title: "Code Comparison Workspace | ECQS", htmlAttrs: { class: "dark" } });
+useHead({ title: "Code Comparison Workspace | ECQS" });
 
 interface AnalysisDetailDTO {
   id: string;

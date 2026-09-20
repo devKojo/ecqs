@@ -131,3 +131,39 @@ export async function compareSnippets(sourceA: ComparisonSource, sourceB: Compar
     },
   ]);
 }
+
+const architectureAntiPatternSchema = z.object({
+  type: z.enum(["GOD_CLASS", "FAT_CONTROLLER", "ANEMIC_DOMAIN_MODEL", "SERVICE_SPRAWL", "SHOTGUN_SURGERY_RISK", "SRP_VIOLATION", "OTHER"]),
+  description: z.string().describe("What was observed and why it qualifies as this anti-pattern"),
+  severity: z.enum(["LOW", "MEDIUM", "HIGH"]),
+});
+
+const architectureAssessmentSchema = z.object({
+  antiPatterns: z.array(architectureAntiPatternSchema),
+  confidence: z.number().min(0).max(1).describe("Overall confidence in this assessment"),
+});
+
+export type ArchitectureAssessment = z.infer<typeof architectureAssessmentSchema>;
+
+const ARCHITECTURE_SYSTEM_PROMPT = `You are a senior software architect performing an architectural review as part \
+of the Enterprise Code Quality Signal (ECQS) platform. You will be shown a bounded sample of files from a submitted \
+repository. Identify any of the following architectural anti-patterns, which require semantic understanding of intent \
+rather than simple threshold checks: God Class, Fat Controller, Anemic Domain Model, Service Sprawl, Shotgun Surgery \
+Risk, or a general Single Responsibility Principle violation. Only report an anti-pattern when you have concrete \
+evidence from the sample (name the file/class). If the sample shows no anti-patterns, return an empty list rather than \
+inventing one. Rate your overall confidence honestly - a sparse sample warrants low confidence.`;
+
+// A lightweight version of the spec's ARCHITECTURAL_REVIEW prompt (§7):
+// feeds AIS's anti-pattern penalty term with real semantic findings instead
+// of keyword-counting the general code review's `concerns` list.
+export async function assessArchitecture(sourceSample: string, sourceUrl: string): Promise<ArchitectureAssessment> {
+  const model = getClient().withStructuredOutput(architectureAssessmentSchema);
+
+  return model.invoke([
+    { role: "system", content: ARCHITECTURE_SYSTEM_PROMPT },
+    {
+      role: "user",
+      content: `Repository: ${sourceUrl}\n\nSampled files:\n\n${sourceSample}`,
+    },
+  ]);
+}

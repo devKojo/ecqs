@@ -66,23 +66,15 @@ onMounted(load);
         No refactor suggestions generated yet.
       </div>
 
-      <div v-for="r in refactors" :key="r.id" class="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden">
-        <div class="px-6 py-4 border-b border-outline-variant bg-surface-container-low">
-          <h3 class="font-headline-md text-headline-md text-on-surface">{{ r.file }}</h3>
-          <p class="text-body-sm text-on-surface-variant mt-1 italic">Concern: {{ r.concern }}</p>
-          <p class="text-body-sm text-on-surface mt-2">{{ r.explanation }}</p>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-outline-variant">
-          <div class="p-4">
-            <span class="text-label-caps font-label-caps text-error uppercase tracking-wider">Before</span>
-            <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-x-auto">{{ r.before }}</pre>
-          </div>
-          <div class="p-4">
-            <span class="text-label-caps font-label-caps text-primary uppercase tracking-wider">After</span>
-            <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-x-auto">{{ r.after }}</pre>
-          </div>
-        </div>
-      </div>
+      <RefactorSuggestionCard
+        v-for="r in refactors"
+        :key="r.id"
+        :file="r.file"
+        :concern="r.concern"
+        :explanation="r.explanation"
+        :before="r.before"
+        :after="r.after"
+      />
     </template>
   </div>
 </template>

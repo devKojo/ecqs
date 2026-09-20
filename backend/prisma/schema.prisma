@@ -60,6 +60,9 @@ model ECQSScore {
   analysisId   String
   score        Float
   breakdown    Json
+  mci          Float?
+  tdri         Float?
+  pri          Float?
   createdAt    DateTime @default(now())
 }
 
@@ -69,10 +72,14 @@ model Report {
   s3Key      String
 }
 
+// Weight Profile store (CodeLens spec §10.3 named ECQS weight profiles).
 model AnalysisConfiguration {
-  id      String @id @default(uuid())
-  name    String
-  weights Json
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  weights     Json
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now())
 }
 
 model Notification {

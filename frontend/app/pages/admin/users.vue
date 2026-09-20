@@ -1,6 +1,6 @@
 <script setup lang="ts">
 definePageMeta({ middleware: "auth", layout: "app" });
-useHead({ title: "Users | ECQS Admin", htmlAttrs: { class: "dark" } });
+useHead({ title: "Users | ECQS Admin" });
 
 interface UserDTO {
   id: string;

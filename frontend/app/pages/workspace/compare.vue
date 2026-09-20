@@ -2,7 +2,7 @@
 import JSZip from "jszip";
 
 definePageMeta({ middleware: "auth", layout: "app" });
-useHead({ title: "Code Comparison Workspace | ECQS", htmlAttrs: { class: "dark" } });
+useHead({ title: "Code Comparison Workspace | ECQS" });
 
 interface Side {
   filename: string;

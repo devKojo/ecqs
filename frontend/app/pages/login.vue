@@ -28,6 +28,7 @@ async function onSubmit() {
 <template>
   <main class="relative z-10 w-full max-w-md px-6 flex flex-col items-center justify-center min-h-screen mx-auto">
     <div class="mesh-background" />
+    <ThemeToggleButton class="fixed top-4 right-4 z-20" />
     <div class="card p-8 rounded-xl flex flex-col gap-6 w-full">
       <div class="space-y-2">
         <h1 class="font-headline-md text-headline-md text-on-surface">Sign In to ECQS Platform</h1>

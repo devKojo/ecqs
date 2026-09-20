@@ -1,0 +1,9 @@
+-- AlterTable
+ALTER TABLE "AnalysisConfiguration" ADD COLUMN     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ADD COLUMN     "description" TEXT,
+ADD COLUMN     "isDefault" BOOLEAN NOT NULL DEFAULT false;
+
+-- AlterTable
+ALTER TABLE "ECQSScore" ADD COLUMN     "mci" DOUBLE PRECISION,
+ADD COLUMN     "pri" DOUBLE PRECISION,
+ADD COLUMN     "tdri" DOUBLE PRECISION;

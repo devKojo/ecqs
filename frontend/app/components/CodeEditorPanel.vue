@@ -1,35 +1,6 @@
 <script setup lang="ts">
-import hljs from "highlight.js/lib/core";
-import javascript from "highlight.js/lib/languages/javascript";
-import typescript from "highlight.js/lib/languages/typescript";
-import python from "highlight.js/lib/languages/python";
-import xml from "highlight.js/lib/languages/xml";
-import css from "highlight.js/lib/languages/css";
-import java from "highlight.js/lib/languages/java";
-import ruby from "highlight.js/lib/languages/ruby";
-import go from "highlight.js/lib/languages/go";
-import rust from "highlight.js/lib/languages/rust";
-import shell from "highlight.js/lib/languages/shell";
-import json from "highlight.js/lib/languages/json";
-import cpp from "highlight.js/lib/languages/cpp";
-import csharp from "highlight.js/lib/languages/csharp";
-import php from "highlight.js/lib/languages/php";
 import "highlight.js/styles/vs2015.css";
-
-hljs.registerLanguage("javascript", javascript);
-hljs.registerLanguage("typescript", typescript);
-hljs.registerLanguage("python", python);
-hljs.registerLanguage("xml", xml);
-hljs.registerLanguage("css", css);
-hljs.registerLanguage("java", java);
-hljs.registerLanguage("ruby", ruby);
-hljs.registerLanguage("go", go);
-hljs.registerLanguage("rust", rust);
-hljs.registerLanguage("shell", shell);
-hljs.registerLanguage("json", json);
-hljs.registerLanguage("cpp", cpp);
-hljs.registerLanguage("csharp", csharp);
-hljs.registerLanguage("php", php);
+import { detectLanguage, highlightCode } from "~/utils/detect-language";
 
 const props = defineProps<{
   label: string;
@@ -46,76 +17,13 @@ const emit = defineEmits<{
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const preRef = ref<HTMLElement | null>(null);
 
-const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
-  js: "javascript",
-  jsx: "javascript",
-  mjs: "javascript",
-  cjs: "javascript",
-  ts: "typescript",
-  tsx: "typescript",
-  mts: "typescript",
-  cts: "typescript",
-  py: "python",
-  html: "xml",
-  htm: "xml",
-  xml: "xml",
-  css: "css",
-  java: "java",
-  rb: "ruby",
-  go: "go",
-  rs: "rust",
-  sh: "shell",
-  bash: "shell",
-  json: "json",
-  cpp: "cpp",
-  cc: "cpp",
-  cxx: "cpp",
-  h: "cpp",
-  hpp: "cpp",
-  cs: "csharp",
-  php: "php",
-};
-
-// Content-based detection (hljs.highlightAuto) is unreliable for short or idiom-light
-// snippets - e.g. a .ts file with only type annotations and no interfaces/generics/enums
-// scores higher as plain JavaScript, which then fails to parse server-side. When the
-// filename carries a recognized extension, trust it over content sniffing.
-const detectedLanguage = computed(() => {
-  const ext = props.filename.split(".").pop()?.toLowerCase();
-  if (ext && EXTENSION_LANGUAGE_MAP[ext]) return EXTENSION_LANGUAGE_MAP[ext];
-  if (!props.code.trim()) return null;
-  const result = hljs.highlightAuto(props.code, [
-    "javascript",
-    "typescript",
-    "python",
-    "xml",
-    "css",
-    "java",
-    "ruby",
-    "go",
-    "rust",
-    "shell",
-    "json",
-    "cpp",
-    "csharp",
-    "php",
-  ]);
-  return result.language ?? null;
-});
+const detectedLanguage = computed(() => detectLanguage(props.filename, props.code));
 
 watch(detectedLanguage, (lang) => {
   if (lang) emit("languageDetected", lang);
 });
 
-const highlightedHtml = computed(() => {
-  if (!props.code) return "";
-  const lang = detectedLanguage.value;
-  try {
-    return lang ? hljs.highlight(props.code, { language: lang }).value : hljs.highlightAuto(props.code).value;
-  } catch {
-    return props.code;
-  }
-});
+const highlightedHtml = computed(() => highlightCode(props.code, detectedLanguage.value) || "");
 
 const lineCount = computed(() => Math.max(1, props.code.split("\n").length));
 

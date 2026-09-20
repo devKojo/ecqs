@@ -52,7 +52,7 @@ async function load() {
 
 onMounted(load);
 
-useHead({ title: computed(() => (project.value ? `${project.value.name} | ECQS` : "Project | ECQS")), htmlAttrs: { class: "dark" } });
+useHead({ title: computed(() => (project.value ? `${project.value.name} | ECQS` : "Project | ECQS")) });
 </script>
 
 <template>

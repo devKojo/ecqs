@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { redisConnection } from "@infra/redis/connection";
 import { prisma } from "@infra/database/prisma";
 import { collectSourceSample } from "@infra/sandbox/docker-sandbox";
-import { reviewCode } from "@infra/ai/code-review-chain";
+import { assessArchitecture, reviewCode } from "@infra/ai/code-review-chain";
 import type { AnalysisJobData } from "@queues/analysis-job.types";
 
 function isRetryable(err: unknown): boolean {
@@ -22,6 +22,7 @@ export const aiWorker = new Worker<AnalysisJobData>(
 
     let payload: Prisma.InputJsonValue;
     let score = 0;
+    let antiPatternCount = 0;
 
     const sample = await collectSourceSample(submission.sourceUrl);
 
@@ -33,7 +34,20 @@ export const aiWorker = new Worker<AnalysisJobData>(
       try {
         const review = await reviewCode(sample.output, submission.sourceUrl);
         score = review.score;
-        payload = { ...review };
+
+        // Lightweight ARCHITECTURAL_REVIEW (spec §7) — feeds AIS's anti-pattern
+        // penalty term with real semantic findings. A failure here degrades to
+        // zero anti-patterns rather than failing the whole AI stage: it's a
+        // secondary signal, not the primary review.
+        let architecture: { antiPatterns: unknown[]; confidence: number } = { antiPatterns: [], confidence: 0 };
+        try {
+          architecture = await assessArchitecture(sample.output, submission.sourceUrl);
+        } catch (err) {
+          if (isRetryable(err)) throw err;
+        }
+        antiPatternCount = architecture.antiPatterns.length;
+
+        payload = { ...review, architecture } as unknown as Prisma.InputJsonValue;
       } catch (err) {
         if (isRetryable(err)) throw err;
         payload = { error: err instanceof Error ? err.message : String(err) };
@@ -44,8 +58,11 @@ export const aiWorker = new Worker<AnalysisJobData>(
       data: { analysisId, kind: "ai", payload },
     });
 
-    await prisma.metric.create({
-      data: { analysisId, name: "aiQualityScore", value: score },
+    await prisma.metric.createMany({
+      data: [
+        { analysisId, name: "aiQualityScore", value: score },
+        { analysisId, name: "aiAntiPatternCount", value: antiPatternCount },
+      ],
     });
 
     await prisma.analysis.update({ where: { id: analysisId }, data: { status: "ANALYSIS_COMPLETE" } });

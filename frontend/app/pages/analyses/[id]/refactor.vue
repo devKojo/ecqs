@@ -1,6 +1,6 @@
 <script setup lang="ts">
 definePageMeta({ middleware: "auth", layout: "app" });
-useHead({ title: "AI-Powered Refactor Workspace | ECQS", htmlAttrs: { class: "dark" } });
+useHead({ title: "AI-Powered Refactor Workspace | ECQS" });
 
 interface AnalysisDetailDTO {
   id: string;
@@ -118,22 +118,15 @@ onMounted(load);
           <p v-if="error" class="text-body-sm text-error">{{ error }}</p>
         </div>
 
-        <div v-if="latestResult" class="bg-surface-container border border-outline-variant rounded-xl overflow-hidden">
-          <div class="px-6 py-4 border-b border-outline-variant bg-surface-container-highest">
-            <h3 class="font-headline-md text-headline-md text-on-surface">{{ latestResult.file }}</h3>
-            <p class="text-body-sm text-on-surface-variant mt-1">{{ latestResult.explanation }}</p>
-          </div>
-          <div class="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-outline-variant">
-            <div class="p-4">
-              <span class="text-label-caps font-label-caps text-error uppercase tracking-wider">Before</span>
-              <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-x-auto">{{ latestResult.before }}</pre>
-            </div>
-            <div class="p-4">
-              <span class="text-label-caps font-label-caps text-primary uppercase tracking-wider">After</span>
-              <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-x-auto">{{ latestResult.after }}</pre>
-            </div>
-          </div>
-        </div>
+        <RefactorSuggestionCard
+          v-if="latestResult"
+          :key="latestResult.id"
+          :file="latestResult.file"
+          :concern="latestResult.concern"
+          :explanation="latestResult.explanation"
+          :before="latestResult.before"
+          :after="latestResult.after"
+        />
       </template>
     </template>
   </div>

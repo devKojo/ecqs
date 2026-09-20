@@ -1,8 +1,97 @@
 import { Worker } from "bullmq";
+import type { Prisma } from "@prisma/client";
 import { redisConnection } from "@infra/redis/connection";
 import { prisma } from "@infra/database/prisma";
 import { dynamicAnalysisQueue } from "@queues/dynamic.queue";
 import type { AnalysisJobData } from "@queues/analysis-job.types";
+import { collectStaticAnalysisSample } from "@infra/sandbox/docker-sandbox";
+import { parseSample, languageForPath, type SampledFile } from "@infra/signals/sample-parser";
+import { runStaticAnalysis, type StaticFinding } from "@infra/static-analysis/eslint-analyzer";
+import { detectSecrets } from "@infra/signals/security-signals";
+import { computeDocumentationCoverage } from "@infra/signals/documentation-signals";
+import { computeMaintainabilitySignal } from "@infra/signals/maintainability-signals";
+import { computeArchitectureSignal } from "@infra/signals/architecture-signals";
+import { computeCyclomaticComplexity } from "@infra/signals/performance-signals";
+import { computeTestingSignal } from "@infra/signals/testing-signals";
+import { computeReliabilitySignal } from "@infra/signals/reliability-signals";
+import { scanOwaspPatterns, type OwaspFinding } from "@infra/security/owasp-patterns";
+import { checkDependencies, type DependencyVulnerabilityResult } from "@infra/security/osv-client";
+
+interface FindingWithFile extends StaticFinding {
+  file: string;
+}
+
+function severityBucket(severity: string): "critical" | "high" | "medium" {
+  const s = severity.toUpperCase();
+  if (s.includes("CRIT")) return "critical";
+  if (s.includes("HIGH")) return "high";
+  return "medium";
+}
+
+async function analyzeSample(files: SampledFile[]) {
+  const eslintFindings: FindingWithFile[] = [];
+  let totalLoc = 0;
+
+  for (const file of files) {
+    const language = languageForPath(file.path);
+    totalLoc += file.content.split("\n").length;
+    if (!language) continue;
+    const result = runStaticAnalysis(file.content, language);
+    for (const finding of result.findings) eslintFindings.push({ ...finding, file: file.path });
+  }
+
+  const loc100 = Math.max(totalLoc / 100, 1);
+  const errorCount = eslintFindings.filter((f) => f.severity === "error").length;
+  const warningCount = eslintFindings.filter((f) => f.severity === "warning").length;
+
+  const secrets = detectSecrets(files);
+  const owaspFindings: OwaspFinding[] = scanOwaspPatterns(files);
+  const documentation = computeDocumentationCoverage(files);
+  const maintainability = computeMaintainabilitySignal(files);
+  const architecture = computeArchitectureSignal(files);
+  const performance = computeCyclomaticComplexity(files);
+  const testing = computeTestingSignal(files);
+  const reliability = computeReliabilitySignal(files);
+
+  let dependencyVulnerabilities: DependencyVulnerabilityResult[] = [];
+  const packageJsonFile = files.find((f) => f.path === "package.json" || f.path.endsWith("/package.json"));
+  if (packageJsonFile) {
+    dependencyVulnerabilities = await checkDependencies(packageJsonFile.content);
+  }
+
+  const severityCounts = { critical: 0, high: 0, medium: 0 };
+  for (const dep of dependencyVulnerabilities) {
+    for (const vuln of dep.vulnerabilities) severityCounts[severityBucket(vuln.severity)] += 1;
+  }
+
+  return {
+    eslintFindings,
+    secrets,
+    owaspFindings,
+    dependencyVulnerabilities,
+    metrics: [
+      { name: "eslintErrorDensity", value: errorCount / loc100 },
+      { name: "eslintWarningDensity", value: warningCount / loc100 },
+      { name: "duplicationPercent", value: maintainability.duplicationPercent },
+      { name: "avgFunctionLength", value: maintainability.avgFunctionLength },
+      { name: "docCoveragePercent", value: documentation.coveragePercent },
+      { name: "avgAfferentCoupling", value: architecture.avgAfferentCoupling },
+      { name: "avgEfferentCoupling", value: architecture.avgEfferentCoupling },
+      { name: "godClassCandidates", value: architecture.godClassCandidates },
+      { name: "circularDependencyCount", value: architecture.circularDependencyCount },
+      { name: "avgCyclomaticComplexity", value: performance.avgCyclomaticComplexity },
+      { name: "functionsOverThreshold", value: performance.functionsOverThreshold },
+      { name: "testToCodeRatio", value: testing.testToCodeRatio },
+      { name: "errorHandlingCoveragePercent", value: reliability.errorHandlingCoveragePercent },
+      { name: "loggingCoveragePercent", value: reliability.loggingCoveragePercent },
+      { name: "secretsFound", value: secrets.length },
+      { name: "owaspFindingsCount", value: owaspFindings.length },
+      { name: "dependencyVulnCriticalCount", value: severityCounts.critical },
+      { name: "dependencyVulnHighCount", value: severityCounts.high },
+      { name: "dependencyVulnMediumCount", value: severityCounts.medium },
+    ],
+  };
+}
 
 export const staticWorker = new Worker<AnalysisJobData>(
   "ecqs-static-analysis",
@@ -11,13 +100,36 @@ export const staticWorker = new Worker<AnalysisJobData>(
 
     await prisma.analysis.update({ where: { id: analysisId }, data: { status: "PROCESSING" } });
 
-    // Placeholder: Tree-sitter parsing + metric generation implemented in Phase 4
+    const submission = await prisma.submission.findUnique({ where: { id: submissionId } });
+    if (!submission) throw new Error(`Submission ${submissionId} not found`);
+
+    const sample = await collectStaticAnalysisSample(submission.sourceUrl);
+
+    let payload: Prisma.InputJsonValue;
+
+    if (sample.exitCode !== 0 || sample.output.includes("NO_SAMPLEABLE_FILES")) {
+      payload = { error: "Could not collect a static analysis sample", detail: sample.output };
+    } else {
+      const files = parseSample(sample.output);
+      const analysis = await analyzeSample(files);
+
+      payload = {
+        findings: analysis.eslintFindings,
+        security: {
+          owaspFindings: analysis.owaspFindings,
+          secrets: analysis.secrets,
+          dependencyVulnerabilities: analysis.dependencyVulnerabilities,
+        },
+        signals: Object.fromEntries(analysis.metrics.map((m) => [m.name, m.value])),
+      } as unknown as Prisma.InputJsonValue;
+
+      await prisma.metric.createMany({
+        data: analysis.metrics.map((m) => ({ analysisId, name: m.name, value: m.value })),
+      });
+    }
+
     await prisma.analysisResult.create({
-      data: {
-        analysisId,
-        kind: "static",
-        payload: { note: "static analysis not yet implemented" },
-      },
+      data: { analysisId, kind: "static", payload },
     });
 
     await dynamicAnalysisQueue.add("analyze", { submissionId, analysisId }, { jobId: analysisId });

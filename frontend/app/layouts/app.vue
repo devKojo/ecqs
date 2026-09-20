@@ -16,9 +16,11 @@ function logout() {
           <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/dashboard">Dashboard</NuxtLink>
           <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/projects">Projects</NuxtLink>
           <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/workspace/compare">Workspace</NuxtLink>
+          <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/settings/weight-profiles">Weight Profiles</NuxtLink>
         </nav>
       </div>
       <div class="flex items-center gap-4">
+        <ThemeToggleButton />
         <span class="text-body-sm text-on-surface-variant hidden md:inline">{{ auth.user?.email }}</span>
         <button class="p-2 rounded-full hover:bg-surface-container-highest transition-colors" title="Log out" @click="logout">
           <span class="material-symbols-outlined text-on-surface-variant text-[20px]">logout</span>

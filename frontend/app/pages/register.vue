@@ -52,6 +52,7 @@ async function onSubmit() {
 
 <template>
   <div class="flex flex-col min-h-screen">
+    <ThemeToggleButton class="fixed top-4 right-4 z-20" />
     <main class="flex-grow flex items-center justify-center p-container-padding relative overflow-hidden">
       <div class="absolute inset-0 z-0 pointer-events-none overflow-hidden">
         <div class="absolute top-[-10%] right-[-5%] w-[400px] h-[400px] bg-primary/5 rounded-full blur-3xl" />

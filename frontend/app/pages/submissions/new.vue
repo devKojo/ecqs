@@ -1,6 +1,6 @@
 <script setup lang="ts">
 definePageMeta({ middleware: "auth", layout: "app" });
-useHead({ title: "New Analysis | ECQS", htmlAttrs: { class: "dark" } });
+useHead({ title: "New Analysis | ECQS" });
 
 interface ProjectDTO {
   id: string;
