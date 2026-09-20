@@ -178,9 +178,10 @@ export async function collectSourceSample(sourceUrl: string): Promise<SandboxRun
 // than an LLM prompt: full file contents (no 4000-byte truncation) so the
 // tree-sitter extractors don't parse a statement cut off mid-way. Bounded by
 // file count and a per-file size cap instead, and restricted to the
-// languages the static extractors actually parse (JS/TS/Python/Java/Go) plus
-// each ecosystem's dependency manifest for the OSV.dev CVE check
-// (package.json/npm, requirements.txt/PyPI, pom.xml/Maven, go.mod/Go).
+// languages the static extractors actually parse (JS/TS/Python/Java/Go/C/
+// C++/C#) plus each ecosystem's dependency manifest for the OSV.dev CVE
+// check (package.json/npm, requirements.txt/PyPI, pom.xml/Maven, go.mod/Go,
+// *.csproj/NuGet - C/C++ have no manifest OSV recognises as an ecosystem).
 const STATIC_SAMPLE_SCRIPT = `
 git clone --depth 1 --quiet "$SOURCE_URL" repo
 CLONE_STATUS=$?
@@ -192,7 +193,8 @@ cd repo
 FILES=$(find . -type f \\
   \\( -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' \\
      -o -name '*.py' -o -name '*.java' -o -name '*.go' -o -name 'package.json' \\
-     -o -name 'requirements.txt' -o -name 'pom.xml' -o -name 'go.mod' \\) \\
+     -o -name '*.c' -o -name '*.h' -o -name '*.cpp' -o -name '*.cc' -o -name '*.cxx' -o -name '*.hpp' -o -name '*.hxx' -o -name '*.cs' \\
+     -o -name 'requirements.txt' -o -name 'pom.xml' -o -name 'go.mod' -o -name '*.csproj' \\) \\
   -not -path './node_modules/*' -not -path './.git/*' -not -name '*.test.*' -not -name '*.spec.*' | sort | head -n 40)
 if [ -z "$FILES" ]; then
   echo NO_SAMPLEABLE_FILES

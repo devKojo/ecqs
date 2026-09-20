@@ -38,6 +38,9 @@ const EXTENSION_FOR_LANGUAGE: Record<string, string> = {
   python: "py",
   java: "java",
   go: "go",
+  c: "c",
+  cpp: "cpp",
+  csharp: "cs",
 };
 
 function toSampledFile(code: string, language: string): SampledFile {
@@ -61,6 +64,9 @@ const STATIC_ANALYSIS_LANGUAGES: { key: string; label: string }[] = [
   { key: "python", label: "Python" },
   { key: "java", label: "Java" },
   { key: "go", label: "Go" },
+  { key: "c", label: "C (.c, .h)" },
+  { key: "cpp", label: "C++ (.cpp, .hpp)" },
+  { key: "csharp", label: "C# (.cs)" },
 ];
 
 const MANIFEST_LABELS: Record<ManifestEcosystem, string> = {
@@ -68,6 +74,7 @@ const MANIFEST_LABELS: Record<ManifestEcosystem, string> = {
   PyPI: "Python",
   Maven: "Java",
   Go: "Go",
+  NuGet: "C#",
 };
 
 export function getSupportedLanguages(): SupportedLanguagesInfo {

@@ -222,6 +222,143 @@ function goProfile(): LanguageProfile {
   };
 }
 
+// C has no classes/methods (structs are data-only, not OOP types) and no
+// exceptions/async - god-class detection and the async-aware half of the
+// reliability signal legitimately never fire for this language.
+function cProfile(): LanguageProfile {
+  return {
+    functionNodeTypes: ["function_definition"],
+    classNodeTypes: [],
+    methodNodeTypes: [],
+    commentNodeTypes: ["comment"],
+    stringNodeTypes: ["string_literal"],
+    importNodeTypes: ["preproc_include"],
+    callNodeTypes: ["call_expression"],
+    tryNodeTypes: [],
+    catchNodeTypes: [],
+
+    isBranchNode(node) {
+      return ["if_statement", "for_statement", "while_statement", "do_statement", "case_statement", "conditional_expression"].includes(node.type);
+    },
+    isLogicalOperator(node) {
+      return node.type === "binary_expression" && anonChildTextIn(node, LOGICAL_TOKENS);
+    },
+    isAsyncConstruct() {
+      return false;
+    },
+    // #include "local.h" is a quoted string_literal path; #include <system.h> is a
+    // separate system_lib_string node type - only the former is a same-tree,
+    // resolvable local include.
+    resolveImportTarget(node) {
+      const path = node.childForFieldName("path");
+      return path && path.type === "string_literal" ? stripQuotes(path.text) : null;
+    },
+    calleeName(callNode) {
+      return callNode.childForFieldName("function")?.text ?? null;
+    },
+    hasLeadingDoc(declarationNode) {
+      const sibling = leadingCommentSibling(declarationNode);
+      return !!sibling && sibling.type === "comment" && sibling.text.startsWith("/*");
+    },
+  };
+}
+
+// C++ reuses most of C's shape (same preprocessor/loop/switch grammar) plus
+// classes and try/catch. tree-sitter-cpp has no separate "method" node type -
+// a member function definition is the same function_definition node type
+// whether or not it's inside a class body.
+function cppProfile(): LanguageProfile {
+  return {
+    functionNodeTypes: ["function_definition"],
+    classNodeTypes: ["class_specifier", "struct_specifier"],
+    methodNodeTypes: ["function_definition"],
+    commentNodeTypes: ["comment"],
+    stringNodeTypes: ["string_literal"],
+    importNodeTypes: ["preproc_include"],
+    callNodeTypes: ["call_expression"],
+    tryNodeTypes: ["try_statement"],
+    catchNodeTypes: ["catch_clause"],
+
+    isBranchNode(node) {
+      return ["if_statement", "for_statement", "while_statement", "do_statement", "catch_clause", "case_statement", "conditional_expression"].includes(
+        node.type
+      );
+    },
+    isLogicalOperator(node) {
+      return node.type === "binary_expression" && anonChildTextIn(node, LOGICAL_TOKENS);
+    },
+    // No standard-library async/await node type in tree-sitter-cpp - C++20
+    // coroutines aren't checked here rather than guessing at an unverified node type.
+    isAsyncConstruct() {
+      return false;
+    },
+    resolveImportTarget(node) {
+      const path = node.childForFieldName("path");
+      return path && path.type === "string_literal" ? stripQuotes(path.text) : null;
+    },
+    calleeName(callNode) {
+      const fn = callNode.childForFieldName("function");
+      if (!fn) return null;
+      if (fn.type === "field_expression") {
+        const object = fn.childForFieldName("argument");
+        const field = fn.childForFieldName("field");
+        return object && field ? `${object.text}.${field.text}` : (field?.text ?? null);
+      }
+      return fn.text;
+    },
+    hasLeadingDoc(declarationNode) {
+      const sibling = leadingCommentSibling(declarationNode);
+      return !!sibling && sibling.type === "comment" && sibling.text.startsWith("/*");
+    },
+  };
+}
+
+function csharpProfile(): LanguageProfile {
+  return {
+    functionNodeTypes: ["method_declaration"],
+    classNodeTypes: ["class_declaration", "interface_declaration", "struct_declaration"],
+    methodNodeTypes: ["method_declaration"],
+    commentNodeTypes: ["comment"],
+    stringNodeTypes: ["string_literal"],
+    importNodeTypes: ["using_directive"],
+    callNodeTypes: ["invocation_expression"],
+    tryNodeTypes: ["try_statement"],
+    catchNodeTypes: ["catch_clause"],
+
+    isBranchNode(node) {
+      return ["if_statement", "for_statement", "foreach_statement", "while_statement", "do_statement", "catch_clause", "switch_section", "conditional_expression"].includes(
+        node.type
+      );
+    },
+    isLogicalOperator(node) {
+      return node.type === "binary_expression" && anonChildTextIn(node, LOGICAL_TOKENS);
+    },
+    isAsyncConstruct(node) {
+      return node.type === "await_expression";
+    },
+    // `using` directives name a namespace/assembly, not a path onto the sampled
+    // file set - no relative-import coupling to resolve (same as Java).
+    resolveImportTarget() {
+      return null;
+    },
+    calleeName(callNode) {
+      const fn = callNode.childForFieldName("function");
+      if (!fn) return null;
+      if (fn.type === "member_access_expression") {
+        const object = fn.childForFieldName("expression");
+        const name = fn.childForFieldName("name");
+        return object && name ? `${object.text}.${name.text}` : (name?.text ?? null);
+      }
+      return fn.text;
+    },
+    // XML doc comments (///) are the C# convention, distinct from a plain // comment.
+    hasLeadingDoc(declarationNode) {
+      const sibling = leadingCommentSibling(declarationNode);
+      return !!sibling && sibling.type === "comment" && sibling.text.startsWith("///");
+    },
+  };
+}
+
 const PROFILES: Record<CanonicalLanguage, LanguageProfile> = {
   javascript: jsFamilyProfile(),
   jsx: jsFamilyProfile(),
@@ -230,6 +367,9 @@ const PROFILES: Record<CanonicalLanguage, LanguageProfile> = {
   python: pythonProfile(),
   java: javaProfile(),
   go: goProfile(),
+  c: cProfile(),
+  cpp: cppProfile(),
+  csharp: csharpProfile(),
 };
 
 export function profileFor(language: CanonicalLanguage): LanguageProfile {

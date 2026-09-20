@@ -13,8 +13,10 @@ export interface DependencyVulnerability {
 // The ecosystem names OSV.dev expects on a query - one per manifest format
 // this app recognises, covering every language the static/tree-sitter
 // signal extractors already parse (JS/TS via npm, Python via PyPI, Java via
-// Maven, Go via Go modules).
-export type ManifestEcosystem = "npm" | "PyPI" | "Maven" | "Go";
+// Maven, Go via Go modules, C# via NuGet). C and C++ have no single
+// standard manifest format OSV recognises as an ecosystem (Conan/vcpkg
+// aren't OSV ecosystems), so there is no dependency-CVE check for them.
+export type ManifestEcosystem = "npm" | "PyPI" | "Maven" | "Go" | "NuGet";
 
 export interface DependencyVulnerabilityResult {
   package: string;
@@ -33,11 +35,14 @@ export interface ManifestMatch {
   entries: ManifestEntry[];
 }
 
+// Display-only ("*.csproj" for NuGet doesn't have one fixed name like the
+// others - the actual match logic for it lives in MANIFEST_PARSERS below).
 export const MANIFEST_FILENAMES: Record<ManifestEcosystem, string> = {
   npm: "package.json",
   PyPI: "requirements.txt",
   Maven: "pom.xml",
   Go: "go.mod",
+  NuGet: "*.csproj",
 };
 
 function stripVersionRange(version: string): string {
@@ -46,6 +51,10 @@ function stripVersionRange(version: string): string {
 
 function matchesFilename(filename: string | undefined, name: string): boolean {
   return filename === name || (filename?.endsWith(`/${name}`) ?? false);
+}
+
+function matchesExtension(filename: string | undefined, extension: string): boolean {
+  return filename?.toLowerCase().endsWith(extension) ?? false;
 }
 
 interface NpmManifestShape {
@@ -133,11 +142,31 @@ function parseMavenPom(content: string): ManifestEntry[] | null {
   return entries.length > 0 ? entries : null;
 }
 
-const MANIFEST_PARSERS: { ecosystem: ManifestEcosystem; parse: (content: string) => ManifestEntry[] | null }[] = [
-  { ecosystem: "npm", parse: parseNpmManifest },
-  { ecosystem: "Go", parse: parseGoMod },
-  { ecosystem: "Maven", parse: parseMavenPom },
-  { ecosystem: "PyPI", parse: parsePythonRequirements },
+// .csproj: extracts <PackageReference Include="Name" Version="1.2.3" />
+// (self-closing) and the equivalent child-element form
+// (<PackageReference Include="Name"><Version>1.2.3</Version></PackageReference>).
+// OSV's NuGet package name is just the package ID.
+function parseCsproj(content: string): ManifestEntry[] | null {
+  if (!/<Project[\s>]/.test(content) || !/<PackageReference[\s>]/.test(content)) return null;
+
+  const entries: ManifestEntry[] = [];
+  const REFERENCE_BLOCK = /<PackageReference\b([^>]*?)(?:\/>|>([\s\S]*?)<\/PackageReference>)/g;
+  let block: RegExpExecArray | null;
+  while ((block = REFERENCE_BLOCK.exec(content))) {
+    const [, attrs, body] = block;
+    const name = /Include\s*=\s*"([^"]+)"/.exec(attrs!)?.[1];
+    const version = /Version\s*=\s*"([^"]+)"/.exec(attrs!)?.[1] ?? /<Version>(.*?)<\/Version>/.exec(body ?? "")?.[1];
+    if (name && version) entries.push({ name, version: version.trim() });
+  }
+  return entries.length > 0 ? entries : null;
+}
+
+const MANIFEST_PARSERS: { ecosystem: ManifestEcosystem; parse: (content: string) => ManifestEntry[] | null; matchesFilename: (filename: string | undefined) => boolean }[] = [
+  { ecosystem: "npm", parse: parseNpmManifest, matchesFilename: (f) => matchesFilename(f, MANIFEST_FILENAMES.npm) },
+  { ecosystem: "Go", parse: parseGoMod, matchesFilename: (f) => matchesFilename(f, MANIFEST_FILENAMES.Go) },
+  { ecosystem: "Maven", parse: parseMavenPom, matchesFilename: (f) => matchesFilename(f, MANIFEST_FILENAMES.Maven) },
+  { ecosystem: "PyPI", parse: parsePythonRequirements, matchesFilename: (f) => matchesFilename(f, MANIFEST_FILENAMES.PyPI) },
+  { ecosystem: "NuGet", parse: parseCsproj, matchesFilename: (f) => matchesExtension(f, ".csproj") },
 ];
 
 // Filename match covers the common case (a real manifest pasted/uploaded
@@ -149,8 +178,8 @@ const MANIFEST_PARSERS: { ecosystem: ManifestEcosystem; parse: (content: string)
 // with malformed content is reported as "not a manifest" rather than
 // falling through to a different ecosystem's looser heuristic).
 export function detectManifest(content: string, filename?: string): ManifestMatch | null {
-  for (const { ecosystem, parse } of MANIFEST_PARSERS) {
-    if (matchesFilename(filename, MANIFEST_FILENAMES[ecosystem])) {
+  for (const { ecosystem, parse, matchesFilename: matches } of MANIFEST_PARSERS) {
+    if (matches(filename)) {
       const entries = parse(content);
       return entries ? { ecosystem, entries } : null;
     }

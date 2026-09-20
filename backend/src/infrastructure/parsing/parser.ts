@@ -3,7 +3,7 @@ import { getParserFor, type CanonicalLanguage } from "./grammars";
 
 const MAX_SOURCE_BYTES = 500_000; // guard against pathological/huge single-file samples
 
-const SUPPORTED_LANGUAGES = new Set<string>(["javascript", "typescript", "tsx", "jsx", "python", "java", "go"]);
+const SUPPORTED_LANGUAGES = new Set<string>(["javascript", "typescript", "tsx", "jsx", "python", "java", "go", "c", "cpp", "csharp"]);
 
 export function isParseableLanguage(language: string | null): language is CanonicalLanguage {
   return language !== null && SUPPORTED_LANGUAGES.has(language);

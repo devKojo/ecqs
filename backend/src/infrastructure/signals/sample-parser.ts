@@ -42,6 +42,14 @@ const EXTENSION_LANGUAGE: Record<string, string> = {
   py: "python",
   java: "java",
   go: "go",
+  c: "c",
+  h: "c",
+  cpp: "cpp",
+  cc: "cpp",
+  cxx: "cpp",
+  hpp: "cpp",
+  hxx: "cpp",
+  cs: "csharp",
 };
 
 export function languageForPath(filePath: string): string | null {

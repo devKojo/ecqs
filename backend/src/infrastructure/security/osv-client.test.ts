@@ -82,6 +82,25 @@ require (
     expect(detectManifest(content, "pom.xml")).toBeNull();
   });
 
+  it("detects a NuGet manifest from a .csproj's self-closing PackageReference elements", () => {
+    const content = `<Project Sdk="Microsoft.NET.Sdk">
+      <ItemGroup>
+        <PackageReference Include="Newtonsoft.Json" Version="12.0.1" />
+      </ItemGroup>
+    </Project>`;
+    expect(detectManifest(content, "MyApp.csproj")).toEqual({ ecosystem: "NuGet", entries: [{ name: "Newtonsoft.Json", version: "12.0.1" }] });
+  });
+
+  it("detects a NuGet manifest from a .csproj's child-element Version form", () => {
+    const content = `<Project><ItemGroup><PackageReference Include="Newtonsoft.Json"><Version>12.0.1</Version></PackageReference></ItemGroup></Project>`;
+    expect(detectManifest(content, "MyApp.csproj")).toEqual({ ecosystem: "NuGet", entries: [{ name: "Newtonsoft.Json", version: "12.0.1" }] });
+  });
+
+  it("detects a NuGet manifest by content shape under any filename ending in .csproj", () => {
+    const content = `<Project><ItemGroup><PackageReference Include="Serilog" Version="2.10.0" /></ItemGroup></Project>`;
+    expect(detectManifest(content, "source_a.csproj")).toEqual({ ecosystem: "NuGet", entries: [{ name: "Serilog", version: "2.10.0" }] });
+  });
+
   it("returns null for content that matches no known manifest format", () => {
     expect(detectManifest("function add(a, b) { return a + b; }")).toBeNull();
   });

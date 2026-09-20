@@ -11,6 +11,7 @@ import rust from "highlight.js/lib/languages/rust";
 import shell from "highlight.js/lib/languages/shell";
 import json from "highlight.js/lib/languages/json";
 import cpp from "highlight.js/lib/languages/cpp";
+import c from "highlight.js/lib/languages/c";
 import csharp from "highlight.js/lib/languages/csharp";
 import php from "highlight.js/lib/languages/php";
 
@@ -26,6 +27,7 @@ hljs.registerLanguage("rust", rust);
 hljs.registerLanguage("shell", shell);
 hljs.registerLanguage("json", json);
 hljs.registerLanguage("cpp", cpp);
+hljs.registerLanguage("c", c);
 hljs.registerLanguage("csharp", csharp);
 hljs.registerLanguage("php", php);
 
@@ -42,6 +44,7 @@ export const HLJS_LANGUAGES = [
   "shell",
   "json",
   "cpp",
+  "c",
   "csharp",
   "php",
 ];
@@ -67,12 +70,15 @@ export const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
   sh: "shell",
   bash: "shell",
   json: "json",
+  c: "c",
+  h: "c",
   cpp: "cpp",
   cc: "cpp",
   cxx: "cpp",
-  h: "cpp",
   hpp: "cpp",
+  hxx: "cpp",
   cs: "csharp",
+  csproj: "csharp",
   php: "php",
 };
 

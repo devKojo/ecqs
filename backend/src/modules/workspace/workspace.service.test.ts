@@ -143,14 +143,15 @@ describe("getSupportedLanguages", () => {
   it("lists every static-analysis language and its dependency manifest", () => {
     const info = getSupportedLanguages();
     const languageKeys = info.staticAnalysisLanguages.map((l) => l.key);
-    expect(languageKeys).toEqual(["javascript", "typescript", "python", "java", "go"]);
+    expect(languageKeys).toEqual(["javascript", "typescript", "python", "java", "go", "c", "cpp", "csharp"]);
 
     const ecosystems = info.dependencyManifests.map((m) => m.ecosystem);
-    expect(ecosystems.sort()).toEqual(["Go", "Maven", "PyPI", "npm"].sort());
+    expect(ecosystems.sort()).toEqual(["Go", "Maven", "NuGet", "PyPI", "npm"].sort());
     expect(info.dependencyManifests.find((m) => m.ecosystem === "npm")?.filename).toBe("package.json");
     expect(info.dependencyManifests.find((m) => m.ecosystem === "PyPI")?.filename).toBe("requirements.txt");
     expect(info.dependencyManifests.find((m) => m.ecosystem === "Maven")?.filename).toBe("pom.xml");
     expect(info.dependencyManifests.find((m) => m.ecosystem === "Go")?.filename).toBe("go.mod");
+    expect(info.dependencyManifests.find((m) => m.ecosystem === "NuGet")?.filename).toBe("*.csproj");
 
     expect(info.dynamicExecutionLanguages).toContain("javascript");
     expect(info.dynamicExecutionLanguages).toContain("python");

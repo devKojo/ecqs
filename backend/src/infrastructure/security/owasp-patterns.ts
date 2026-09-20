@@ -74,6 +74,9 @@ const CONCAT_NODE_TYPE: Partial<Record<AstFile["language"], string>> = {
   java: "binary_expression",
   go: "binary_expression",
   python: "binary_operator",
+  c: "binary_expression",
+  cpp: "binary_expression",
+  csharp: "binary_expression",
 };
 const SQL_KEYWORD_PATTERN = /\b(SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|DROP\s+TABLE|UNION\s+SELECT|ALTER\s+TABLE)\b/i;
 

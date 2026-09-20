@@ -86,6 +86,55 @@ def f(a, b):
     expect(result.avgCyclomaticComplexity).toBe(4);
   });
 
+  it("counts branches in a C function", () => {
+    const content = `
+      int f(int a) {
+        if (a > 0 && a < 10) {
+          return 1;
+        } else if (a < 0) {
+          return -1;
+        }
+        return 0;
+      }
+    `;
+    const result = computeCyclomaticComplexity([{ path: "foo.c", content }]);
+    expect(result.avgCyclomaticComplexity).toBe(4);
+  });
+
+  it("counts branches in a C++ method", () => {
+    const content = `
+      class Foo {
+        int bar(int a) {
+          if (a > 0 && a < 10) {
+            return 1;
+          } else if (a < 0) {
+            return -1;
+          }
+          return 0;
+        }
+      };
+    `;
+    const result = computeCyclomaticComplexity([{ path: "foo.cpp", content }]);
+    expect(result.avgCyclomaticComplexity).toBe(4);
+  });
+
+  it("counts branches in a C# method", () => {
+    const content = `
+      class Foo {
+        int Bar(int a) {
+          if (a > 0 && a < 10) {
+            return 1;
+          } else if (a < 0) {
+            return -1;
+          }
+          return 0;
+        }
+      }
+    `;
+    const result = computeCyclomaticComplexity([{ path: "Foo.cs", content }]);
+    expect(result.avgCyclomaticComplexity).toBe(4);
+  });
+
   it("flags functions over the complexity-15 threshold", () => {
     const branches = Array.from({ length: 16 }, (_, i) => `if (a === ${i}) { return ${i}; }`).join("\n");
     const content = `function f(a) {\n${branches}\nreturn -1;\n}`;
