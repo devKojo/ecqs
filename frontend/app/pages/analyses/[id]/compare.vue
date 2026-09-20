@@ -1,6 +1,6 @@
 <script setup lang="ts">
 definePageMeta({ middleware: "auth", layout: "app" });
-useHead({ title: "Code Comparison Workspace | ECQS" });
+useHead({ title: "Submission Comparison | ECQS" });
 
 interface AnalysisDetailDTO {
   id: string;
@@ -45,6 +45,49 @@ const breadcrumbItems = computed(() => [
   { label: "Analysis Results", to: `/analyses/${analysisId}/results` },
   { label: "Compare" },
 ]);
+
+// The 6 ECQS dimensions, same labels used on the Analysis Results page —
+// evaluation.breakdown also carries ~24 raw per-metric entries flattened
+// into the same object (see evaluation.service.ts), so this list is used
+// to filter down to just the weighted dimensions rather than dumping every
+// key in the object.
+const COMPONENT_ROWS: { key: string; label: string }[] = [
+  { key: "maintainability", label: "Maintainability" },
+  { key: "architecturalIntegrity", label: "Architectural Integrity" },
+  { key: "security", label: "Security" },
+  { key: "testing", label: "Testing" },
+  { key: "documentation", label: "Documentation" },
+  { key: "performance", label: "Performance" },
+];
+
+const SCORE_BENCHMARKS = [
+  { min: 85, label: "Excellent" },
+  { min: 70, label: "Good" },
+  { min: 50, label: "Fair" },
+  { min: 0, label: "Needs Attention" },
+];
+function interpretScore(score: number): string {
+  return SCORE_BENCHMARKS.find((b) => score >= b.min)!.label;
+}
+function badgeClass(interpretation: string) {
+  if (interpretation === "Excellent") return "bg-secondary-container text-on-secondary-container";
+  if (interpretation === "Good") return "bg-primary-fixed text-on-primary-fixed-variant";
+  if (interpretation === "Fair") return "bg-tertiary-fixed text-on-tertiary-fixed";
+  return "bg-error-container text-on-error-container";
+}
+function barClass(interpretation: string) {
+  if (interpretation === "Excellent") return "bg-primary-container";
+  if (interpretation === "Good") return "bg-primary";
+  if (interpretation === "Fair") return "bg-tertiary";
+  return "bg-error";
+}
+function scoreColor(score: number | undefined) {
+  if (score === undefined) return "text-on-surface-variant";
+  const interpretation = interpretScore(score);
+  if (interpretation === "Excellent" || interpretation === "Good") return "text-primary";
+  if (interpretation === "Fair") return "text-tertiary";
+  return "text-error";
+}
 
 async function buildSide(submission: SubmissionDTO): Promise<Side> {
   let evaluation: EvaluationDTO | null = null;
@@ -95,13 +138,6 @@ async function load() {
   }
 }
 
-function scoreColor(score: number | undefined) {
-  if (score === undefined) return "text-on-surface-variant";
-  if (score >= 75) return "text-primary";
-  if (score >= 50) return "text-tertiary";
-  return "text-error";
-}
-
 onMounted(load);
 </script>
 
@@ -112,7 +148,7 @@ onMounted(load);
     <template v-else-if="current">
       <AppBreadcrumbs :items="breadcrumbItems" />
       <div>
-        <h1 class="font-display-lg text-display-lg text-on-surface">Code Comparison Workspace</h1>
+        <h1 class="font-display-lg text-display-lg text-on-surface">Submission Comparison</h1>
         <p class="text-on-surface-variant font-body-sm mt-1">Comparing this submission against the previous submission for the same project.</p>
       </div>
 
@@ -121,7 +157,7 @@ onMounted(load);
       </div>
 
       <div v-else class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div v-for="(side, label) in { Previous: previous, Current: current }" :key="label" class="bg-surface-container border border-outline-variant rounded-xl p-6 space-y-4">
+        <div v-for="(side, label) in { Previous: previous, Current: current }" :key="label" class="bg-surface-container-lowest border border-outline-variant rounded-xl p-6 space-y-4">
           <div class="flex justify-between items-start">
             <span
               class="text-label-caps font-label-caps px-3 py-1 rounded-full uppercase tracking-wider"
@@ -130,30 +166,48 @@ onMounted(load);
             <span class="text-code-xs font-code-xs text-on-surface-variant">{{ new Date(side.submission.createdAt).toLocaleString() }}</span>
           </div>
           <p class="font-code-xs text-code-xs text-on-surface-variant truncate">{{ side.submission.sourceUrl }}</p>
-          <div>
-            <p class="text-label-caps font-label-caps text-on-surface-variant uppercase">ECQS Score</p>
-            <p class="font-display-lg text-display-lg" :class="scoreColor(side.evaluation?.score)">
-              {{ side.evaluation ? side.evaluation.score.toFixed(1) : "—" }}
-            </p>
+
+          <div v-if="side.evaluation" class="flex items-center gap-3">
+            <span class="font-display text-display font-extrabold" :class="scoreColor(side.evaluation.score)">{{ side.evaluation.score.toFixed(1) }}</span>
+            <span class="inline-flex items-center px-2.5 py-1 rounded-full font-code-sm text-code-sm font-bold uppercase" :class="badgeClass(interpretScore(side.evaluation.score))">
+              {{ interpretScore(side.evaluation.score) }}
+            </span>
           </div>
-          <div v-if="side.evaluation" class="space-y-1">
-            <div v-for="(entry, name) in side.evaluation.breakdown" :key="name" class="flex justify-between text-body-sm">
-              <span class="text-on-surface-variant capitalize">{{ name }}</span>
-              <span class="font-code-xs font-code-xs text-on-surface">{{ entry.value }}</span>
+          <p v-else class="text-body-sm text-on-surface-variant">Not yet evaluated.</p>
+
+          <div v-if="side.evaluation" class="space-y-2.5">
+            <div v-for="c in COMPONENT_ROWS" :key="c.key">
+              <div class="flex items-center justify-between text-body-sm mb-1">
+                <span class="text-on-surface-variant">{{ c.label }}</span>
+                <span class="font-code-xs text-code-xs font-semibold text-on-surface">{{ (side.evaluation.breakdown[c.key]?.value ?? 0).toFixed(1) }}</span>
+              </div>
+              <div class="w-full bg-surface-container h-1.5 rounded-full overflow-hidden">
+                <div
+                  class="h-full rounded-full"
+                  :class="barClass(interpretScore(side.evaluation.breakdown[c.key]?.value ?? 0))"
+                  :style="{ width: `${Math.min(side.evaluation.breakdown[c.key]?.value ?? 0, 100)}%` }"
+                />
+              </div>
             </div>
           </div>
+
           <p v-if="side.summary" class="text-body-sm text-on-surface-variant italic border-t border-outline-variant pt-3">{{ side.summary }}</p>
         </div>
       </div>
 
-      <div v-if="previous?.evaluation && current.evaluation" class="bg-surface-container border border-outline-variant rounded-xl p-6">
-        <h3 class="font-headline-md text-headline-md text-on-surface mb-2">Score Delta</h3>
-        <p
-          class="font-display text-display"
-          :class="current.evaluation.score >= previous.evaluation.score ? 'text-primary' : 'text-error'"
-        >
-          {{ current.evaluation.score >= previous.evaluation.score ? "+" : "" }}{{ (current.evaluation.score - previous.evaluation.score).toFixed(1) }}
-        </p>
+      <div v-if="previous?.evaluation && current.evaluation" class="bg-surface-container-lowest border border-outline-variant rounded-xl p-6 flex items-center gap-4">
+        <div class="flex-1">
+          <h3 class="font-headline-md text-headline-md text-on-surface mb-1">Score Delta</h3>
+          <p class="text-body-sm text-on-surface-variant">Change in ECQS composite score since the previous submission.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-[28px]" :class="current.evaluation.score >= previous.evaluation.score ? 'text-primary' : 'text-error'">
+            {{ current.evaluation.score >= previous.evaluation.score ? "trending_up" : "trending_down" }}
+          </span>
+          <span class="font-display text-display font-extrabold" :class="current.evaluation.score >= previous.evaluation.score ? 'text-primary' : 'text-error'">
+            {{ current.evaluation.score >= previous.evaluation.score ? "+" : "" }}{{ (current.evaluation.score - previous.evaluation.score).toFixed(1) }}
+          </span>
+        </div>
       </div>
     </template>
   </div>
