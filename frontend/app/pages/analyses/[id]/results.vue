@@ -63,14 +63,50 @@ interface WeightProfileDTO {
   createdAt: string;
 }
 
-const COMPONENT_ROWS: { key: string; label: string }[] = [
-  { key: "maintainability", label: "Maintainability" },
-  { key: "architecturalIntegrity", label: "Architectural Integrity" },
-  { key: "security", label: "Security" },
-  { key: "testing", label: "Testing" },
-  { key: "documentation", label: "Documentation" },
-  { key: "performance", label: "Performance" },
+const COMPONENT_ROWS: { key: string; label: string; description: string }[] = [
+  { key: "maintainability", label: "Maintainability", description: "Lint hygiene, duplication, and function size" },
+  { key: "architecturalIntegrity", label: "Architectural Integrity", description: "Circular dependencies and god classes" },
+  { key: "security", label: "Security", description: "OWASP patterns, secrets, and dependency CVEs" },
+  { key: "testing", label: "Testing", description: "Test-to-code ratio and dynamic suite results" },
+  { key: "documentation", label: "Documentation", description: "Doc comments over functions and classes" },
+  { key: "performance", label: "Performance", description: "Cyclomatic complexity of functions" },
 ];
+
+// Same 4-tier benchmark the workspace snippet report uses
+// (workspace.service.ts's ECQS_SCORE_BENCHMARKS) — mirrored here as a plain
+// constant since a full analysis's evaluation doesn't carry a
+// server-computed interpretation string the way a workspace report does.
+const SCORE_BENCHMARKS = [
+  { min: 85, label: "Excellent" },
+  { min: 70, label: "Good" },
+  { min: 50, label: "Fair" },
+  { min: 0, label: "Needs Attention" },
+];
+function interpretScore(score: number): string {
+  return SCORE_BENCHMARKS.find((b) => score >= b.min)!.label;
+}
+const benchmarkRanges = SCORE_BENCHMARKS.map((b, i) => ({
+  label: b.label,
+  range: i === 0 ? `${b.min}+` : `${b.min} – ${(SCORE_BENCHMARKS[i - 1]!.min - 0.1).toFixed(1)}`,
+}));
+
+function badgeClass(interpretation: string) {
+  if (interpretation === "Excellent") return "bg-secondary-container text-on-secondary-container";
+  if (interpretation === "Good") return "bg-primary-fixed text-on-primary-fixed-variant";
+  if (interpretation === "Fair") return "bg-tertiary-fixed text-on-tertiary-fixed";
+  return "bg-error-container text-on-error-container";
+}
+function barClass(interpretation: string) {
+  if (interpretation === "Excellent") return "bg-primary-container";
+  if (interpretation === "Good") return "bg-primary";
+  if (interpretation === "Fair") return "bg-tertiary";
+  return "bg-error";
+}
+function dotClass(interpretation: string) {
+  if (interpretation === "Excellent" || interpretation === "Good") return "bg-primary-container";
+  if (interpretation === "Fair") return "bg-tertiary";
+  return "bg-error";
+}
 
 // Human-readable label, unit, and category for every raw signal name the
 // backend can emit. Anything not listed here (future signals) falls back to
@@ -154,6 +190,29 @@ const selectedProfileId = ref<string>("");
 const evaluating = ref(false);
 const evaluateError = ref("");
 
+const submissionIdCopied = ref(false);
+async function copySubmissionId() {
+  if (!analysis.value) return;
+  const id = analysis.value.submissionId;
+  try {
+    await navigator.clipboard.writeText(id);
+  } catch {
+    // Clipboard API can be unavailable/blocked (older browsers, missing
+    // permission, no user-activation context) - fall back to the classic
+    // execCommand approach via a throwaway textarea rather than failing silently.
+    const textarea = document.createElement("textarea");
+    textarea.value = id;
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    document.execCommand("copy");
+    document.body.removeChild(textarea);
+  }
+  submissionIdCopied.value = true;
+  setTimeout(() => (submissionIdCopied.value = false), 1500);
+}
+
 const submissionId = computed(() => analysis.value?.submissionId);
 const { projectId, projectName } = useProjectBreadcrumb(submissionId);
 const breadcrumbItems = computed(() => [
@@ -219,10 +278,22 @@ const groupedSignalRows = computed(() => {
 });
 
 function scoreColor(score: number) {
-  if (score >= 75) return "text-primary";
-  if (score >= 50) return "text-tertiary";
+  const interpretation = interpretScore(score);
+  if (interpretation === "Excellent" || interpretation === "Good") return "text-primary";
+  if (interpretation === "Fair") return "text-tertiary";
   return "text-error";
 }
+
+// SVG radial gauge: circumference of r=50 circle = 2*pi*50.
+const GAUGE_CIRCUMFERENCE = 314.159;
+const gaugeOffset = computed(() => {
+  const score = evaluation.value?.score ?? 0;
+  return GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(score, 0), 100) / 100);
+});
+const totalContributionString = computed(() => {
+  if (!evaluation.value) return "";
+  return COMPONENT_ROWS.map((c) => (evaluation.value!.breakdown[c.key]?.contribution ?? 0).toFixed(1)).join(" + ");
+});
 
 function severityColor(severity: string) {
   const s = severity.toLowerCase();
@@ -359,7 +430,18 @@ onMounted(() => {
       <div class="flex items-center justify-between">
         <div>
           <h1 class="font-display text-display text-on-surface">Analysis Results</h1>
-          <p class="text-on-surface-variant font-body-md mt-1">Submission {{ analysis.submissionId }}</p>
+          <p class="text-on-surface-variant font-body-md mt-1 flex items-center gap-1.5">
+            Submission <code class="font-code-sm text-code-sm text-on-surface">{{ analysis.submissionId }}</code>
+            <button
+              class="p-1 rounded hover:bg-surface-container-high transition-colors flex items-center"
+              :title="submissionIdCopied ? 'Copied!' : 'Copy submission ID'"
+              @click="copySubmissionId"
+            >
+              <span class="material-symbols-outlined text-[16px]" :class="submissionIdCopied ? 'text-primary' : 'text-on-surface-variant'">
+                {{ submissionIdCopied ? "check" : "content_copy" }}
+              </span>
+            </button>
+          </p>
         </div>
         <div class="flex gap-3">
           <NuxtLink
@@ -408,14 +490,44 @@ onMounted(() => {
       <div ref="reportRef" class="space-y-6 bg-background p-1">
         <div class="grid grid-cols-12 gap-6">
           <div class="col-span-12 lg:col-span-4 bg-surface-container-lowest border border-outline-variant rounded-xl p-6 flex flex-col justify-between">
-            <div>
-              <div class="flex justify-between items-start mb-6">
-                <span class="bg-primary text-on-primary text-label-caps font-label-caps px-3 py-1 rounded-full uppercase tracking-wider">ECQS Score</span>
-                <span class="material-symbols-outlined text-primary" style="font-variation-settings: 'FILL' 1">verified</span>
+            <template v-if="evaluation">
+              <div class="flex items-center gap-5 justify-center">
+                <div class="relative w-28 h-28 shrink-0 flex items-center justify-center">
+                  <svg class="w-full h-full -rotate-90" viewbox="0 0 120 120">
+                    <circle class="text-surface-container" cx="60" cy="60" fill="none" r="50" stroke="currentColor" stroke-width="10" />
+                    <circle
+                      :class="barClass(interpretScore(evaluation.score))"
+                      cx="60"
+                      cy="60"
+                      fill="none"
+                      r="50"
+                      stroke="currentColor"
+                      :stroke-dasharray="GAUGE_CIRCUMFERENCE"
+                      :stroke-dashoffset="gaugeOffset"
+                      stroke-linecap="round"
+                      stroke-width="10"
+                      class="transition-all"
+                    />
+                  </svg>
+                  <div class="absolute flex flex-col items-center">
+                    <span class="font-display text-display font-extrabold text-on-surface leading-none">{{ evaluation.score.toFixed(1) }}</span>
+                    <span class="font-code-sm text-code-sm text-secondary">/ 100</span>
+                  </div>
+                </div>
+                <div class="flex flex-col gap-1 max-w-[130px]">
+                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-code-sm text-code-sm font-bold uppercase self-start" :class="badgeClass(interpretScore(evaluation.score))">
+                    {{ interpretScore(evaluation.score) }}
+                  </span>
+                  <span class="font-label-caps text-label-caps uppercase tracking-wider text-secondary">ECQS Composite Rating</span>
+                </div>
               </div>
-              <p v-if="evaluation" class="font-display text-display" :class="scoreColor(evaluation.score)">{{ evaluation.score.toFixed(1) }}</p>
-              <p v-else class="text-body-sm text-on-surface-variant">Not yet evaluated.</p>
-              <div v-if="evaluation" class="grid grid-cols-3 gap-3 mt-6">
+              <div class="bg-surface-container-low rounded-lg p-3 grid grid-cols-2 gap-2 text-[11px] mt-4">
+                <div v-for="b in benchmarkRanges" :key="b.label" class="flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full shrink-0" :class="dotClass(b.label)" />
+                  <span class="text-secondary">{{ b.label }}: <strong class="text-on-surface font-code-sm">{{ b.range }}</strong></span>
+                </div>
+              </div>
+              <div class="grid grid-cols-3 gap-3 mt-4">
                 <div>
                   <p class="text-label-caps font-label-caps text-on-surface-variant uppercase">MCI</p>
                   <p class="text-body-md text-on-surface font-medium">{{ evaluation.mci !== null ? evaluation.mci.toFixed(1) : "—" }}</p>
@@ -429,7 +541,8 @@ onMounted(() => {
                   <p class="text-body-md text-on-surface font-medium">{{ evaluation.pri !== null ? evaluation.pri.toFixed(1) : "—" }}</p>
                 </div>
               </div>
-            </div>
+            </template>
+            <p v-else class="text-body-sm text-on-surface-variant">Not yet evaluated.</p>
           </div>
 
           <div class="col-span-12 lg:col-span-8 bg-surface-container-lowest border border-outline-variant rounded-xl p-6">
@@ -458,19 +571,39 @@ onMounted(() => {
               <tr>
                 <th class="p-4 text-label-caps font-label-caps text-on-surface-variant uppercase border-b border-outline-variant">Dimension</th>
                 <th class="p-4 text-label-caps font-label-caps text-on-surface-variant uppercase border-b border-outline-variant text-center">Weight</th>
-                <th class="p-4 text-label-caps font-label-caps text-on-surface-variant uppercase border-b border-outline-variant text-right">Score</th>
-                <th class="p-4 text-label-caps font-label-caps text-on-surface-variant uppercase border-b border-outline-variant text-right">Contribution</th>
+                <th class="p-4 text-label-caps font-label-caps text-on-surface-variant uppercase border-b border-outline-variant">Normalized Score</th>
+                <th class="p-4 text-label-caps font-label-caps text-on-surface-variant uppercase border-b border-outline-variant text-center">Benchmark</th>
+                <th class="p-4 text-label-caps font-label-caps text-on-surface-variant uppercase border-b border-outline-variant text-right">Weighted Pts</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-outline-variant">
               <tr v-for="c in COMPONENT_ROWS" :key="c.key" class="hover:bg-surface-container-low transition-colors">
-                <td class="p-4 font-semibold text-on-surface">{{ c.label }}</td>
+                <td class="p-4">
+                  <div class="font-semibold text-on-surface">{{ c.label }}</div>
+                  <div class="text-[11px] text-secondary">{{ c.description }}</div>
+                </td>
                 <td class="p-4 text-center text-on-surface-variant font-medium">{{ Math.round((evaluation.breakdown[c.key]?.weight ?? 0) * 100) }}%</td>
-                <td class="p-4 font-code-md text-code-md text-right">{{ (evaluation.breakdown[c.key]?.value ?? 0).toFixed(1) }}</td>
-                <td class="p-4 font-code-md text-code-md text-right">{{ (evaluation.breakdown[c.key]?.contribution ?? 0).toFixed(1) }}</td>
+                <td class="p-4 min-w-[160px]">
+                  <div class="flex items-center gap-3">
+                    <div class="w-full bg-surface-container h-2 rounded-full overflow-hidden">
+                      <div class="h-full rounded-full" :class="barClass(interpretScore(evaluation.breakdown[c.key]?.value ?? 0))" :style="{ width: `${Math.min(evaluation.breakdown[c.key]?.value ?? 0, 100)}%` }" />
+                    </div>
+                    <span class="font-code-sm text-code-sm font-semibold text-on-surface w-9 text-right shrink-0">{{ (evaluation.breakdown[c.key]?.value ?? 0).toFixed(1) }}</span>
+                  </div>
+                </td>
+                <td class="p-4 text-center">
+                  <span class="px-2 py-0.5 rounded text-[10px] font-code-sm font-semibold" :class="badgeClass(interpretScore(evaluation.breakdown[c.key]?.value ?? 0))">
+                    {{ interpretScore(evaluation.breakdown[c.key]?.value ?? 0) }}
+                  </span>
+                </td>
+                <td class="p-4 text-right font-code-md text-code-md font-bold text-on-surface">{{ (evaluation.breakdown[c.key]?.contribution ?? 0).toFixed(2) }}</td>
               </tr>
             </tbody>
           </table>
+          <div class="m-4 bg-surface-container-low rounded-lg p-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="font-code-sm text-code-sm text-secondary">Total Net ECQS: <span class="font-bold text-on-surface">{{ totalContributionString }}</span></div>
+            <div class="font-code-md text-code-md font-bold text-on-surface">= <span :class="scoreColor(evaluation.score)">{{ evaluation.score.toFixed(2) }} / 100</span></div>
+          </div>
         </section>
 
         <section v-if="security" class="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden shadow-sm">
@@ -480,27 +613,35 @@ onMounted(() => {
           <div class="p-6 space-y-6">
             <div>
               <h4 class="text-label-caps font-label-caps text-error uppercase mb-2">OWASP Findings</h4>
-              <table v-if="security.owaspFindings?.length" class="w-full text-left border-collapse">
-                <thead>
-                  <tr class="border-b border-outline-variant">
-                    <th class="py-2 pr-4 text-label-caps font-label-caps text-on-surface-variant">Category</th>
-                    <th class="py-2 pr-4 text-label-caps font-label-caps text-on-surface-variant">CWE</th>
-                    <th class="py-2 pr-4 text-label-caps font-label-caps text-on-surface-variant">File</th>
-                    <th class="py-2 text-label-caps font-label-caps text-on-surface-variant">Remediation</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-outline-variant">
-                  <tr v-for="(f, i) in security.owaspFindings" :key="i">
-                    <td class="py-2 pr-4 text-body-sm text-error font-medium">{{ f.owaspCategory }}</td>
-                    <td class="py-2 pr-4 font-code-xs text-code-xs text-on-surface-variant">{{ f.cweId }}</td>
-                    <td class="py-2 pr-4 font-code-xs text-code-xs text-on-surface-variant">{{ f.file }}:{{ f.line }}</td>
-                    <td class="py-2 text-body-sm text-on-surface-variant">{{ f.remediationHint }}</td>
-                  </tr>
-                </tbody>
-              </table>
-              <p v-else class="text-body-sm text-on-surface-variant flex items-center gap-2">
-                <span class="material-symbols-outlined text-[16px] text-primary">check_circle</span>No OWASP pattern findings.
-              </p>
+              <div v-if="security.owaspFindings?.length" class="overflow-x-auto rounded-xl bg-surface-container-low">
+                <table class="w-full text-left border-collapse font-body-sm text-body-sm">
+                  <thead>
+                    <tr class="bg-surface-container text-secondary font-label-caps text-label-caps uppercase tracking-wider">
+                      <th class="p-3 pl-4">Location</th>
+                      <th class="p-3">Category</th>
+                      <th class="p-3">Finding</th>
+                      <th class="p-3 pr-4">Severity</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-outline-variant text-on-surface">
+                    <tr v-for="(f, i) in security.owaspFindings" :key="i" class="hover:bg-surface-container-highest/50 transition-colors">
+                      <td class="p-3 pl-4 font-code-md text-code-md font-semibold text-primary">{{ f.file }}:{{ f.line }}</td>
+                      <td class="p-3"><span class="px-2 py-0.5 rounded bg-surface-container font-code-sm text-[11px]">{{ f.cweId }}</span></td>
+                      <td class="p-3 font-code-sm text-code-sm">
+                        {{ f.owaspCategory }}
+                        <span class="block text-secondary text-[11px] font-body-sm">{{ f.remediationHint }}</span>
+                      </td>
+                      <td class="p-3 pr-4"><span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-error text-on-error">Critical</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div v-else class="flex flex-col items-center justify-center py-6 text-center">
+                <div class="w-10 h-10 rounded-full bg-secondary-container flex items-center justify-center mb-1.5">
+                  <span class="material-symbols-outlined text-[20px] text-primary">check_circle</span>
+                </div>
+                <p class="text-body-sm text-on-surface-variant">No OWASP pattern findings.</p>
+              </div>
             </div>
             <div>
               <h4 class="text-label-caps font-label-caps text-error uppercase mb-2">Dependency Vulnerabilities</h4>
@@ -561,25 +702,17 @@ onMounted(() => {
           <div class="px-6 py-4 border-b border-outline-variant bg-surface-container-low">
             <h3 class="font-headline-md text-headline-md text-on-surface">Detailed Signal Breakdown</h3>
           </div>
-          <table class="w-full text-left border-collapse">
-            <thead class="bg-surface-container-high">
-              <tr>
-                <th class="p-4 text-label-caps font-label-caps text-on-surface-variant uppercase border-b border-outline-variant">Signal</th>
-                <th class="p-4 text-label-caps font-label-caps text-on-surface-variant uppercase border-b border-outline-variant text-right">Value</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-outline-variant">
-              <template v-for="group in groupedSignalRows" :key="group.category">
-                <tr class="bg-surface-container-high/60">
-                  <td colspan="2" class="px-4 py-2 text-label-caps font-label-caps text-primary uppercase tracking-wider">{{ group.category }}</td>
-                </tr>
-                <tr v-for="row in group.rows" :key="row.name" class="hover:bg-surface-container-low transition-colors">
-                  <td class="p-4 pl-6 text-on-surface">{{ row.label }}</td>
-                  <td class="p-4 font-code-md text-code-md text-right">{{ row.display }}</td>
-                </tr>
-              </template>
-            </tbody>
-          </table>
+          <div class="p-4 flex flex-col gap-4">
+            <div v-for="group in groupedSignalRows" :key="group.category">
+              <h4 class="text-label-caps font-label-caps text-primary uppercase tracking-wider mb-2">{{ group.category }}</h4>
+              <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                <div v-for="row in group.rows" :key="row.name" class="p-3 rounded-lg bg-surface-container-low flex flex-col gap-1">
+                  <span class="font-label-caps text-[10px] text-secondary uppercase font-semibold">{{ row.label }}</span>
+                  <span class="font-headline-md text-headline-md font-bold text-on-surface font-code-md">{{ row.display }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
         </section>
 
         <section v-if="dynamicResult" class="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden shadow-sm">
