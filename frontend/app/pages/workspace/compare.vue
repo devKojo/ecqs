@@ -29,6 +29,12 @@ interface SecretFinding {
   kind: string;
   snippet: string;
 }
+interface EcqsBreakdownEntry {
+  value: number;
+  weight: number;
+  contribution: number;
+  interpretation: string;
+}
 interface StaticResult {
   supported: boolean;
   findings: StaticFinding[];
@@ -44,6 +50,10 @@ interface StaticResult {
     docCoveragePercent: number;
     errorHandlingCoveragePercent: number;
     loggingCoveragePercent: number;
+  };
+  ecqs: {
+    score: number;
+    breakdown: Record<string, EcqsBreakdownEntry>;
   };
 }
 interface DynamicResult {
@@ -175,6 +185,154 @@ function signalStats(side: "A" | "B"): { label: string; value: string }[] {
     { label: "Error-handling coverage", value: `${s.errorHandlingCoveragePercent.toFixed(0)}%` },
     { label: "Logging coverage", value: `${s.loggingCoveragePercent.toFixed(0)}%` },
   ];
+}
+
+const COMPONENT_ROWS: { key: string; label: string }[] = [
+  { key: "maintainability", label: "Maintainability" },
+  { key: "architecturalIntegrity", label: "Architectural Integrity" },
+  { key: "security", label: "Security" },
+  { key: "testing", label: "Testing" },
+  { key: "documentation", label: "Documentation" },
+  { key: "performance", label: "Performance" },
+];
+const COMPONENT_KEYS = new Set(COMPONENT_ROWS.map((c) => c.key));
+
+// Mirrors the subset of frontend/app/pages/analyses/[id]/results.vue's
+// SIGNAL_METADATA relevant to the metrics a single-snippet ECQS report can
+// emit (see workspace.service.ts's buildEcqsReport) — same labels/units so a
+// metric reads identically whether it came from a full submission or a
+// pasted snippet.
+const METRIC_METADATA: Record<string, { label: string; unit?: "%" | "count" }> = {
+  eslintErrorDensity: { label: "ESLint Error Density", unit: "%" },
+  eslintWarningDensity: { label: "ESLint Warning Density", unit: "%" },
+  duplicationPercent: { label: "Code Duplication", unit: "%" },
+  avgFunctionLength: { label: "Avg. Function Length", unit: "count" },
+  avgCyclomaticComplexity: { label: "Avg. Cyclomatic Complexity", unit: "count" },
+  docCoveragePercent: { label: "Documentation Coverage", unit: "%" },
+  secretsFound: { label: "Hardcoded Secrets Found", unit: "count" },
+  owaspFindingsCount: { label: "OWASP Pattern Findings", unit: "count" },
+  godClassCandidates: { label: "God Class Candidates", unit: "count" },
+  circularDependencyCount: { label: "Circular Dependencies", unit: "count" },
+};
+
+function humanizeMetricName(name: string): string {
+  return name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
+}
+
+function formatMetricValue(name: string, value: number): string {
+  const meta = METRIC_METADATA[name];
+  const formatted = value.toFixed(Number.isInteger(value) ? 0 : 1);
+  return meta?.unit === "%" ? `${formatted}%` : formatted;
+}
+
+function componentRows(side: "A" | "B") {
+  const breakdown = staticResults[side]?.ecqs.breakdown;
+  if (!breakdown) return [];
+  return COMPONENT_ROWS.map((c) => ({ ...c, entry: breakdown[c.key] }));
+}
+
+function metricRows(side: "A" | "B") {
+  const breakdown = staticResults[side]?.ecqs.breakdown;
+  if (!breakdown) return [];
+  return Object.entries(breakdown)
+    .filter(([name]) => !COMPONENT_KEYS.has(name))
+    .map(([name, entry]) => ({
+      name,
+      label: METRIC_METADATA[name]?.label ?? humanizeMetricName(name),
+      display: formatMetricValue(name, entry.value),
+      interpretation: entry.interpretation,
+    }));
+}
+
+function scoreColor(score: number) {
+  if (score >= 75) return "text-primary";
+  if (score >= 50) return "text-tertiary";
+  return "text-error";
+}
+
+function interpretationColor(interpretation: string) {
+  if (interpretation === "Excellent" || interpretation === "Good") return "text-primary";
+  if (interpretation === "Fair") return "text-tertiary";
+  return "text-error";
+}
+
+const showBreakdown = reactive<{ A: boolean; B: boolean }>({ A: false, B: false });
+function toggleBreakdown(side: "A" | "B") {
+  showBreakdown[side] = !showBreakdown[side];
+}
+
+const reportRefs = reactive<{ A: HTMLElement | null; B: HTMLElement | null }>({ A: null, B: null });
+function setReportRef(side: "A" | "B", el: Element | null) {
+  reportRefs[side] = el as HTMLElement | null;
+}
+
+const exportingPdf = reactive<{ A: boolean; B: boolean }>({ A: false, B: false });
+
+async function exportStaticAnalysisPdf(side: "A" | "B") {
+  const el = reportRefs[side];
+  const result = staticResults[side];
+  if (!el || !result) return;
+  exportingPdf[side] = true;
+  try {
+    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
+
+    const resolvedBg = getComputedStyle(el).backgroundColor;
+    const bg = resolvedBg && resolvedBg !== "rgba(0, 0, 0, 0)" ? resolvedBg : "#ffffff";
+    const canvas = await html2canvas(el, { backgroundColor: bg, scale: 2, useCORS: true });
+
+    const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const margin = 32;
+    const contentWidth = pageWidth - margin * 2;
+    const contentHeight = pageHeight - margin * 2;
+    const headerHeight = 54;
+
+    pdf.setFontSize(16);
+    pdf.setTextColor(20, 20, 20);
+    pdf.text("ECQS Snippet Report", margin, margin + 6);
+    pdf.setFontSize(9);
+    pdf.setTextColor(110, 110, 110);
+    pdf.text(`Source ${side} — ${(side === "A" ? sourceA : sourceB).filename}`, margin, margin + 22);
+    pdf.text(`Generated ${new Date().toLocaleString()}`, margin, margin + 35);
+
+    const scaleFactor = contentWidth / canvas.width;
+    const firstPageCanvasPx = (contentHeight - headerHeight) / scaleFactor;
+    const pageCanvasPx = contentHeight / scaleFactor;
+
+    let renderedPx = 0;
+    let pageIndex = 0;
+
+    while (renderedPx < canvas.height) {
+      const sliceHeightPx = Math.min(pageIndex === 0 ? firstPageCanvasPx : pageCanvasPx, canvas.height - renderedPx);
+      const sliceCanvas = document.createElement("canvas");
+      sliceCanvas.width = canvas.width;
+      sliceCanvas.height = sliceHeightPx;
+      const ctx = sliceCanvas.getContext("2d");
+      ctx?.drawImage(canvas, 0, renderedPx, canvas.width, sliceHeightPx, 0, 0, canvas.width, sliceHeightPx);
+
+      const sliceData = sliceCanvas.toDataURL("image/png");
+      const sliceHeightPt = sliceHeightPx * scaleFactor;
+      const y = pageIndex === 0 ? margin + headerHeight : margin;
+      pdf.addImage(sliceData, "PNG", margin, y, contentWidth, sliceHeightPt);
+
+      renderedPx += sliceHeightPx;
+      pageIndex += 1;
+      if (renderedPx < canvas.height) pdf.addPage();
+    }
+
+    const totalPages = pdf.getNumberOfPages();
+    for (let p = 1; p <= totalPages; p++) {
+      pdf.setPage(p);
+      pdf.setFontSize(8);
+      pdf.setTextColor(150, 150, 150);
+      pdf.text(`ECQS Enterprise · Page ${p} of ${totalPages}`, pageWidth / 2, pageHeight - 16, { align: "center" });
+    }
+
+    pdf.save(`ecqs-report-source-${side}.pdf`);
+  } finally {
+    exportingPdf[side] = false;
+  }
 }
 
 async function runStaticAnalysis() {
@@ -422,63 +580,123 @@ async function runCompare() {
 
     <section v-if="staticResults.A || staticResults.B" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div v-for="side in (['A', 'B'] as const)" :key="side">
-        <div v-if="staticResults[side]" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
-          <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant font-headline-md text-headline-md text-on-surface">
-            Static Analysis — Source {{ side }}
-          </div>
-          <div class="border-b border-outline-variant">
-            <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">
-              Signals (tree-sitter)
+        <div v-if="staticResults[side]" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden flex flex-col">
+          <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between gap-3 shrink-0">
+            <span class="font-headline-md text-headline-md text-on-surface">Static Analysis — Source {{ side }}</span>
+            <div class="flex items-center gap-2">
+              <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">ECQS</span>
+              <span class="font-code-md text-code-md font-bold" :class="scoreColor(staticResults[side]!.ecqs.score)">
+                {{ staticResults[side]!.ecqs.score.toFixed(1) }}
+              </span>
+              <button
+                class="text-body-sm px-2.5 py-1 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center gap-1"
+                @click="toggleBreakdown(side)"
+              >
+                <span class="material-symbols-outlined text-[16px]">{{ showBreakdown[side] ? "expand_less" : "expand_more" }}</span>
+                {{ showBreakdown[side] ? "Hide" : "View" }} Breakdown Report
+              </button>
+              <button
+                :disabled="exportingPdf[side]"
+                class="text-body-sm px-2.5 py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center gap-1 disabled:opacity-60"
+                @click="exportStaticAnalysisPdf(side)"
+              >
+                <span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>
+                {{ exportingPdf[side] ? "Exporting…" : "Export PDF" }}
+              </button>
             </div>
-            <dl class="px-4 py-2 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-body-sm">
-              <div v-for="stat in signalStats(side)" :key="stat.label">
-                <dt class="text-code-xs font-code-xs text-on-surface-variant">{{ stat.label }}</dt>
-                <dd class="text-on-surface font-medium">{{ stat.value }}</dd>
-              </div>
-            </dl>
           </div>
 
-          <div class="border-b border-outline-variant">
-            <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">
-              Security (OWASP + secrets)
+          <div :ref="(el) => setReportRef(side, el as Element | null)" class="max-h-[28rem] overflow-y-auto bg-surface-container">
+            <div v-if="showBreakdown[side]" class="border-b border-outline-variant">
+              <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">
+                ECQS Breakdown Report
+              </div>
+              <table class="w-full text-left border-collapse text-body-sm">
+                <thead>
+                  <tr class="border-b border-outline-variant">
+                    <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant">Dimension</th>
+                    <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant text-center">Weight</th>
+                    <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant text-right">Score</th>
+                    <th class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant text-right">Interpretation</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-outline-variant">
+                  <tr v-for="c in componentRows(side)" :key="c.key">
+                    <td class="px-4 py-1.5 font-medium text-on-surface">{{ c.label }}</td>
+                    <td class="px-4 py-1.5 text-center text-on-surface-variant">{{ Math.round((c.entry?.weight ?? 0) * 100) }}%</td>
+                    <td class="px-4 py-1.5 font-code-xs text-code-xs text-right">{{ (c.entry?.value ?? 0).toFixed(1) }}</td>
+                    <td class="px-4 py-1.5 text-right font-medium" :class="interpretationColor(c.entry?.interpretation ?? '')">{{ c.entry?.interpretation }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <div class="px-4 py-1.5 text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider bg-surface-container-low">
+                Per-Metric Interpretation
+              </div>
+              <ul class="divide-y divide-outline-variant">
+                <li v-for="m in metricRows(side)" :key="m.name" class="px-4 py-1.5 text-body-sm flex items-center justify-between gap-3">
+                  <span class="text-on-surface">{{ m.label }}</span>
+                  <span class="flex items-center gap-3">
+                    <span class="font-code-xs font-code-xs text-on-surface-variant">{{ m.display }}</span>
+                    <span class="font-medium w-28 text-right" :class="interpretationColor(m.interpretation)">{{ m.interpretation }}</span>
+                  </span>
+                </li>
+              </ul>
             </div>
-            <div
-              v-if="staticResults[side]!.security.owaspFindings.length === 0 && staticResults[side]!.security.secrets.length === 0"
-              class="px-4 py-2 text-body-sm text-on-surface-variant"
-            >
-              No OWASP patterns or secrets detected.
+
+            <div class="border-b border-outline-variant">
+              <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">
+                Signals (tree-sitter)
+              </div>
+              <dl class="px-4 py-2 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-body-sm">
+                <div v-for="stat in signalStats(side)" :key="stat.label">
+                  <dt class="text-code-xs font-code-xs text-on-surface-variant">{{ stat.label }}</dt>
+                  <dd class="text-on-surface font-medium">{{ stat.value }}</dd>
+                </div>
+              </dl>
             </div>
+
+            <div class="border-b border-outline-variant">
+              <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">
+                Security (OWASP + secrets)
+              </div>
+              <div
+                v-if="staticResults[side]!.security.owaspFindings.length === 0 && staticResults[side]!.security.secrets.length === 0"
+                class="px-4 py-2 text-body-sm text-on-surface-variant"
+              >
+                No OWASP patterns or secrets detected.
+              </div>
+              <ul v-else class="divide-y divide-outline-variant">
+                <li v-for="(f, i) in staticResults[side]!.security.owaspFindings" :key="`owasp-${i}`" class="px-4 py-2 text-body-sm flex gap-3">
+                  <span class="font-code-xs font-code-xs text-on-surface-variant w-12 shrink-0">L{{ f.line }}</span>
+                  <span class="font-bold text-error text-[10px] w-20 shrink-0">{{ f.cweId }}</span>
+                  <span class="text-on-surface">
+                    {{ f.owaspCategory }}
+                    <span class="block text-on-surface-variant">{{ f.remediationHint }}</span>
+                  </span>
+                </li>
+                <li v-for="(f, i) in staticResults[side]!.security.secrets" :key="`secret-${i}`" class="px-4 py-2 text-body-sm flex gap-3">
+                  <span class="font-code-xs font-code-xs text-on-surface-variant w-12 shrink-0">L{{ f.line }}</span>
+                  <span class="font-bold text-error text-[10px] w-20 shrink-0">Secret</span>
+                  <span class="text-on-surface">{{ f.kind }}</span>
+                </li>
+              </ul>
+            </div>
+
+            <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider border-b border-outline-variant">
+              ESLint Findings
+            </div>
+            <div v-if="!staticResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
+              ESLint findings are not available for this language (tree-sitter signals above still apply).
+            </div>
+            <div v-else-if="staticResults[side]!.findings.length === 0" class="p-4 text-body-sm text-on-surface-variant">No ESLint issues found.</div>
             <ul v-else class="divide-y divide-outline-variant">
-              <li v-for="(f, i) in staticResults[side]!.security.owaspFindings" :key="`owasp-${i}`" class="px-4 py-2 text-body-sm flex gap-3">
-                <span class="font-code-xs font-code-xs text-on-surface-variant w-12 shrink-0">L{{ f.line }}</span>
-                <span class="font-bold text-error text-[10px] w-20 shrink-0">{{ f.cweId }}</span>
-                <span class="text-on-surface">
-                  {{ f.owaspCategory }}
-                  <span class="block text-on-surface-variant">{{ f.remediationHint }}</span>
-                </span>
-              </li>
-              <li v-for="(f, i) in staticResults[side]!.security.secrets" :key="`secret-${i}`" class="px-4 py-2 text-body-sm flex gap-3">
-                <span class="font-code-xs font-code-xs text-on-surface-variant w-12 shrink-0">L{{ f.line }}</span>
-                <span class="font-bold text-error text-[10px] w-20 shrink-0">Secret</span>
-                <span class="text-on-surface">{{ f.kind }}</span>
+              <li v-for="(f, i) in staticResults[side]!.findings" :key="i" class="px-4 py-2 text-body-sm flex gap-3">
+                <span class="font-code-xs font-code-xs text-on-surface-variant w-16 shrink-0">{{ f.line }}:{{ f.column }}</span>
+                <span :class="f.severity === 'error' ? 'text-error' : 'text-tertiary'" class="font-bold uppercase text-[10px] w-16 shrink-0">{{ f.severity }}</span>
+                <span class="text-on-surface">{{ f.message }} <span class="text-on-surface-variant">({{ f.ruleId }})</span></span>
               </li>
             </ul>
           </div>
-
-          <div class="px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider border-b border-outline-variant">
-            ESLint Findings
-          </div>
-          <div v-if="!staticResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
-            ESLint findings are not available for this language (tree-sitter signals above still apply).
-          </div>
-          <div v-else-if="staticResults[side]!.findings.length === 0" class="p-4 text-body-sm text-on-surface-variant">No ESLint issues found.</div>
-          <ul v-else class="divide-y divide-outline-variant">
-            <li v-for="(f, i) in staticResults[side]!.findings" :key="i" class="px-4 py-2 text-body-sm flex gap-3">
-              <span class="font-code-xs font-code-xs text-on-surface-variant w-16 shrink-0">{{ f.line }}:{{ f.column }}</span>
-              <span :class="f.severity === 'error' ? 'text-error' : 'text-tertiary'" class="font-bold uppercase text-[10px] w-16 shrink-0">{{ f.severity }}</span>
-              <span class="text-on-surface">{{ f.message }} <span class="text-on-surface-variant">({{ f.ruleId }})</span></span>
-            </li>
-          </ul>
         </div>
       </div>
     </section>

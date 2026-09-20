@@ -16,6 +16,7 @@ const emit = defineEmits<{
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const preRef = ref<HTMLElement | null>(null);
+const gutterRef = ref<HTMLElement | null>(null);
 
 const detectedLanguage = computed(() => detectLanguage(props.filename, props.code));
 
@@ -28,9 +29,12 @@ const highlightedHtml = computed(() => highlightCode(props.code, detectedLanguag
 const lineCount = computed(() => Math.max(1, props.code.split("\n").length));
 
 function onScroll() {
-  if (!textareaRef.value || !preRef.value) return;
-  preRef.value.scrollTop = textareaRef.value.scrollTop;
-  preRef.value.scrollLeft = textareaRef.value.scrollLeft;
+  if (!textareaRef.value) return;
+  if (preRef.value) {
+    preRef.value.scrollTop = textareaRef.value.scrollTop;
+    preRef.value.scrollLeft = textareaRef.value.scrollLeft;
+  }
+  if (gutterRef.value) gutterRef.value.scrollTop = textareaRef.value.scrollTop;
 }
 </script>
 
@@ -49,8 +53,11 @@ function onScroll() {
       </div>
       <span class="text-neutral-500 font-label-caps text-[10px] shrink-0">{{ label }}</span>
     </div>
-    <div class="flex-1 overflow-hidden flex" style="min-height: 320px">
-      <div class="w-12 shrink-0 bg-neutral-900 text-neutral-600 text-right pr-3 pt-4 select-none border-r border-neutral-800 font-code-md text-code-md leading-[1.5] overflow-hidden">
+    <div class="flex overflow-hidden" style="height: 420px">
+      <div
+        ref="gutterRef"
+        class="w-12 shrink-0 bg-neutral-900 text-neutral-600 text-right pr-3 pt-4 select-none border-r border-neutral-800 font-code-md text-code-md leading-[1.5] overflow-hidden"
+      >
         <div v-for="n in lineCount" :key="n">{{ n }}</div>
       </div>
       <div class="relative flex-1 overflow-hidden">

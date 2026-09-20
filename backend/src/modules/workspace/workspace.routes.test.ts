@@ -54,6 +54,7 @@ describe("workspace routes", () => {
         errorHandlingCoveragePercent: 100,
         loggingCoveragePercent: 0,
       },
+      ecqs: { score: 90, breakdown: {} },
     };
     vi.mocked(workspaceService.analyzeStatic).mockReturnValue(result);
 
