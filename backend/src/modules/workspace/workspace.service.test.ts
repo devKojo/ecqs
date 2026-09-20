@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@infra/ai/code-review-chain", () => ({
   compareSnippets: vi.fn(),
@@ -15,6 +15,11 @@ import { analyzeStatic } from "./workspace.service";
 const COMPONENT_KEYS = ["maintainability", "architecturalIntegrity", "security", "testing", "documentation", "performance"];
 
 describe("analyzeStatic ecqs report", () => {
+  beforeEach(() => {
+    vi.mocked(checkDependencies).mockClear();
+    vi.mocked(checkDependencies).mockResolvedValue([]);
+  });
+
   it("gives a clean, well-documented snippet a high score", async () => {
     const code = `
       /** Adds two numbers. */
@@ -93,5 +98,19 @@ describe("analyzeStatic ecqs report", () => {
     vi.mocked(checkDependencies).mockResolvedValueOnce([]);
     await analyzeStatic("{}", "json", "project/package.json");
     expect(checkDependencies).toHaveBeenCalledWith("{}");
+  });
+
+  it("runs a dependency CVE check when the content looks like a manifest, even under the default filename", async () => {
+    vi.mocked(checkDependencies).mockResolvedValueOnce([]);
+    const pkgJson = JSON.stringify({ dependencies: { lodash: "4.17.15" } });
+
+    await analyzeStatic(pkgJson, "json", "source_a.txt");
+
+    expect(checkDependencies).toHaveBeenCalledWith(pkgJson);
+  });
+
+  it("does not treat arbitrary JSON without a dependencies/devDependencies field as a manifest", async () => {
+    await analyzeStatic(JSON.stringify({ foo: "bar" }), "json", "source_a.txt");
+    expect(checkDependencies).not.toHaveBeenCalled();
   });
 });

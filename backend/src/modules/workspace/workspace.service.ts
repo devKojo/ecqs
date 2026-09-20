@@ -39,8 +39,19 @@ function toSampledFile(code: string, language: string): SampledFile {
   return { path: `snippet.${ext}`, content: code };
 }
 
-function isPackageJson(filename: string | undefined): boolean {
-  return filename === "package.json" || (filename?.endsWith("/package.json") ?? false);
+// Filename match covers the common case (a real package.json pasted/
+// uploaded with its real name), but a user who pastes manifest content
+// without renaming the source shouldn't silently skip the CVE check - so
+// this also recognises the shape of a package.json (a JSON object with a
+// dependencies/devDependencies map) regardless of what the file is called.
+function isPackageJson(code: string, filename: string | undefined): boolean {
+  if (filename === "package.json" || filename?.endsWith("/package.json")) return true;
+  try {
+    const parsed = JSON.parse(code);
+    return typeof parsed === "object" && parsed !== null && ("dependencies" in parsed || "devDependencies" in parsed);
+  } catch {
+    return false;
+  }
 }
 
 // Mirrors static.worker.ts's severityBucket - kept as a local copy since
@@ -243,7 +254,7 @@ export async function analyzeStatic(code: string, language: string, filename?: s
   const reliability = computeReliabilitySignal(files);
   const architecture = computeArchitectureSignal(files);
 
-  const dependencyVulnerabilities = isPackageJson(filename) ? await checkDependencies(code) : [];
+  const dependencyVulnerabilities = isPackageJson(code, filename) ? await checkDependencies(code) : [];
   const severityCounts = { critical: 0, high: 0, medium: 0 };
   for (const dep of dependencyVulnerabilities) {
     for (const vuln of dep.vulnerabilities) severityCounts[severityBucket(vuln.severity)] += 1;
