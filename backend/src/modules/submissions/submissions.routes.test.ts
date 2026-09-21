@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import request from "supertest";
 import express from "express";
 import { submissionsRouter } from "./submissions.routes";
@@ -17,6 +17,24 @@ function buildApp() {
 }
 
 describe("submissions routes", () => {
+  const originalFlag = process.env.REPO_ANALYSIS_ENABLED;
+
+  afterEach(() => {
+    if (originalFlag === undefined) delete process.env.REPO_ANALYSIS_ENABLED;
+    else process.env.REPO_ANALYSIS_ENABLED = originalFlag;
+  });
+
+  it("POST /api/submissions returns 503 when Repo Analysis is disabled", async () => {
+    process.env.REPO_ANALYSIS_ENABLED = "false";
+
+    const res = await request(buildApp())
+      .post("/api/submissions")
+      .send({ projectId: "22222222-2222-2222-2222-222222222222", sourceUrl: "https://github.com/example/repo" });
+
+    expect(res.status).toBe(503);
+    expect(submissionsService.createSubmission).not.toHaveBeenCalled();
+  });
+
   it("POST /api/submissions creates a submission", async () => {
     const dto = {
       id: "11111111-1111-1111-1111-111111111111",

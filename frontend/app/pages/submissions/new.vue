@@ -1,5 +1,5 @@
 <script setup lang="ts">
-definePageMeta({ middleware: "auth", layout: "app" });
+definePageMeta({ middleware: ["auth", "repo-analysis-enabled"], layout: "app" });
 useHead({ title: "New Analysis | ECQS" });
 
 interface ProjectDTO {

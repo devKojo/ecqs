@@ -1,9 +1,17 @@
 import type { NextFunction, Request, Response } from "express";
+import { isRepoAnalysisEnabled } from "@shared/feature-flags";
 import { createSubmissionSchema } from "./submissions.types";
 import * as submissionsService from "./submissions.service";
 
 export async function createSubmissionHandler(req: Request, res: Response, next: NextFunction) {
   try {
+    // Only new-submission creation is gated - reading existing history/
+    // results stays available even while Repo Analysis is disabled, since
+    // that's non-destructive and doesn't consume worker/queue capacity.
+    if (!isRepoAnalysisEnabled()) {
+      res.status(503).json({ error: "Repo Analysis is currently disabled" });
+      return;
+    }
     const input = createSubmissionSchema.parse(req.body);
     const submission = await submissionsService.createSubmission(input);
     res.status(201).json(submission);

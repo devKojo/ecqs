@@ -12,6 +12,7 @@ import { analysisRouter } from "@modules/analysis/analysis.routes";
 import { workspaceRouter } from "@modules/workspace/workspace.routes";
 import { workspaceHistoryRouter } from "@modules/workspace-history/workspace-history.routes";
 import { weightProfilesRouter } from "@modules/weight-profiles/weight-profiles.routes";
+import { configRouter } from "@modules/config/config.routes";
 
 export function createApp() {
   const app = express();
@@ -20,6 +21,7 @@ export function createApp() {
   app.use(express.json({ limit: "1mb" }));
 
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+  app.use("/api/config", configRouter);
 
   app.use("/api/auth", authRouter);
   app.use("/api/users", usersRouter);

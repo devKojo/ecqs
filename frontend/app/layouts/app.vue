@@ -1,5 +1,7 @@
 <script setup lang="ts">
 const auth = useAuthStore();
+const featureFlags = useFeatureFlagsStore();
+onMounted(() => featureFlags.load());
 
 function logout() {
   auth.logout();
@@ -14,7 +16,7 @@ function logout() {
         <NuxtLink to="/dashboard" class="font-display-lg text-headline-md font-bold text-primary tracking-tight">ECQS</NuxtLink>
         <nav class="hidden md:flex items-center gap-6">
           <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/dashboard">Dashboard</NuxtLink>
-          <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/projects">Projects</NuxtLink>
+          <NuxtLink v-if="featureFlags.repoAnalysisEnabled" class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/projects">Projects</NuxtLink>
           <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/workspace/compare">Workspace</NuxtLink>
           <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/settings/weight-profiles">Weight Profiles</NuxtLink>
         </nav>
@@ -34,6 +36,7 @@ function logout() {
         <p class="text-label-caps font-label-caps text-on-surface-variant opacity-80 mt-1">Enterprise Analysis</p>
       </div>
       <NuxtLink
+        v-if="featureFlags.repoAnalysisEnabled"
         to="/submissions/new"
         class="mb-4 w-full bg-primary-container text-on-primary-container rounded border border-outline-variant py-2 px-4 font-label-caps text-label-caps flex items-center justify-center gap-2 hover:bg-primary transition-all hover:text-on-primary"
       >
@@ -50,6 +53,7 @@ function logout() {
           <span class="font-label-caps text-label-caps tracking-wider">History</span>
         </NuxtLink>
         <NuxtLink
+          v-if="featureFlags.repoAnalysisEnabled"
           to="/projects"
           class="text-on-surface-variant hover:bg-surface-container-high px-3 py-2 flex items-center gap-3 rounded transition-all active:scale-[0.98]"
           active-class="bg-surface-container-high text-primary"
