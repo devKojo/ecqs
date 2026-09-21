@@ -29,10 +29,14 @@ model Submission {
 }
 
 model Analysis {
-  id           String   @id @default(uuid())
-  submissionId String
-  status       String   @default("SUBMITTED") // SUBMITTED|QUEUED|PROCESSING|ANALYSIS_COMPLETE|EVALUATING|REPORTING|COMPLETED|FAILED
-  createdAt    DateTime @default(now())
+  id               String   @id @default(uuid())
+  submissionId     String
+  status           String   @default("SUBMITTED") // SUBMITTED|QUEUED|PROCESSING|ANALYSIS_COMPLETE|EVALUATING|REPORTING|COMPLETED|FAILED
+  createdAt        DateTime @default(now())
+  repositoryCommit String? // commit SHA captured at single-repository acquisition time
+  coverage         Json? // CoverageMetadata (evaluation/coverage.types.ts) - files/LOC sampled vs total, sampling method/seed
+  analysisVersion  String? // pipeline version that produced the static/dynamic/AI results (shared/pipeline-versions.ts)
+  samplingVersion  String? // sampling algorithm version used to build coverage.sampleManifest
 }
 
 model AnalysisResult {
@@ -50,20 +54,24 @@ model Metric {
 }
 
 model Evaluation {
-  id         String @id @default(uuid())
-  analysisId String
-  weights    Json
+  id            String  @id @default(uuid())
+  analysisId    String
+  weights       Json
+  metricVersion String? // signal-category-map.ts normalisation version at scoring time
+  weightVersion String? // weight-profile resolution logic version at scoring time
 }
 
 model ECQSScore {
-  id           String @id @default(uuid())
-  analysisId   String
-  score        Float
-  breakdown    Json
-  mci          Float?
-  tdri         Float?
-  pri          Float?
-  createdAt    DateTime @default(now())
+  id            String   @id @default(uuid())
+  analysisId    String
+  score         Float
+  breakdown     Json
+  mci           Float?
+  tdri          Float?
+  pri           Float?
+  createdAt     DateTime @default(now())
+  metricVersion String?
+  weightVersion String?
 }
 
 model Report {

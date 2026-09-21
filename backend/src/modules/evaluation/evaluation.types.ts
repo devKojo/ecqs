@@ -27,3 +27,19 @@ export interface EvaluationResultDTO {
   pri: number | null;
   createdAt: Date;
 }
+
+// Assembled result-format response (spec §24): the ECQS score alongside
+// enough context to know how representative it is - never present a
+// sampled metric as if it measured the whole repository.
+export interface RepoAnalysisResultDTO {
+  ecqsScore: number | null;
+  repositoryCommit: string | null;
+  totalFiles: number | null;
+  analyzedFiles: number | null;
+  fileCoveragePercent: number | null;
+  locCoveragePercent: number | null;
+  samplingMethod: string | null;
+  dynamicAnalysisStatus: string | null;
+  aiReviewFileCount: number | null;
+  confidence: number | null;
+}

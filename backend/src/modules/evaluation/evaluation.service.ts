@@ -2,7 +2,10 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@infra/database/prisma";
 import { computeComponentScores, computeEcqs, computeMci, computePri, computeTdri, type ComponentScores } from "@modules/scoring/scoring.service";
 import { resolveWeights } from "@modules/weight-profiles/weight-profiles.service";
-import type { CreateEvaluationInput, EvaluationResultDTO, MetricBreakdownEntry } from "./evaluation.types";
+import { METRIC_VERSION, WEIGHT_VERSION } from "@shared/pipeline-versions";
+import type { CreateEvaluationInput, EvaluationResultDTO, MetricBreakdownEntry, RepoAnalysisResultDTO } from "./evaluation.types";
+import type { CoverageMetadata } from "./coverage.types";
+import type { DynamicTestResult } from "@modules/analysis/dynamic-result.types";
 
 const READY_STATUS = "ANALYSIS_COMPLETE";
 // COMPLETED is also accepted so an already-scored analysis can be
@@ -85,7 +88,12 @@ export async function evaluateAnalysis(input: CreateEvaluationInput): Promise<Ev
   }
 
   await prisma.evaluation.create({
-    data: { analysisId: input.analysisId, weights: weightProfileWeights as Prisma.InputJsonValue },
+    data: {
+      analysisId: input.analysisId,
+      weights: weightProfileWeights as Prisma.InputJsonValue,
+      metricVersion: METRIC_VERSION,
+      weightVersion: WEIGHT_VERSION,
+    },
   });
 
   const ecqsScore = await prisma.eCQSScore.create({
@@ -96,6 +104,8 @@ export async function evaluateAnalysis(input: CreateEvaluationInput): Promise<Ev
       mci,
       tdri,
       pri,
+      metricVersion: METRIC_VERSION,
+      weightVersion: WEIGHT_VERSION,
     },
   });
 
@@ -134,5 +144,37 @@ export async function getLatestScore(analysisId: string): Promise<EvaluationResu
     tdri: ecqsScore.tdri,
     pri: ecqsScore.pri,
     createdAt: ecqsScore.createdAt,
+  };
+}
+
+export async function getRepoAnalysisResult(analysisId: string): Promise<RepoAnalysisResultDTO | null> {
+  const analysis = await prisma.analysis.findUnique({ where: { id: analysisId } });
+  if (!analysis) return null;
+
+  const [ecqsScore, dynamicResult, aiResult] = await Promise.all([
+    prisma.eCQSScore.findFirst({ where: { analysisId }, orderBy: { createdAt: "desc" } }),
+    prisma.analysisResult.findFirst({ where: { analysisId, kind: "dynamic" } }),
+    prisma.analysisResult.findFirst({ where: { analysisId, kind: "ai" } }),
+  ]);
+
+  const coverage = analysis.coverage as unknown as CoverageMetadata | null;
+  const dynamicPayload = dynamicResult?.payload as unknown as DynamicTestResult | undefined;
+  const aiPayload = aiResult?.payload as unknown as { reviewedFiles?: string[] } | undefined;
+
+  // Placeholder confidence heuristic: file coverage itself, until a more
+  // rigorous statistical-confidence estimate (spec §14/P2) is implemented.
+  const confidence = coverage?.fileCoveragePercent ?? null;
+
+  return {
+    ecqsScore: ecqsScore?.score ?? null,
+    repositoryCommit: analysis.repositoryCommit,
+    totalFiles: coverage?.totalFiles ?? null,
+    analyzedFiles: coverage?.sampledFiles ?? null,
+    fileCoveragePercent: coverage?.fileCoveragePercent ?? null,
+    locCoveragePercent: coverage?.locCoveragePercent ?? null,
+    samplingMethod: coverage?.samplingMethod ?? null,
+    dynamicAnalysisStatus: dynamicPayload?.state ?? null,
+    aiReviewFileCount: aiPayload?.reviewedFiles?.length ?? null,
+    confidence,
   };
 }

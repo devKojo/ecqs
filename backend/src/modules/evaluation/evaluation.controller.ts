@@ -6,6 +6,7 @@ import {
   NoMetricsError,
   evaluateAnalysis,
   getLatestScore,
+  getRepoAnalysisResult,
 } from "./evaluation.service";
 
 export async function createEvaluationHandler(req: Request, res: Response, next: NextFunction) {
@@ -35,6 +36,22 @@ export async function getEvaluationHandler(req: Request, res: Response, next: Ne
     const result = await getLatestScore(req.params.analysisId);
     if (!result) {
       res.status(404).json({ error: "No evaluation found for this analysis" });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Recommended result format (spec §24): the ECQS score alongside file/LOC
+// coverage, sampling method, and dynamic/AI status - so the score is never
+// presented without the context of how representative it is.
+export async function getRepoAnalysisResultHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const result = await getRepoAnalysisResult(req.params.analysisId!);
+    if (!result) {
+      res.status(404).json({ error: "Analysis not found" });
       return;
     }
     res.json(result);

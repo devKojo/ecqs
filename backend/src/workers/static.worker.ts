@@ -21,6 +21,7 @@ import { computeReliabilitySignal } from "@infra/signals/reliability-signals";
 import { scanOwaspPatterns, type OwaspFinding } from "@infra/security/owasp-patterns";
 import type { DependencyVulnerabilityResult } from "@infra/security/osv-client";
 import { checkRepoWideDependencyVulnerabilities, analyzeRepoWideDependencyGraph } from "@infra/sampling/repo-wide-scan";
+import { ANALYSIS_VERSION, SAMPLING_VERSION } from "@shared/pipeline-versions";
 
 interface FindingWithFile extends StaticFinding {
   file: string;
@@ -115,6 +116,7 @@ export const staticWorker = new Worker<AnalysisJobData>(
 
     let payload: Prisma.InputJsonValue;
     let repositoryCommit: string | undefined;
+    let coverage: Prisma.InputJsonValue | undefined;
 
     try {
       const { commitSha } = await acquireRepository({ analysisId, sourceUrl: submission.sourceUrl });
@@ -123,7 +125,9 @@ export const staticWorker = new Worker<AnalysisJobData>(
       const profile = await detectRepoProfile(repoRoot);
       const monorepoProjectPaths = profile.isMonorepo ? profile.projects.map((p) => p.path).filter((p) => p !== ".") : undefined;
 
-      const { files, coverage } = await sampleRepository({ repoRoot, commitSha, monorepoProjectPaths });
+      const sampled = await sampleRepository({ repoRoot, commitSha, monorepoProjectPaths });
+      const { files } = sampled;
+      coverage = sampled.coverage as unknown as Prisma.InputJsonValue;
 
       if (files.length === 0) {
         payload = { error: "Repository has no sampleable source files", repositoryCommit, coverage } as unknown as Prisma.InputJsonValue;
@@ -160,6 +164,11 @@ export const staticWorker = new Worker<AnalysisJobData>(
 
     await prisma.analysisResult.create({
       data: { analysisId, kind: "static", payload },
+    });
+
+    await prisma.analysis.update({
+      where: { id: analysisId },
+      data: { repositoryCommit, coverage, analysisVersion: ANALYSIS_VERSION, samplingVersion: SAMPLING_VERSION },
     });
 
     await dynamicAnalysisQueue.add("analyze", { submissionId, analysisId, repositoryCommit }, { jobId: analysisId });

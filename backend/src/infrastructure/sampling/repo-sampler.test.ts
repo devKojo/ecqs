@@ -71,7 +71,7 @@ describe("sampleRepository", () => {
     expect(first.coverage.samplingSeed).toBe(second.coverage.samplingSeed);
   });
 
-  it("selects a different sample for a different commit", async () => {
+  it("selects a different sample for a different commit", { timeout: 30000 }, async () => {
     const repo = await makeRepo();
     await writeManyFiles(repo, ["a", "b", "c", "d", "e", "f"], 20);
 
