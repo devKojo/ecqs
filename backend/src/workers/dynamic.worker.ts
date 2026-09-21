@@ -9,7 +9,7 @@ import type { AnalysisJobData } from "@queues/analysis-job.types";
 export const dynamicWorker = new Worker<AnalysisJobData>(
   "ecqs-dynamic-analysis",
   async (job) => {
-    const { submissionId, analysisId } = job.data;
+    const { submissionId, analysisId, repositoryCommit } = job.data;
 
     const submission = await prisma.submission.findUnique({ where: { id: submissionId } });
     if (!submission) throw new Error(`Submission ${submissionId} not found`);
@@ -38,7 +38,7 @@ export const dynamicWorker = new Worker<AnalysisJobData>(
       data: { analysisId, name: "dynamicAnalysisSuccess", value: success ? 100 : 0 },
     });
 
-    await aiAnalysisQueue.add("analyze", { submissionId, analysisId }, { jobId: analysisId });
+    await aiAnalysisQueue.add("analyze", { submissionId, analysisId, repositoryCommit }, { jobId: analysisId });
 
     return { jobId: job.id, status: "processed" };
   },

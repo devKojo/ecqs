@@ -2,7 +2,12 @@ import { Worker } from "bullmq";
 import type { Prisma } from "@prisma/client";
 import { redisConnection } from "@infra/redis/connection";
 import { prisma } from "@infra/database/prisma";
-import { collectSourceSample } from "@infra/sandbox/docker-sandbox";
+import { acquireRepository, RepositoryAcquisitionError } from "@infra/sandbox/repo-acquisition";
+import { registerWorkspaceCleanupOnExhaustion, releaseWorkspace } from "@infra/sandbox/workspace-cleanup";
+import { detectRepoProfile } from "@infra/sandbox/monorepo-detector";
+import { repoDir } from "@infra/sandbox/workspace-paths";
+import { sampleRepository } from "@infra/sampling/repo-sampler";
+import type { SampledFile } from "@infra/signals/sample-parser";
 import { reviewCodeWithArchitecture } from "@infra/ai/code-review-chain";
 import type { AnalysisJobData } from "@queues/analysis-job.types";
 
@@ -10,6 +15,25 @@ function isRetryable(err: unknown): boolean {
   const status = (err as { status?: unknown })?.status;
   if (typeof status === "number") return status === 429 || status >= 500;
   return true; // no status field usually means a network/connection failure
+}
+
+// Serializes the sampled files back into the same "----FILE: path----"
+// prompt format the LLM has always been shown, capped so the prompt doesn't
+// balloon now that static and AI share one (up to 40-file) evidence pool -
+// this cap is superseded once hotspot-based AI file selection narrows the
+// evidence pool to 10-15 files before this ever runs.
+const AI_PROMPT_BYTE_CAP = 60_000;
+
+function buildPromptSample(files: SampledFile[], maxTotalBytes = AI_PROMPT_BYTE_CAP): string {
+  let total = 0;
+  const parts: string[] = [];
+  for (const file of files) {
+    const block = `----FILE: ${file.path}----\n${file.content}\n`;
+    if (total + block.length > maxTotalBytes) break;
+    parts.push(block);
+    total += block.length;
+  }
+  return parts.join("");
 }
 
 export const aiWorker = new Worker<AnalysisJobData>(
@@ -24,25 +48,42 @@ export const aiWorker = new Worker<AnalysisJobData>(
     let score = 0;
     let antiPatternCount = 0;
 
-    const sample = await collectSourceSample(submission.sourceUrl);
+    try {
+      // acquireRepository is idempotent - the static worker already cloned
+      // this analysisId's repo, so this call just rereads the cached commit
+      // SHA rather than re-cloning. Sampling with the SAME commitSha
+      // deterministically reproduces the exact same evidence pool the
+      // static worker analyzed, satisfying the "static and AI look at the
+      // same files" requirement without threading the sample itself
+      // through the job queue.
+      const { commitSha } = await acquireRepository({ analysisId, sourceUrl: submission.sourceUrl });
+      const repoRoot = repoDir(analysisId);
+      const profile = await detectRepoProfile(repoRoot);
+      const monorepoProjectPaths = profile.isMonorepo ? profile.projects.map((p) => p.path).filter((p) => p !== ".") : undefined;
+      const { files } = await sampleRepository({ repoRoot, commitSha, monorepoProjectPaths });
 
-    if (sample.exitCode !== 0 || sample.output.includes("NO_SAMPLEABLE_FILES")) {
-      payload = { error: "Could not collect a source sample", detail: sample.output };
-    } else if (!process.env.LLM_API_KEY) {
-      payload = { error: "LLM_API_KEY is not configured" };
-    } else {
-      try {
+      if (files.length === 0) {
+        payload = { error: "Repository has no sampleable source files" };
+      } else if (!process.env.LLM_API_KEY) {
+        payload = { error: "LLM_API_KEY is not configured" };
+      } else {
         // Quality review and architectural anti-pattern review (spec §7) are
         // a single structured-output call on the same source sample - they
         // used to be two sequential calls sending the identical sample
         // twice, which only doubled tokens/round-trips for no extra signal.
-        const { architecture, ...review } = await reviewCodeWithArchitecture(sample.output, submission.sourceUrl);
+        const sourceSample = buildPromptSample(files);
+        const { architecture, ...review } = await reviewCodeWithArchitecture(sourceSample, submission.sourceUrl);
         score = review.score;
         antiPatternCount = architecture.antiPatterns.length;
 
         payload = { ...review, architecture } as unknown as Prisma.InputJsonValue;
-      } catch (err) {
-        if (isRetryable(err)) throw err;
+      }
+    } catch (err) {
+      if (err instanceof RepositoryAcquisitionError) {
+        payload = { error: "Could not collect a source sample", detail: err.message };
+      } else if (isRetryable(err)) {
+        throw err;
+      } else {
         payload = { error: err instanceof Error ? err.message : String(err) };
       }
     }
@@ -60,7 +101,13 @@ export const aiWorker = new Worker<AnalysisJobData>(
 
     await prisma.analysis.update({ where: { id: analysisId }, data: { status: "ANALYSIS_COMPLETE" } });
 
+    // Last stage of the pipeline - release the shared acquired workspace now
+    // that no later stage will ever need it again.
+    await releaseWorkspace(analysisId);
+
     return { jobId: job.id, status: "processed" };
   },
   { connection: redisConnection, concurrency: 3 }
 );
+
+registerWorkspaceCleanupOnExhaustion(aiWorker);

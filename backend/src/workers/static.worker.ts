@@ -4,8 +4,12 @@ import { redisConnection } from "@infra/redis/connection";
 import { prisma } from "@infra/database/prisma";
 import { dynamicAnalysisQueue } from "@queues/dynamic.queue";
 import type { AnalysisJobData } from "@queues/analysis-job.types";
-import { collectStaticAnalysisSample } from "@infra/sandbox/docker-sandbox";
-import { parseSample, languageForPath, type SampledFile } from "@infra/signals/sample-parser";
+import { acquireRepository, RepositoryAcquisitionError } from "@infra/sandbox/repo-acquisition";
+import { registerWorkspaceCleanupOnExhaustion } from "@infra/sandbox/workspace-cleanup";
+import { detectRepoProfile } from "@infra/sandbox/monorepo-detector";
+import { repoDir } from "@infra/sandbox/workspace-paths";
+import { sampleRepository } from "@infra/sampling/repo-sampler";
+import { languageForPath, type SampledFile } from "@infra/signals/sample-parser";
 import { runStaticAnalysis, type StaticFinding } from "@infra/static-analysis/eslint-analyzer";
 import { detectSecrets } from "@infra/signals/security-signals";
 import { computeDocumentationCoverage } from "@infra/signals/documentation-signals";
@@ -106,38 +110,54 @@ export const staticWorker = new Worker<AnalysisJobData>(
     const submission = await prisma.submission.findUnique({ where: { id: submissionId } });
     if (!submission) throw new Error(`Submission ${submissionId} not found`);
 
-    const sample = await collectStaticAnalysisSample(submission.sourceUrl);
-
     let payload: Prisma.InputJsonValue;
+    let repositoryCommit: string | undefined;
 
-    if (sample.exitCode !== 0 || sample.output.includes("NO_SAMPLEABLE_FILES")) {
-      payload = { error: "Could not collect a static analysis sample", detail: sample.output };
-    } else {
-      const files = parseSample(sample.output);
-      const analysis = await analyzeSample(files);
+    try {
+      const { commitSha } = await acquireRepository({ analysisId, sourceUrl: submission.sourceUrl });
+      repositoryCommit = commitSha;
+      const repoRoot = repoDir(analysisId);
+      const profile = await detectRepoProfile(repoRoot);
+      const monorepoProjectPaths = profile.isMonorepo ? profile.projects.map((p) => p.path).filter((p) => p !== ".") : undefined;
 
-      payload = {
-        findings: analysis.eslintFindings,
-        security: {
-          owaspFindings: analysis.owaspFindings,
-          secrets: analysis.secrets,
-          dependencyVulnerabilities: analysis.dependencyVulnerabilities,
-        },
-        signals: Object.fromEntries(analysis.metrics.map((m) => [m.name, m.value])),
-      } as unknown as Prisma.InputJsonValue;
+      const { files, coverage } = await sampleRepository({ repoRoot, commitSha, monorepoProjectPaths });
 
-      await prisma.metric.createMany({
-        data: analysis.metrics.map((m) => ({ analysisId, name: m.name, value: m.value })),
-      });
+      if (files.length === 0) {
+        payload = { error: "Repository has no sampleable source files", repositoryCommit, coverage } as unknown as Prisma.InputJsonValue;
+      } else {
+        const analysis = await analyzeSample(files);
+
+        payload = {
+          findings: analysis.eslintFindings,
+          security: {
+            owaspFindings: analysis.owaspFindings,
+            secrets: analysis.secrets,
+            dependencyVulnerabilities: analysis.dependencyVulnerabilities,
+          },
+          signals: Object.fromEntries(analysis.metrics.map((m) => [m.name, m.value])),
+          repositoryCommit,
+          coverage,
+          repoProfile: profile,
+        } as unknown as Prisma.InputJsonValue;
+
+        await prisma.metric.createMany({
+          data: analysis.metrics.map((m) => ({ analysisId, name: m.name, value: m.value })),
+        });
+      }
+    } catch (err) {
+      const detail = err instanceof RepositoryAcquisitionError ? err.message : err instanceof Error ? err.message : String(err);
+      payload = { error: "Could not collect a static analysis sample", detail };
     }
 
     await prisma.analysisResult.create({
       data: { analysisId, kind: "static", payload },
     });
 
-    await dynamicAnalysisQueue.add("analyze", { submissionId, analysisId }, { jobId: analysisId });
+    await dynamicAnalysisQueue.add("analyze", { submissionId, analysisId, repositoryCommit }, { jobId: analysisId });
 
     return { jobId: job.id, status: "processed" };
   },
   { connection: redisConnection, concurrency: 5 }
 );
+
+registerWorkspaceCleanupOnExhaustion(staticWorker);

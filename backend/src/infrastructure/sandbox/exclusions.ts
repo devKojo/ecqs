@@ -23,12 +23,3 @@ const EXCLUDED_DIRECTORY_SET = new Set(EXCLUDED_DIRECTORY_NAMES);
 export function isExcludedDirectoryName(name: string): boolean {
   return EXCLUDED_DIRECTORY_SET.has(name);
 }
-
-// Kept separate from the directory exclusions (opt-in per caller) since
-// today only the static-analysis sample excludes test files - an AI review
-// or a future test-quality metric may still want them included.
-const TEST_FILE_PATTERN = /\.(test|spec)\.[^./]+$/;
-
-export function isTestFilePath(filePath: string): boolean {
-  return TEST_FILE_PATTERN.test(filePath);
-}

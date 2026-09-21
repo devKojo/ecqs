@@ -215,43 +215,6 @@ export async function collectSourceSample(sourceUrl: string): Promise<SandboxRun
   return runInSandbox({ env: { SOURCE_URL: sourceUrl }, script: SAMPLE_SCRIPT, outputLimit: 60_000 });
 }
 
-// Same clone-and-dump shape as SAMPLE_SCRIPT, but for static analysis rather
-// than an LLM prompt: full file contents (no 4000-byte truncation) so the
-// tree-sitter extractors don't parse a statement cut off mid-way. Bounded by
-// file count and a per-file size cap instead, and restricted to the
-// languages the static extractors actually parse (JS/TS/Python/Java/Go/C/
-// C++/C#) plus each ecosystem's dependency manifest for the OSV.dev CVE
-// check (package.json/npm, requirements.txt/PyPI, pom.xml/Maven, go.mod/Go,
-// *.csproj/NuGet - C/C++ have no manifest OSV recognises as an ecosystem).
-const STATIC_SAMPLE_SCRIPT = `
-git clone --depth 1 --quiet "$SOURCE_URL" repo
-CLONE_STATUS=$?
-if [ $CLONE_STATUS -ne 0 ]; then
-  echo CLONE_FAILED
-  exit $CLONE_STATUS
-fi
-cd repo
-FILES=$(find . -type f \\
-  \\( -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.jsx' \\
-     -o -name '*.py' -o -name '*.java' -o -name '*.go' -o -name 'package.json' \\
-     -o -name '*.c' -o -name '*.h' -o -name '*.cpp' -o -name '*.cc' -o -name '*.cxx' -o -name '*.hpp' -o -name '*.hxx' -o -name '*.cs' \\
-     -o -name 'requirements.txt' -o -name 'pom.xml' -o -name 'go.mod' -o -name '*.csproj' \\) \\
-  -not -path './node_modules/*' -not -path './.git/*' -not -name '*.test.*' -not -name '*.spec.*' | sort | head -n 40)
-if [ -z "$FILES" ]; then
-  echo NO_SAMPLEABLE_FILES
-  exit 0
-fi
-for f in $FILES; do
-  echo "----FILE: \${f#./}----"
-  head -c 20000 "$f"
-  echo
-done
-`;
-
-export async function collectStaticAnalysisSample(sourceUrl: string): Promise<SandboxRunResult> {
-  return runInSandbox({ env: { SOURCE_URL: sourceUrl }, script: STATIC_SAMPLE_SCRIPT, outputLimit: 400_000 });
-}
-
 const SNIPPET_RUNTIMES: Record<string, { ext: string; cmd: string }> = {
   javascript: { ext: "js", cmd: "node" },
   python: { ext: "py", cmd: "python3" },
