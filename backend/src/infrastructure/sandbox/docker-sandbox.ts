@@ -126,30 +126,6 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
   }
 }
 
-// Runs entirely inside the sandbox container as the unprivileged `sandbox` user.
-// SOURCE_URL is passed as an env var (never string-interpolated into the script)
-// so a malicious repo URL can't break out into shell syntax.
-const TEST_SCRIPT = `
-git clone --depth 1 --quiet "$SOURCE_URL" repo
-CLONE_STATUS=$?
-if [ $CLONE_STATUS -ne 0 ]; then
-  echo CLONE_FAILED
-  exit $CLONE_STATUS
-fi
-cd repo
-if [ ! -f package.json ]; then
-  echo UNSUPPORTED_PROJECT_TYPE
-  exit 0
-fi
-npm ci --no-audit --no-fund || npm install --no-audit --no-fund
-INSTALL_STATUS=$?
-if [ $INSTALL_STATUS -ne 0 ]; then
-  echo INSTALL_FAILED
-  exit $INSTALL_STATUS
-fi
-npm test --if-present
-`;
-
 // Single-acquisition clone: runs once per analysis into a bind-mounted host
 // directory that static/dynamic/AI stages all subsequently read from, instead
 // of each stage cloning independently. Captures the commit SHA into a
@@ -180,8 +156,19 @@ export async function acquireRepositoryInSandbox(sourceUrl: string, workspaceDir
   });
 }
 
-export async function runDynamicAnalysis(sourceUrl: string): Promise<SandboxRunResult> {
-  return runInSandbox({ env: { SOURCE_URL: sourceUrl }, script: TEST_SCRIPT, outputLimit: 10_000 });
+// Runs the language-aware dynamic test detector (dynamic-test-detector.ts)
+// against the single-acquisition workspace a prior stage already cloned,
+// instead of cloning again. The acquired repo is bind-mounted READ-ONLY at
+// /workspace-ro - the script itself copies it into the container's own
+// writable layer before any install/test step, so the shared workspace
+// stays immutable.
+export async function runDynamicTestFromWorkspace(repoDirHostPath: string, script: string): Promise<SandboxRunResult> {
+  return runInSandbox({
+    env: {},
+    script,
+    outputLimit: 20_000,
+    mounts: [{ hostPath: repoDirHostPath, containerPath: "/workspace-ro", readOnly: true }],
+  });
 }
 
 // Clones the repo and prints a bounded sample of source files (extension
