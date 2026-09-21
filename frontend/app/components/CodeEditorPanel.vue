@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import "highlight.js/styles/vs2015.css";
 import { detectLanguage, highlightCode } from "~/utils/detect-language";
 
 const props = defineProps<{
@@ -52,31 +51,32 @@ function onScroll() {
 </script>
 
 <template>
-  <div class="flex-1 flex flex-col rounded-lg border border-outline-variant overflow-hidden bg-[#1e1e1e] min-w-0">
-    <div class="flex items-center justify-between px-4 py-2 bg-neutral-900 border-b border-neutral-800">
+  <div class="flex-1 flex flex-col rounded-lg border border-outline-variant overflow-hidden bg-surface-container-lowest min-w-0">
+    <div class="flex items-center justify-between px-4 py-2 bg-surface-container-low border-b border-outline-variant">
       <div class="flex items-center gap-3 min-w-0">
         <select
           v-if="effectiveLanguage || languageOptions?.length"
           :value="manualLanguage ?? ''"
           :title="manualLanguage ? 'Manually set - click to change or reset to auto-detect' : 'Auto-detected - pick a language for more accurate parsing if this is wrong'"
-          class="text-on-primary-container bg-primary-container/20 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-tight shrink-0 outline-none cursor-pointer border-none appearance-none"
+          class="lang-select px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-tight shrink-0 outline-none cursor-pointer border-none appearance-none"
+          :class="manualLanguage ? 'bg-primary text-on-primary' : 'bg-surface-container-high text-on-surface'"
           @change="onLanguageSelect"
         >
-          <option value="">{{ detectedLanguage ? `AUTO (${detectedLanguage})` : "AUTO" }}</option>
-          <option v-for="opt in languageOptions" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
+          <option class="lang-select-option" value="">{{ detectedLanguage ? `AUTO (${detectedLanguage})` : "AUTO" }}</option>
+          <option v-for="opt in languageOptions" :key="opt.key" class="lang-select-option" :value="opt.key">{{ opt.label }}</option>
         </select>
         <input
           :value="filename"
-          class="font-code-sm text-code-sm text-neutral-300 bg-transparent border-none outline-none focus:underline min-w-0"
+          class="font-code-sm text-code-sm text-on-surface bg-transparent border-none outline-none focus:underline min-w-0"
           @input="emit('update:filename', ($event.target as HTMLInputElement).value)"
         >
       </div>
-      <span class="text-neutral-500 font-label-caps text-[10px] shrink-0">{{ label }}</span>
+      <span class="text-on-surface-variant font-label-caps text-[10px] shrink-0">{{ label }}</span>
     </div>
     <div class="flex overflow-hidden" style="height: 420px">
       <div
         ref="gutterRef"
-        class="w-12 shrink-0 bg-neutral-900 text-neutral-600 text-right pr-3 pt-4 select-none border-r border-neutral-800 font-code-md text-code-md leading-[1.5] overflow-hidden"
+        class="w-12 shrink-0 bg-surface-container-low text-on-surface-variant/70 text-right pr-3 pt-4 select-none border-r border-outline-variant font-code-md text-code-md leading-[1.5] overflow-hidden"
       >
         <div v-for="n in lineCount" :key="n">{{ n }}</div>
       </div>
@@ -84,13 +84,13 @@ function onScroll() {
         <!-- eslint-disable-next-line vue/no-v-html -- hljs.highlight() HTML-escapes the source text before wrapping it in span tags, so pasted code can't inject markup here -->
         <pre
           ref="preRef"
-          class="absolute inset-0 m-0 p-4 font-code-md text-code-md leading-[1.5] overflow-auto pointer-events-none code-scrollbar"
+          class="code-hljs absolute inset-0 m-0 p-4 font-code-md text-code-md leading-[1.5] text-on-surface overflow-auto pointer-events-none code-scrollbar"
         ><code class="hljs !bg-transparent !p-0" v-html="highlightedHtml || '&nbsp;'" /></pre>
         <textarea
           ref="textareaRef"
           :value="code"
           spellcheck="false"
-          class="absolute inset-0 w-full h-full m-0 p-4 font-code-md text-code-md leading-[1.5] bg-transparent text-transparent caret-white resize-none outline-none overflow-auto code-scrollbar"
+          class="absolute inset-0 w-full h-full m-0 p-4 font-code-md text-code-md leading-[1.5] bg-transparent text-transparent caret-on-surface resize-none outline-none overflow-auto code-scrollbar"
           placeholder="Paste or type code here..."
           @input="emit('update:code', ($event.target as HTMLTextAreaElement).value)"
           @scroll="onScroll"
@@ -99,3 +99,93 @@ function onScroll() {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* A native <select>'s closed box respects author classes, but the open
+   dropdown list is browser/OS-rendered and often ignores them - style
+   <option> directly (still theme-aware via the same CSS vars) so the list
+   itself doesn't fall back to unreadable default colors. */
+.lang-select-option {
+  background-color: rgb(var(--color-surface-container-highest));
+  color: rgb(var(--color-on-surface));
+}
+
+/* highlight.js's prebuilt themes are fixed-palette and don't follow the
+   app's light/dark toggle, so this maps the common hljs token classes onto
+   the same CSS variables the rest of the app themes with - .dark flips
+   every color below automatically, same as everywhere else. */
+.code-hljs :deep(.hljs-comment),
+.code-hljs :deep(.hljs-quote) {
+  color: rgb(var(--color-on-surface-variant));
+  font-style: italic;
+}
+.code-hljs :deep(.hljs-keyword),
+.code-hljs :deep(.hljs-selector-tag),
+.code-hljs :deep(.hljs-literal),
+.code-hljs :deep(.hljs-type),
+.code-hljs :deep(.hljs-meta) {
+  color: rgb(var(--color-primary));
+}
+.code-hljs :deep(.hljs-string),
+.code-hljs :deep(.hljs-doctag),
+.code-hljs :deep(.hljs-template-string),
+.code-hljs :deep(.hljs-meta-string),
+.code-hljs :deep(.hljs-regexp) {
+  color: rgb(var(--color-tertiary));
+}
+.code-hljs :deep(.hljs-number),
+.code-hljs :deep(.hljs-symbol),
+.code-hljs :deep(.hljs-bullet) {
+  color: rgb(var(--color-secondary));
+}
+.code-hljs :deep(.hljs-title),
+.code-hljs :deep(.hljs-section),
+.code-hljs :deep(.hljs-selector-id) {
+  color: rgb(var(--color-primary));
+  font-weight: 600;
+}
+.code-hljs :deep(.hljs-built_in),
+.code-hljs :deep(.hljs-tag),
+.code-hljs :deep(.hljs-name),
+.code-hljs :deep(.hljs-attr),
+.code-hljs :deep(.hljs-attribute),
+.code-hljs :deep(.hljs-selector-class),
+.code-hljs :deep(.hljs-selector-attr),
+.code-hljs :deep(.hljs-selector-pseudo) {
+  color: rgb(var(--color-secondary));
+}
+.code-hljs :deep(.hljs-variable),
+.code-hljs :deep(.hljs-template-variable),
+.code-hljs :deep(.hljs-params) {
+  color: rgb(var(--color-on-surface));
+}
+.code-hljs :deep(.hljs-punctuation),
+.code-hljs :deep(.hljs-operator),
+.code-hljs :deep(.hljs-subst) {
+  color: rgb(var(--color-on-surface-variant));
+}
+.code-hljs :deep(.hljs-deletion) {
+  color: rgb(var(--color-error));
+}
+.code-hljs :deep(.hljs-addition) {
+  color: rgb(var(--color-tertiary));
+}
+.code-hljs :deep(.hljs-emphasis) {
+  font-style: italic;
+}
+.code-hljs :deep(.hljs-strong) {
+  font-weight: 700;
+}
+
+.code-scrollbar::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.code-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgb(var(--color-outline-variant));
+  border-radius: 9999px;
+}
+.code-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+</style>
