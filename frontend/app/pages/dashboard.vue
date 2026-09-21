@@ -26,19 +26,67 @@ interface HistoryRow {
   analysisId: string | null;
 }
 
+interface WorkspaceRunSummaryDTO {
+  id: string;
+  kind: "static" | "dynamic" | "compare" | "refactor";
+  sourceAFilename: string;
+  sourceBFilename: string | null;
+  createdAt: string;
+}
+
+interface CombinedRow {
+  date: string;
+  type: "Repo Analysis" | "Static Analysis" | "Dynamic Analysis" | "Comparison" | "Refactor Suggestion";
+  label: string;
+  status: string | null;
+  score: number | null;
+  viewTo: string | null;
+}
+
+const WORKSPACE_KIND_TYPE: Record<WorkspaceRunSummaryDTO["kind"], CombinedRow["type"]> = {
+  static: "Static Analysis",
+  dynamic: "Dynamic Analysis",
+  compare: "Comparison",
+  refactor: "Refactor Suggestion",
+};
+
 const auth = useAuthStore();
 const { request } = useApi();
 
 const loading = ref(true);
 const projects = ref<ProjectDTO[]>([]);
 const rows = ref<HistoryRow[]>([]);
+const workspaceRuns = ref<WorkspaceRunSummaryDTO[]>([]);
 
 const totalAnalyses = computed(() => rows.value.length);
+const totalWorkspaceRuns = computed(() => workspaceRuns.value.length);
 const completedAnalyses = computed(() => rows.value.filter((r) => r.status === "COMPLETED").length);
 const avgScore = computed(() => {
   const scored = rows.value.filter((r): r is HistoryRow & { score: number } => r.score !== null);
   if (scored.length === 0) return null;
   return scored.reduce((sum, r) => sum + r.score, 0) / scored.length;
+});
+
+const combinedRows = computed<CombinedRow[]>(() => {
+  const repoRows: CombinedRow[] = rows.value.map((r) => ({
+    date: r.date,
+    type: "Repo Analysis",
+    label: r.projectName,
+    status: r.status,
+    score: r.score,
+    viewTo: r.analysisId ? `/analyses/${r.analysisId}/results` : null,
+  }));
+
+  const workspaceRows: CombinedRow[] = workspaceRuns.value.map((r) => ({
+    date: r.createdAt,
+    type: WORKSPACE_KIND_TYPE[r.kind],
+    label: r.sourceBFilename ? `${r.sourceAFilename} · ${r.sourceBFilename}` : r.sourceAFilename,
+    status: null,
+    score: null,
+    viewTo: `/workspace/history/${r.id}`,
+  }));
+
+  return [...repoRows, ...workspaceRows].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 });
 
 function statusBadgeClass(status: string) {
@@ -62,35 +110,42 @@ function scoreColorClass(score: number | null) {
 async function load() {
   loading.value = true;
   try {
-    projects.value = await request<ProjectDTO[]>("/projects", { query: { ownerId: auth.user?.id } });
+    const [, workspaceHistory] = await Promise.all([
+      (async () => {
+        projects.value = await request<ProjectDTO[]>("/projects", { query: { ownerId: auth.user?.id } });
 
-    const submissionLists = await Promise.all(
-      projects.value.map((p) => request<SubmissionDTO[]>("/submissions", { query: { projectId: p.id } }))
-    );
+        const submissionLists = await Promise.all(
+          projects.value.map((p) => request<SubmissionDTO[]>("/submissions", { query: { projectId: p.id } }))
+        );
 
-    const allSubmissions = submissionLists.flat();
+        const allSubmissions = submissionLists.flat();
 
-    const scores = await Promise.all(
-      allSubmissions.map(async (s) => {
-        if (!s.analysisId || s.status !== "COMPLETED") return null;
-        try {
-          const evaluation = await request<{ score: number }>(`/evaluations/${s.analysisId}`);
-          return evaluation.score;
-        } catch {
-          return null;
-        }
-      })
-    );
+        const scores = await Promise.all(
+          allSubmissions.map(async (s) => {
+            if (!s.analysisId || s.status !== "COMPLETED") return null;
+            try {
+              const evaluation = await request<{ score: number }>(`/evaluations/${s.analysisId}`);
+              return evaluation.score;
+            } catch {
+              return null;
+            }
+          })
+        );
 
-    rows.value = allSubmissions
-      .map((s, i) => ({
-        date: s.createdAt,
-        projectName: projects.value.find((p) => p.id === s.projectId)?.name ?? "Unknown",
-        status: s.status ?? "UNKNOWN",
-        score: scores[i] ?? null,
-        analysisId: s.analysisId,
-      }))
-      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        rows.value = allSubmissions
+          .map((s, i) => ({
+            date: s.createdAt,
+            projectName: projects.value.find((p) => p.id === s.projectId)?.name ?? "Unknown",
+            status: s.status ?? "UNKNOWN",
+            score: scores[i] ?? null,
+            analysisId: s.analysisId,
+          }))
+          .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+      })(),
+      request<WorkspaceRunSummaryDTO[]>("/workspace-history", { query: { limit: 50 } }).catch(() => []),
+    ]);
+
+    workspaceRuns.value = workspaceHistory;
   } finally {
     loading.value = false;
   }
@@ -108,13 +163,20 @@ onMounted(load);
     </div>
   </div>
 
-  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-md mb-lg">
+  <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-md mb-lg">
     <div class="bg-surface-container border border-outline-variant p-md rounded hover:border-outline transition-colors">
       <div class="flex justify-between items-start mb-sm">
-        <h3 class="text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">Total Analyses</h3>
+        <h3 class="text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">Repo Analyses</h3>
         <span class="material-symbols-outlined text-outline-variant text-[18px]">analytics</span>
       </div>
       <p class="text-display-lg font-display-lg text-on-surface">{{ totalAnalyses }}</p>
+    </div>
+    <div class="bg-surface-container border border-outline-variant p-md rounded hover:border-outline transition-colors">
+      <div class="flex justify-between items-start mb-sm">
+        <h3 class="text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">Workspace Runs</h3>
+        <span class="material-symbols-outlined text-outline-variant text-[18px]">terminal</span>
+      </div>
+      <p class="text-display-lg font-display-lg text-on-surface">{{ totalWorkspaceRuns }}</p>
     </div>
     <div class="bg-surface-container border border-outline-variant p-md rounded hover:border-outline transition-colors">
       <div class="flex justify-between items-start mb-sm">
@@ -142,14 +204,16 @@ onMounted(load);
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-md mb-lg">
     <div class="lg:col-span-2 bg-surface-container border border-outline-variant rounded flex flex-col">
       <div class="px-md py-sm border-b border-outline-variant flex justify-between items-center bg-surface-container-highest rounded-t">
-        <h2 class="font-headline-md text-headline-md text-on-surface">Analysis History</h2>
+        <h2 class="font-headline-md text-headline-md text-on-surface">All Activity</h2>
+        <NuxtLink to="/workspace/history" class="text-label-caps font-label-caps text-primary hover:underline">Workspace History →</NuxtLink>
       </div>
-      <div class="overflow-x-auto flex-1">
+      <div class="overflow-x-auto flex-1 max-h-[28rem] overflow-y-auto">
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="border-b border-outline-variant bg-surface-container-low">
               <th class="px-md py-2 text-label-caps font-label-caps text-on-surface-variant w-32">Date</th>
-              <th class="px-md py-2 text-label-caps font-label-caps text-on-surface-variant">Project</th>
+              <th class="px-md py-2 text-label-caps font-label-caps text-on-surface-variant w-40">Type</th>
+              <th class="px-md py-2 text-label-caps font-label-caps text-on-surface-variant">Source</th>
               <th class="px-md py-2 text-label-caps font-label-caps text-on-surface-variant w-32">Status</th>
               <th class="px-md py-2 text-label-caps font-label-caps text-on-surface-variant w-24 text-right">Score</th>
               <th class="px-md py-2 text-label-caps font-label-caps text-on-surface-variant w-24 text-right">Actions</th>
@@ -157,23 +221,26 @@ onMounted(load);
           </thead>
           <tbody class="divide-y divide-outline-variant bg-surface">
             <tr v-if="loading">
-              <td colspan="5" class="px-md py-6 text-center text-body-sm text-on-surface-variant">Loading…</td>
+              <td colspan="6" class="px-md py-6 text-center text-body-sm text-on-surface-variant">Loading…</td>
             </tr>
-            <tr v-else-if="rows.length === 0">
-              <td colspan="5" class="px-md py-6 text-center text-body-sm text-on-surface-variant">
-                No analyses yet. <NuxtLink to="/submissions/new" class="text-primary hover:underline">Submit one</NuxtLink>.
+            <tr v-else-if="combinedRows.length === 0">
+              <td colspan="6" class="px-md py-6 text-center text-body-sm text-on-surface-variant">
+                No activity yet. <NuxtLink to="/submissions/new" class="text-primary hover:underline">Submit an analysis</NuxtLink>
+                or <NuxtLink to="/workspace/compare" class="text-primary hover:underline">use the Workspace</NuxtLink>.
               </td>
             </tr>
-            <tr v-for="row in rows" :key="row.analysisId ?? row.date" class="hover:bg-surface-container transition-colors group">
+            <tr v-for="(row, i) in combinedRows" :key="`${row.type}-${row.viewTo}-${i}`" class="hover:bg-surface-container transition-colors group">
               <td class="px-md py-3 text-code-xs font-code-xs text-on-surface-variant">{{ new Date(row.date).toLocaleDateString() }}</td>
-              <td class="px-md py-3 font-medium text-on-surface text-body-sm">{{ row.projectName }}</td>
+              <td class="px-md py-3 text-body-sm text-on-surface-variant">{{ row.type }}</td>
+              <td class="px-md py-3 font-medium text-on-surface text-body-sm">{{ row.label }}</td>
               <td class="px-md py-3">
-                <span class="inline-flex items-center px-1.5 py-0.5 border text-[10px] font-bold uppercase rounded" :class="statusBadgeClass(row.status)">{{ row.status }}</span>
+                <span v-if="row.status" class="inline-flex items-center px-1.5 py-0.5 border text-[10px] font-bold uppercase rounded" :class="statusBadgeClass(row.status)">{{ row.status }}</span>
+                <span v-else class="text-on-surface-variant">—</span>
               </td>
               <td class="px-md py-3 font-code-xs text-code-xs text-right" :class="scoreColorClass(row.score)">{{ row.score !== null ? row.score.toFixed(1) : "—" }}</td>
               <td class="px-md py-3 text-right">
                 <div class="flex gap-3 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
-                  <NuxtLink v-if="row.analysisId" :to="`/analyses/${row.analysisId}/results`" class="text-primary hover:text-primary-fixed text-label-caps font-label-caps">View</NuxtLink>
+                  <NuxtLink v-if="row.viewTo" :to="row.viewTo" class="text-primary hover:text-primary-fixed text-label-caps font-label-caps">View</NuxtLink>
                 </div>
               </td>
             </tr>

@@ -42,7 +42,7 @@ function logout() {
       </NuxtLink>
       <nav class="flex flex-col gap-1">
         <NuxtLink
-          to="/dashboard"
+          to="/workspace/history"
           class="text-on-surface-variant hover:bg-surface-container-high px-3 py-2 flex items-center gap-3 rounded transition-all active:scale-[0.98]"
           active-class="bg-surface-container-high text-primary"
         >
