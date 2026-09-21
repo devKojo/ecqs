@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { redisConnection } from "@infra/redis/connection";
 import { prisma } from "@infra/database/prisma";
 import { collectSourceSample } from "@infra/sandbox/docker-sandbox";
-import { assessArchitecture, reviewCode } from "@infra/ai/code-review-chain";
+import { reviewCodeWithArchitecture } from "@infra/ai/code-review-chain";
 import type { AnalysisJobData } from "@queues/analysis-job.types";
 
 function isRetryable(err: unknown): boolean {
@@ -32,19 +32,12 @@ export const aiWorker = new Worker<AnalysisJobData>(
       payload = { error: "LLM_API_KEY is not configured" };
     } else {
       try {
-        const review = await reviewCode(sample.output, submission.sourceUrl);
+        // Quality review and architectural anti-pattern review (spec §7) are
+        // a single structured-output call on the same source sample - they
+        // used to be two sequential calls sending the identical sample
+        // twice, which only doubled tokens/round-trips for no extra signal.
+        const { architecture, ...review } = await reviewCodeWithArchitecture(sample.output, submission.sourceUrl);
         score = review.score;
-
-        // Lightweight ARCHITECTURAL_REVIEW (spec §7) — feeds AIS's anti-pattern
-        // penalty term with real semantic findings. A failure here degrades to
-        // zero anti-patterns rather than failing the whole AI stage: it's a
-        // secondary signal, not the primary review.
-        let architecture: { antiPatterns: unknown[]; confidence: number } = { antiPatterns: [], confidence: 0 };
-        try {
-          architecture = await assessArchitecture(sample.output, submission.sourceUrl);
-        } catch (err) {
-          if (isRetryable(err)) throw err;
-        }
         antiPatternCount = architecture.antiPatterns.length;
 
         payload = { ...review, architecture } as unknown as Prisma.InputJsonValue;

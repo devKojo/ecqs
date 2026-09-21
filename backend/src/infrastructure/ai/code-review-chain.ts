@@ -12,13 +12,6 @@ const reviewSchema = z.object({
 
 export type CodeReview = z.infer<typeof reviewSchema>;
 
-const SYSTEM_PROMPT = `You are a senior software engineer performing an automated code quality review \
-as part of the Enterprise Code Quality Signal (ECQS) platform. You will be shown a bounded sample of \
-files from a submitted repository (READMEs, package manifests, and source files, each truncated). \
-Judge the code on readability, maintainability, structure, and any obvious correctness or safety concerns. \
-Be specific and cite file names where relevant. If the sample is too sparse to judge confidently, say so \
-in the summary and score conservatively.`;
-
 let client: ChatGroq | null = null;
 
 function getClient(): ChatGroq {
@@ -32,18 +25,6 @@ function getClient(): ChatGroq {
     });
   }
   return client;
-}
-
-export async function reviewCode(sourceSample: string, sourceUrl: string): Promise<CodeReview> {
-  const model = getClient().withStructuredOutput(reviewSchema);
-
-  return model.invoke([
-    { role: "system", content: SYSTEM_PROMPT },
-    {
-      role: "user",
-      content: `Repository: ${sourceUrl}\n\nSampled files:\n\n${sourceSample}`,
-    },
-  ]);
 }
 
 const refactorSchema = z.object({
@@ -145,22 +126,40 @@ const architectureAssessmentSchema = z.object({
 
 export type ArchitectureAssessment = z.infer<typeof architectureAssessmentSchema>;
 
-const ARCHITECTURE_SYSTEM_PROMPT = `You are a senior software architect performing an architectural review as part \
-of the Enterprise Code Quality Signal (ECQS) platform. You will be shown a bounded sample of files from a submitted \
-repository. Identify any of the following architectural anti-patterns, which require semantic understanding of intent \
-rather than simple threshold checks: God Class, Fat Controller, Anemic Domain Model, Service Sprawl, Shotgun Surgery \
-Risk, or a general Single Responsibility Principle violation. Only report an anti-pattern when you have concrete \
-evidence from the sample (name the file/class). If the sample shows no anti-patterns, return an empty list rather than \
-inventing one. Rate your overall confidence honestly - a sparse sample warrants low confidence.`;
+// Merges the general code review and the architectural anti-pattern review
+// (spec §7) into a single structured-output call on the same source sample.
+// They used to be two sequential LLM calls sending the identical ~60KB
+// sample twice; one call with two top-level fields in the schema halves the
+// prompt tokens and round-trips per submission for the same information.
+const reviewWithArchitectureSchema = reviewSchema.extend({
+  architecture: architectureAssessmentSchema.describe(
+    "Architectural anti-pattern assessment, evaluated independently of the quality score/summary/strengths/concerns above"
+  ),
+});
 
-// A lightweight version of the spec's ARCHITECTURAL_REVIEW prompt (§7):
-// feeds AIS's anti-pattern penalty term with real semantic findings instead
-// of keyword-counting the general code review's `concerns` list.
-export async function assessArchitecture(sourceSample: string, sourceUrl: string): Promise<ArchitectureAssessment> {
-  const model = getClient().withStructuredOutput(architectureAssessmentSchema);
+export type CodeReviewWithArchitecture = z.infer<typeof reviewWithArchitectureSchema>;
+
+const REVIEW_WITH_ARCHITECTURE_SYSTEM_PROMPT = `You are a senior software engineer and architect performing an \
+automated code review as part of the Enterprise Code Quality Signal (ECQS) platform. You will be shown a bounded \
+sample of files from a submitted repository (READMEs, package manifests, and source files, each truncated). \
+Produce two independent assessments of the same sample:
+
+1. Quality review: judge the code on readability, maintainability, structure, and any obvious correctness or \
+safety concerns. Be specific and cite file names where relevant. If the sample is too sparse to judge \
+confidently, say so in the summary and score conservatively.
+
+2. Architectural review: identify any of the following architectural anti-patterns, which require semantic \
+understanding of intent rather than simple threshold checks: God Class, Fat Controller, Anemic Domain Model, \
+Service Sprawl, Shotgun Surgery Risk, or a general Single Responsibility Principle violation. Only report an \
+anti-pattern when you have concrete evidence from the sample (name the file/class). If the sample shows no \
+anti-patterns, return an empty list rather than inventing one. Rate your overall confidence honestly - a sparse \
+sample warrants low confidence.`;
+
+export async function reviewCodeWithArchitecture(sourceSample: string, sourceUrl: string): Promise<CodeReviewWithArchitecture> {
+  const model = getClient().withStructuredOutput(reviewWithArchitectureSchema);
 
   return model.invoke([
-    { role: "system", content: ARCHITECTURE_SYSTEM_PROMPT },
+    { role: "system", content: REVIEW_WITH_ARCHITECTURE_SYSTEM_PROMPT },
     {
       role: "user",
       content: `Repository: ${sourceUrl}\n\nSampled files:\n\n${sourceSample}`,
