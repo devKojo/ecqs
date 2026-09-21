@@ -86,12 +86,28 @@ export const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
 // brace/semicolon C-family languages with a similar-looking `public static void
 // main` entry point, and hljs's relevance scoring has no strong signal to break the
 // tie. Check a few unambiguous idioms for each before falling back to the generic
-// auto-detector, so a plain Java snippet (System.out.println, import java.*) isn't
-// silently sent to the backend labelled "csharp" - which has no server-side signal
-// extractor, so real Java analysis would never run.
+// auto-detector, so a plain Java snippet isn't silently sent to the backend
+// labelled "csharp" - which has no server-side signal extractor, so real Java
+// analysis would never run. Beyond the obvious System.out.println/main/import,
+// this also catches the standard java.lang exception names (.NET's BCL uses
+// different names for the same concepts - ArgumentException, not
+// IllegalArgumentException, etc.), since a perfectly ordinary Java class with
+// neither a main method nor any println/import can otherwise have no marker
+// at all to go on. (`implements` was considered but dropped - TypeScript uses
+// the identical `class Foo implements IBar` shape, so it isn't Java-unique.)
 // `namespace X { ... }` is deliberately not a marker here - C++ has
 // namespaces too (see CPP_MARKER below), so it isn't unique to C#.
-const JAVA_MARKER = /\bSystem\s*\.\s*(out|err)\s*\.\s*(print|println)\s*\(|\bpublic\s+static\s+void\s+main\s*\(\s*String\s*\[\s*\]|^\s*import\s+java\./m;
+const JAVA_STDLIB_EXCEPTIONS =
+  "IllegalArgumentException|IllegalStateException|NullPointerException|ArrayIndexOutOfBoundsException|IndexOutOfBoundsException|ClassCastException|UnsupportedOperationException|NumberFormatException|ConcurrentModificationException|NoSuchElementException";
+const JAVA_MARKER = new RegExp(
+  `\\bSystem\\s*\\.\\s*(out|err)\\s*\\.\\s*(print|println)\\s*\\(` +
+    `|\\bpublic\\s+static\\s+void\\s+main\\s*\\(\\s*String\\s*\\[\\s*\\]` +
+    `|^\\s*import\\s+java\\.` +
+    `|^\\s*package\\s+[\\w.]+\\s*;` +
+    `|\\bnew\\s+(${JAVA_STDLIB_EXCEPTIONS})\\s*\\(` +
+    `|\\bcatch\\s*\\(\\s*(${JAVA_STDLIB_EXCEPTIONS})\\b`,
+  "m"
+);
 const CSHARP_MARKER = /\bConsole\s*\.\s*(Write|WriteLine)\s*\(|^\s*using\s+System(\.\w+)*\s*;/m;
 
 // hljs.highlightAuto also has no strong signal to break the C/C++ tie on
