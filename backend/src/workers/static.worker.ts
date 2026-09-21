@@ -19,7 +19,8 @@ import { computeCyclomaticComplexity } from "@infra/signals/complexity-signals";
 import { computeTestingSignal } from "@infra/signals/testing-signals";
 import { computeReliabilitySignal } from "@infra/signals/reliability-signals";
 import { scanOwaspPatterns, type OwaspFinding } from "@infra/security/owasp-patterns";
-import { checkDependencies, detectManifest, type DependencyVulnerabilityResult } from "@infra/security/osv-client";
+import type { DependencyVulnerabilityResult } from "@infra/security/osv-client";
+import { checkRepoWideDependencyVulnerabilities, analyzeRepoWideDependencyGraph } from "@infra/sampling/repo-wide-scan";
 
 interface FindingWithFile extends StaticFinding {
   file: string;
@@ -32,7 +33,13 @@ function severityBucket(severity: string): "critical" | "high" | "medium" {
   return "medium";
 }
 
-async function analyzeSample(files: SampledFile[]) {
+interface RepoWideSignals {
+  dependencyVulnerabilities: DependencyVulnerabilityResult[];
+  repoWideCircularDependencyCount: number;
+  repoWideAvgCoupling: number;
+}
+
+async function analyzeSample(files: SampledFile[], repoWide: RepoWideSignals) {
   const eslintFindings: FindingWithFile[] = [];
   let totalLoc = 0;
 
@@ -57,15 +64,7 @@ async function analyzeSample(files: SampledFile[]) {
   const testing = computeTestingSignal(files);
   const reliability = computeReliabilitySignal(files);
 
-  // A repo can carry more than one manifest (e.g. a monorepo with both
-  // package.json and requirements.txt), so every sampled file is checked
-  // rather than stopping at the first match.
-  const dependencyVulnerabilities: DependencyVulnerabilityResult[] = [];
-  for (const file of files) {
-    const manifest = detectManifest(file.content, file.path);
-    if (manifest) dependencyVulnerabilities.push(...(await checkDependencies(manifest)));
-  }
-
+  const { dependencyVulnerabilities } = repoWide;
   const severityCounts = { critical: 0, high: 0, medium: 0 };
   for (const dep of dependencyVulnerabilities) {
     for (const vuln of dep.vulnerabilities) severityCounts[severityBucket(vuln.severity)] += 1;
@@ -96,6 +95,10 @@ async function analyzeSample(files: SampledFile[]) {
       { name: "dependencyVulnCriticalCount", value: severityCounts.critical },
       { name: "dependencyVulnHighCount", value: severityCounts.high },
       { name: "dependencyVulnMediumCount", value: severityCounts.medium },
+      // Repo-wide (spec §15.2), alongside - not replacing - the sample-scoped
+      // circularDependencyCount/coupling above.
+      { name: "repoWideCircularDependencyCount", value: repoWide.repoWideCircularDependencyCount },
+      { name: "repoWideAvgCoupling", value: repoWide.repoWideAvgCoupling },
     ],
   };
 }
@@ -125,7 +128,13 @@ export const staticWorker = new Worker<AnalysisJobData>(
       if (files.length === 0) {
         payload = { error: "Repository has no sampleable source files", repositoryCommit, coverage } as unknown as Prisma.InputJsonValue;
       } else {
-        const analysis = await analyzeSample(files);
+        // Dependency CVE checks and the dependency graph both run repo-wide
+        // (spec §15.1/§15.2) - independent of which 40 files got sampled.
+        const [dependencyVulnerabilities, repoWideGraph] = await Promise.all([
+          checkRepoWideDependencyVulnerabilities(repoRoot, monorepoProjectPaths),
+          analyzeRepoWideDependencyGraph(repoRoot, monorepoProjectPaths),
+        ]);
+        const analysis = await analyzeSample(files, { dependencyVulnerabilities, ...repoWideGraph });
 
         payload = {
           findings: analysis.eslintFindings,
