@@ -8,6 +8,12 @@ interface Side {
   filename: string;
   code: string;
   language: string | null;
+  // Set once the user manually picks a language from the badge dropdown -
+  // CodeEditorPanel then uses this instead of auto-detection until the user
+  // switches back to "Auto-detect" (null), so a wrong guess (or a language
+  // the heuristics simply can't tell apart, like plain C vs C++) can always
+  // be corrected for accurate parsing.
+  manualLanguage: string | null;
 }
 
 interface StaticFinding {
@@ -123,8 +129,8 @@ onMounted(async () => {
   }
 });
 
-const sourceA = reactive<Side>({ filename: "source_a.txt", code: "", language: null });
-const sourceB = reactive<Side>({ filename: "source_b.txt", code: "", language: null });
+const sourceA = reactive<Side>({ filename: "source_a.txt", code: "", language: null, manualLanguage: null });
+const sourceB = reactive<Side>({ filename: "source_b.txt", code: "", language: null, manualLanguage: null });
 
 type InputMode = "paste" | "file" | "zip" | "url";
 const inputMode = ref<InputMode>("paste");
@@ -214,6 +220,9 @@ async function fetchFromUrl(side: "A" | "B") {
   }
 }
 
+// CodeEditorPanel emits the language that should actually be sent to the
+// backend - either its own auto-detection, or the side's manualLanguage
+// override if one is set (see the `effectiveLanguage` computed there).
 function onLanguageDetected(side: "A" | "B", language: string) {
   (side === "A" ? sourceA : sourceB).language = language;
 }
@@ -551,16 +560,22 @@ async function runCompare() {
         label="Source A"
         :code="sourceA.code"
         :filename="sourceA.filename"
+        :manual-language="sourceA.manualLanguage"
+        :language-options="supportedLanguages?.staticAnalysisLanguages ?? []"
         @update:code="sourceA.code = $event"
         @update:filename="sourceA.filename = $event"
+        @update:manual-language="sourceA.manualLanguage = $event"
         @language-detected="onLanguageDetected('A', $event)"
       />
       <CodeEditorPanel
         label="Source B"
         :code="sourceB.code"
         :filename="sourceB.filename"
+        :manual-language="sourceB.manualLanguage"
+        :language-options="supportedLanguages?.staticAnalysisLanguages ?? []"
         @update:code="sourceB.code = $event"
         @update:filename="sourceB.filename = $event"
+        @update:manual-language="sourceB.manualLanguage = $event"
         @language-detected="onLanguageDetected('B', $event)"
       />
     </section>

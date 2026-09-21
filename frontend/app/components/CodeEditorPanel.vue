@@ -6,11 +6,18 @@ const props = defineProps<{
   label: string;
   code: string;
   filename: string;
+  // Set once the user picks a language from the badge dropdown instead of
+  // trusting auto-detection - lets a wrong guess (or a case the heuristics
+  // genuinely can't distinguish, like a bare C snippet vs C++) be corrected
+  // for accurate parsing. `null`/undefined defers to auto-detection.
+  manualLanguage?: string | null;
+  languageOptions?: { key: string; label: string }[];
 }>();
 
 const emit = defineEmits<{
   "update:code": [string];
   "update:filename": [string];
+  "update:manualLanguage": [string | null];
   languageDetected: [string];
 }>();
 
@@ -19,12 +26,18 @@ const preRef = ref<HTMLElement | null>(null);
 const gutterRef = ref<HTMLElement | null>(null);
 
 const detectedLanguage = computed(() => detectLanguage(props.filename, props.code));
+const effectiveLanguage = computed(() => props.manualLanguage ?? detectedLanguage.value);
 
-watch(detectedLanguage, (lang) => {
+watch(effectiveLanguage, (lang) => {
   if (lang) emit("languageDetected", lang);
-});
+}, { immediate: true });
 
-const highlightedHtml = computed(() => highlightCode(props.code, detectedLanguage.value) || "");
+function onLanguageSelect(event: Event) {
+  const value = (event.target as HTMLSelectElement).value;
+  emit("update:manualLanguage", value === "" ? null : value);
+}
+
+const highlightedHtml = computed(() => highlightCode(props.code, effectiveLanguage.value) || "");
 
 const lineCount = computed(() => Math.max(1, props.code.split("\n").length));
 
@@ -42,9 +55,16 @@ function onScroll() {
   <div class="flex-1 flex flex-col rounded-lg border border-outline-variant overflow-hidden bg-[#1e1e1e] min-w-0">
     <div class="flex items-center justify-between px-4 py-2 bg-neutral-900 border-b border-neutral-800">
       <div class="flex items-center gap-3 min-w-0">
-        <span v-if="detectedLanguage" class="text-on-primary-container bg-primary-container/20 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-tight shrink-0">
-          {{ detectedLanguage }}
-        </span>
+        <select
+          v-if="effectiveLanguage || languageOptions?.length"
+          :value="manualLanguage ?? ''"
+          :title="manualLanguage ? 'Manually set - click to change or reset to auto-detect' : 'Auto-detected - pick a language for more accurate parsing if this is wrong'"
+          class="text-on-primary-container bg-primary-container/20 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-tight shrink-0 outline-none cursor-pointer border-none appearance-none"
+          @change="onLanguageSelect"
+        >
+          <option value="">{{ detectedLanguage ? `AUTO (${detectedLanguage})` : "AUTO" }}</option>
+          <option v-for="opt in languageOptions" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
+        </select>
         <input
           :value="filename"
           class="font-code-sm text-code-sm text-neutral-300 bg-transparent border-none outline-none focus:underline min-w-0"
