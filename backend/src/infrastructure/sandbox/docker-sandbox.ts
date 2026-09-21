@@ -46,15 +46,25 @@ function truncate(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit)}\n...[truncated]` : text;
 }
 
+interface BindMount {
+  /** Absolute path on the host. */
+  hostPath: string;
+  /** Absolute path inside the container. */
+  containerPath: string;
+  readOnly?: boolean;
+}
+
 interface RunOptions {
   env: Record<string, string>;
   script: string;
   outputLimit: number;
   /** Defaults to true. Set false for untrusted arbitrary code with no legitimate need for network access. */
   network?: boolean;
+  /** Host directories to bind-mount into the container, e.g. a shared acquired-repo workspace. */
+  mounts?: BindMount[];
 }
 
-async function runInSandbox({ env, script, outputLimit, network = true }: RunOptions): Promise<SandboxRunResult> {
+async function runInSandbox({ env, script, outputLimit, network = true, mounts = [] }: RunOptions): Promise<SandboxRunResult> {
   await ensureImage();
 
   const container = await docker.createContainer({
@@ -72,6 +82,7 @@ async function runInSandbox({ env, script, outputLimit, network = true }: RunOpt
       PidsLimit: 128,
       NetworkMode: network ? "bridge" : "none",
       AutoRemove: false,
+      Binds: mounts.map((m) => `${m.hostPath}:${m.containerPath}${m.readOnly ? ":ro" : ""}`),
     },
   });
 
@@ -138,6 +149,36 @@ if [ $INSTALL_STATUS -ne 0 ]; then
 fi
 npm test --if-present
 `;
+
+// Single-acquisition clone: runs once per analysis into a bind-mounted host
+// directory that static/dynamic/AI stages all subsequently read from, instead
+// of each stage cloning independently. Captures the commit SHA into a
+// sentinel file (written last, only on full success) so a caller can tell a
+// complete acquisition apart from one that crashed mid-clone.
+const ACQUIRE_SCRIPT = `
+git clone --depth 1 --quiet "$SOURCE_URL" repo
+CLONE_STATUS=$?
+if [ $CLONE_STATUS -ne 0 ]; then
+  echo CLONE_FAILED
+  exit $CLONE_STATUS
+fi
+cd repo
+mkdir -p .ecqs-meta
+git rev-parse HEAD > .ecqs-meta/commit
+touch .ecqs-meta/acquired
+`;
+
+// workspaceDirHostPath is the host directory that ends up containing
+// `repo/` (and `repo/.ecqs-meta/`) after this runs - the same directory
+// every later stage bind-mounts (read-only) to read the acquired repo.
+export async function acquireRepositoryInSandbox(sourceUrl: string, workspaceDirHostPath: string): Promise<SandboxRunResult> {
+  return runInSandbox({
+    env: { SOURCE_URL: sourceUrl },
+    script: ACQUIRE_SCRIPT,
+    outputLimit: 10_000,
+    mounts: [{ hostPath: workspaceDirHostPath, containerPath: "/workspace", readOnly: false }],
+  });
+}
 
 export async function runDynamicAnalysis(sourceUrl: string): Promise<SandboxRunResult> {
   return runInSandbox({ env: { SOURCE_URL: sourceUrl }, script: TEST_SCRIPT, outputLimit: 10_000 });
