@@ -301,6 +301,8 @@ const COMPONENT_ROWS: { key: string; label: string }[] = [
 const showRefactorBreakdown = reactive<{ A: boolean; B: boolean }>({ A: false, B: false });
 const compareSectionRef = ref<HTMLElement | null>(null);
 const exportingComparePdf = ref(false);
+const refactorSectionRef = ref<HTMLElement | null>(null);
+const exportingRefactorPdf = ref(false);
 
 async function exportComparePdf() {
   const el = compareSectionRef.value;
@@ -320,6 +322,22 @@ async function exportComparePdf() {
   } finally {
     Object.assign(showRefactorBreakdown, previousBreakdownState);
     exportingComparePdf.value = false;
+  }
+}
+
+async function exportRefactorPdf() {
+  const el = refactorSectionRef.value;
+  if (!el || !refactorResult.value) return;
+  exportingRefactorPdf.value = true;
+  try {
+    await exportElementToPdf({
+      el,
+      filename: `ecqs-refactor-source-${refactorSide.value}.pdf`,
+      title: "ECQS Refactor Suggestion",
+      subtitleLines: [`Source ${refactorSide.value} — ${(refactorSide.value === "A" ? sourceA : sourceB).filename}`, `Generated ${new Date().toLocaleString()}`],
+    });
+  } finally {
+    exportingRefactorPdf.value = false;
   }
 }
 
@@ -841,10 +859,20 @@ async function runCompare() {
             </div>
           </section>
 
-          <section v-if="refactorResult" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
-            <div class="px-4 py-3 border-b border-outline-variant bg-surface-container-highest">
-              <h3 class="font-headline-md text-headline-md text-on-surface">{{ refactorResult.issue }}</h3>
-              <p class="text-body-sm text-on-surface-variant mt-1">{{ refactorResult.explanation }}</p>
+          <section v-if="refactorResult" ref="refactorSectionRef" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
+            <div class="px-4 py-3 border-b border-outline-variant bg-surface-container-highest flex items-start justify-between gap-3">
+              <div>
+                <h3 class="font-headline-md text-headline-md text-on-surface">{{ refactorResult.issue }}</h3>
+                <p class="text-body-sm text-on-surface-variant mt-1">{{ refactorResult.explanation }}</p>
+              </div>
+              <button
+                :disabled="exportingRefactorPdf"
+                class="shrink-0 text-body-sm px-2.5 py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center gap-1 disabled:opacity-60"
+                @click="exportRefactorPdf"
+              >
+                <span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>
+                {{ exportingRefactorPdf ? "Exporting…" : "Export PDF" }}
+              </button>
             </div>
             <div class="flex flex-col divide-y divide-outline-variant">
               <div class="p-3">
