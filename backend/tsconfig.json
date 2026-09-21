@@ -13,7 +13,8 @@
     "paths": {
       "@modules/*": ["modules/*"],
       "@queues/*": ["queues/*"],
-      "@infra/*": ["infrastructure/*"]
+      "@infra/*": ["infrastructure/*"],
+      "@shared/*": ["shared/*"]
     }
   },
   "include": ["src"]
