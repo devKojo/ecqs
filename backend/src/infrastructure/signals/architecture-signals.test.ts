@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeArchitectureSignal } from "./architecture-signals";
+import { computeArchitectureSignal, computeArchitectureSignalWithPerFile } from "./architecture-signals";
 
 describe("computeArchitectureSignal", () => {
   it("computes afferent/efferent coupling from relative imports", () => {
@@ -45,5 +45,18 @@ describe("computeArchitectureSignal", () => {
     ];
     const result = computeArchitectureSignal(files);
     expect(result.avgEfferentCoupling).toBe(0);
+  });
+});
+
+describe("computeArchitectureSignalWithPerFile", () => {
+  it("attributes total (efferent + afferent) coupling per file, keyed by path", () => {
+    const files = [
+      { path: "a.ts", content: 'import { b } from "./b";\nb();' },
+      { path: "b.ts", content: "export function b() {}" },
+    ];
+    const result = computeArchitectureSignalWithPerFile(files);
+    expect(result.perFileCoupling.get("a.ts")).toBe(1); // 1 efferent, 0 afferent
+    expect(result.perFileCoupling.get("b.ts")).toBe(1); // 0 efferent, 1 afferent
+    expect(result.circularDependencyCount).toBe(0);
   });
 });

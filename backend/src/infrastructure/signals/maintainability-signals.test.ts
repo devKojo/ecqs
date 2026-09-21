@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { computeAverageFunctionLength, estimateDuplication } from "./maintainability-signals";
+import {
+  computeAverageFunctionLength,
+  estimateDuplication,
+  computeFunctionLengthPerFile,
+  estimateDuplicationPerFile,
+} from "./maintainability-signals";
 
 describe("computeAverageFunctionLength", () => {
   it("measures a function's real line span", () => {
@@ -46,5 +51,41 @@ describe("estimateDuplication", () => {
     `;
     const result = estimateDuplication([{ path: "a.js", content }]);
     expect(result).toBeGreaterThan(0);
+  });
+});
+
+describe("computeFunctionLengthPerFile", () => {
+  it("attributes each file's own average function length, keyed by path", () => {
+    const files = [
+      { path: "a.js", content: "function f(a) {\n  return a;\n}" }, // 3 lines
+      { path: "b.py", content: "def f(a):\n    return a\n" }, // 2 lines
+    ];
+    const result = computeFunctionLengthPerFile(files);
+    expect(result.get("a.js")).toBe(3);
+    expect(result.get("b.py")).toBe(2);
+  });
+});
+
+describe("estimateDuplicationPerFile", () => {
+  it("flags both files sharing a cloned function body, keyed by path", () => {
+    const files = [
+      {
+        path: "a.js",
+        content: `function alpha(x) { if (x > 0) { console.log("positive value found here"); return x + 1; } return x - 1; }`,
+      },
+      {
+        path: "b.js",
+        content: `function beta(y) { if (y > 0) { console.log("positive value found here"); return y + 1; } return y - 1; }`,
+      },
+    ];
+    const result = estimateDuplicationPerFile(files);
+    expect(result.get("a.js")).toBeGreaterThan(0);
+    expect(result.get("b.js")).toBeGreaterThan(0);
+  });
+
+  it("reports 0 for a file with no repeated grams", () => {
+    const files = [{ path: "a.js", content: "function computeTax(amount) { return amount * 0.1; }" }];
+    const result = estimateDuplicationPerFile(files);
+    expect(result.get("a.js")).toBe(0);
   });
 });

@@ -7,7 +7,10 @@ import { registerWorkspaceCleanupOnExhaustion, releaseWorkspace } from "@infra/s
 import { detectRepoProfile } from "@infra/sandbox/monorepo-detector";
 import { repoDir } from "@infra/sandbox/workspace-paths";
 import { sampleRepository } from "@infra/sampling/repo-sampler";
+import { scoreHotspots, selectHotspotFiles } from "@infra/sampling/hotspot-scoring";
 import type { SampledFile } from "@infra/signals/sample-parser";
+import { detectSecrets } from "@infra/signals/security-signals";
+import { scanOwaspPatterns } from "@infra/security/owasp-patterns";
 import { reviewCodeWithArchitecture } from "@infra/ai/code-review-chain";
 import type { AnalysisJobData } from "@queues/analysis-job.types";
 
@@ -18,17 +21,19 @@ function isRetryable(err: unknown): boolean {
 }
 
 // Serializes the sampled files back into the same "----FILE: path----"
-// prompt format the LLM has always been shown, capped so the prompt doesn't
-// balloon now that static and AI share one (up to 40-file) evidence pool -
-// this cap is superseded once hotspot-based AI file selection narrows the
-// evidence pool to 10-15 files before this ever runs.
-const AI_PROMPT_BYTE_CAP = 60_000;
+// prompt format the LLM has always been shown. The evidence pool here is
+// already the hotspot-selected 10-15 file subset (not the full up-to-40
+// static sample), so a larger per-file/total budget than the old 25x4000B
+// AI-only sample is affordable for fewer, higher-value files.
+const AI_PROMPT_BYTE_CAP = 100_000;
+const AI_PROMPT_PER_FILE_BYTE_CAP = 8_000;
 
 function buildPromptSample(files: SampledFile[], maxTotalBytes = AI_PROMPT_BYTE_CAP): string {
   let total = 0;
   const parts: string[] = [];
   for (const file of files) {
-    const block = `----FILE: ${file.path}----\n${file.content}\n`;
+    const content = file.content.length > AI_PROMPT_PER_FILE_BYTE_CAP ? file.content.slice(0, AI_PROMPT_PER_FILE_BYTE_CAP) : file.content;
+    const block = `----FILE: ${file.path}----\n${content}\n`;
     if (total + block.length > maxTotalBytes) break;
     parts.push(block);
     total += block.length;
@@ -67,16 +72,24 @@ export const aiWorker = new Worker<AnalysisJobData>(
       } else if (!process.env.LLM_API_KEY) {
         payload = { error: "LLM_API_KEY is not configured" };
       } else {
+        // Hotspot-select a 10-15 file subset of the SAME evidence pool
+        // static analysis already processed (spec §11/§12), instead of the
+        // AI review drawing its own separate sample.
+        const secrets = detectSecrets(files);
+        const owaspFindings = scanOwaspPatterns(files);
+        const hotspotScores = scoreHotspots(files, secrets, owaspFindings);
+        const hotspotFiles = selectHotspotFiles(files, hotspotScores);
+
         // Quality review and architectural anti-pattern review (spec §7) are
         // a single structured-output call on the same source sample - they
         // used to be two sequential calls sending the identical sample
         // twice, which only doubled tokens/round-trips for no extra signal.
-        const sourceSample = buildPromptSample(files);
+        const sourceSample = buildPromptSample(hotspotFiles);
         const { architecture, ...review } = await reviewCodeWithArchitecture(sourceSample, submission.sourceUrl);
         score = review.score;
         antiPatternCount = architecture.antiPatterns.length;
 
-        payload = { ...review, architecture } as unknown as Prisma.InputJsonValue;
+        payload = { ...review, architecture, reviewedFiles: hotspotFiles.map((f) => f.path) } as unknown as Prisma.InputJsonValue;
       }
     } catch (err) {
       if (err instanceof RepositoryAcquisitionError) {

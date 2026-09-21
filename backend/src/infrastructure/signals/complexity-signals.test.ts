@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeCyclomaticComplexity } from "./complexity-signals";
+import { computeCyclomaticComplexity, computeCyclomaticComplexityPerFile } from "./complexity-signals";
 
 describe("computeCyclomaticComplexity", () => {
   it("scores a straight-line JS function as complexity 1", () => {
@@ -140,5 +140,17 @@ def f(a, b):
     const content = `function f(a) {\n${branches}\nreturn -1;\n}`;
     const result = computeCyclomaticComplexity([{ path: "a.js", content }]);
     expect(result.functionsOverThreshold).toBe(1);
+  });
+});
+
+describe("computeCyclomaticComplexityPerFile", () => {
+  it("attributes each file's own average complexity, keyed by path", () => {
+    const files = [
+      { path: "simple.js", content: "function f(a) { return a + 1; }" },
+      { path: "branchy.js", content: "function f(a) { if (a) { if (a > 1) { return 1; } } return 0; }" },
+    ];
+    const result = computeCyclomaticComplexityPerFile(files);
+    expect(result.get("simple.js")).toBe(1);
+    expect(result.get("branchy.js")).toBeGreaterThan(1);
   });
 });

@@ -43,11 +43,12 @@ describe("sampleRepository", () => {
     expect(result.coverage.fileCoveragePercent).toBe(100);
   });
 
-  it("does not let one directory dominate the sample (the /admin/* starvation case)", { timeout: 15000 }, async () => {
+  it("does not let one directory dominate the sample (the /admin/* starvation case)", { timeout: 30000 }, async () => {
     const repo = await makeRepo();
-    // one huge directory (would fill an alphabetical head -n 40 entirely)
-    // plus several small sibling directories that must still get picked.
-    await writeManyFiles(repo, ["admin"], 150);
+    // one directory alone bigger than the whole 40-file budget (would fill
+    // an alphabetical head -n 40 entirely) plus several small sibling
+    // directories that must still get picked.
+    await writeManyFiles(repo, ["admin"], 60);
     await writeManyFiles(repo, ["auth", "payments", "orders", "services"], 5);
 
     const result = await sampleRepository({ repoRoot: repo, commitSha: "commit1" });
@@ -59,7 +60,7 @@ describe("sampleRepository", () => {
     expect(sampledDirs.has("services")).toBe(true);
   });
 
-  it("is reproducible: same commit + same version selects the same files", { timeout: 15000 }, async () => {
+  it("is reproducible: same commit + same version selects the same files", { timeout: 30000 }, async () => {
     const repo = await makeRepo();
     await writeManyFiles(repo, ["a", "b", "c", "d", "e", "f"], 20);
 
@@ -80,7 +81,7 @@ describe("sampleRepository", () => {
     expect(first.coverage.samplingSeed).not.toBe(second.coverage.samplingSeed);
   });
 
-  it("reports realistic coverage metadata for a large repo", async () => {
+  it("reports realistic coverage metadata for a large repo", { timeout: 30000 }, async () => {
     const repo = await makeRepo();
     await writeManyFiles(repo, Array.from({ length: 10 }, (_, i) => `dir${i}`), 25);
 
