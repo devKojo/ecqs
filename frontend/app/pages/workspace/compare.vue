@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import JSZip from "jszip";
+import { insertConflictMarkers, hasConflictMarkers, resolveConflictMarkers } from "~/utils/merge-markers";
 
 definePageMeta({ middleware: "auth", layout: "app" });
 useHead({ title: "Code Comparison Workspace | ECQS" });
@@ -325,6 +326,35 @@ async function exportComparePdf() {
   }
 }
 
+// Whether each side's editor currently has an unresolved refactor conflict
+// block in it, so the "Accept Refactor" / "Keep Original" toolbar only
+// shows up where there's actually something to resolve.
+const editorHasConflict = computed(() => ({ A: hasConflictMarkers(sourceA.code), B: hasConflictMarkers(sourceB.code) }));
+
+// Inserts the refactor suggestion into the target side's editor as a git-
+// style merge conflict, in place of the exact `before` snippet - the user
+// then resolves it with Accept Refactor / Keep Original, same vocabulary
+// as an IDE's merge editor, instead of the suggestion being silently
+// applied sight-unseen.
+function applyRefactorToEditor() {
+  if (!refactorResult.value) return;
+  const side = refactorSide.value;
+  const target = side === "A" ? sourceA : sourceB;
+
+  const merged = insertConflictMarkers(target.code, refactorResult.value.before, refactorResult.value.after);
+  if (merged === null) {
+    actionError.value = `Could not locate the exact snippet in Source ${side}'s current code — it may have changed since this refactor was generated.`;
+    return;
+  }
+  actionError.value = "";
+  target.code = merged;
+}
+
+function resolveEditorConflict(side: "A" | "B", accept: "original" | "refactored") {
+  const target = side === "A" ? sourceA : sourceB;
+  target.code = resolveConflictMarkers(target.code, accept);
+}
+
 async function exportRefactorPdf() {
   const el = refactorSectionRef.value;
   if (!el || !refactorResult.value) return;
@@ -574,28 +604,52 @@ async function runCompare() {
     </section>
 
     <section class="flex gap-4 flex-1">
-      <CodeEditorPanel
-        label="Source A"
-        :code="sourceA.code"
-        :filename="sourceA.filename"
-        :manual-language="sourceA.manualLanguage"
-        :language-options="supportedLanguages?.staticAnalysisLanguages ?? []"
-        @update:code="sourceA.code = $event"
-        @update:filename="sourceA.filename = $event"
-        @update:manual-language="sourceA.manualLanguage = $event"
-        @language-detected="onLanguageDetected('A', $event)"
-      />
-      <CodeEditorPanel
-        label="Source B"
-        :code="sourceB.code"
-        :filename="sourceB.filename"
-        :manual-language="sourceB.manualLanguage"
-        :language-options="supportedLanguages?.staticAnalysisLanguages ?? []"
-        @update:code="sourceB.code = $event"
-        @update:filename="sourceB.filename = $event"
-        @update:manual-language="sourceB.manualLanguage = $event"
-        @language-detected="onLanguageDetected('B', $event)"
-      />
+      <div class="flex-1 flex flex-col gap-2 min-w-0">
+        <div v-if="editorHasConflict.A" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-container border border-outline-variant text-body-sm">
+          <span class="material-symbols-outlined text-[16px] text-secondary">merge</span>
+          <span class="text-on-surface-variant">Unresolved refactor suggestion in Source A</span>
+          <button class="ml-auto px-2.5 py-1 rounded bg-primary text-on-primary text-label-caps font-label-caps hover:bg-primary-container transition-colors" @click="resolveEditorConflict('A', 'refactored')">
+            Accept Refactor
+          </button>
+          <button class="px-2.5 py-1 rounded border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors text-label-caps font-label-caps" @click="resolveEditorConflict('A', 'original')">
+            Keep Original
+          </button>
+        </div>
+        <CodeEditorPanel
+          label="Source A"
+          :code="sourceA.code"
+          :filename="sourceA.filename"
+          :manual-language="sourceA.manualLanguage"
+          :language-options="supportedLanguages?.staticAnalysisLanguages ?? []"
+          @update:code="sourceA.code = $event"
+          @update:filename="sourceA.filename = $event"
+          @update:manual-language="sourceA.manualLanguage = $event"
+          @language-detected="onLanguageDetected('A', $event)"
+        />
+      </div>
+      <div class="flex-1 flex flex-col gap-2 min-w-0">
+        <div v-if="editorHasConflict.B" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-container border border-outline-variant text-body-sm">
+          <span class="material-symbols-outlined text-[16px] text-secondary">merge</span>
+          <span class="text-on-surface-variant">Unresolved refactor suggestion in Source B</span>
+          <button class="ml-auto px-2.5 py-1 rounded bg-primary text-on-primary text-label-caps font-label-caps hover:bg-primary-container transition-colors" @click="resolveEditorConflict('B', 'refactored')">
+            Accept Refactor
+          </button>
+          <button class="px-2.5 py-1 rounded border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors text-label-caps font-label-caps" @click="resolveEditorConflict('B', 'original')">
+            Keep Original
+          </button>
+        </div>
+        <CodeEditorPanel
+          label="Source B"
+          :code="sourceB.code"
+          :filename="sourceB.filename"
+          :manual-language="sourceB.manualLanguage"
+          :language-options="supportedLanguages?.staticAnalysisLanguages ?? []"
+          @update:code="sourceB.code = $event"
+          @update:filename="sourceB.filename = $event"
+          @update:manual-language="sourceB.manualLanguage = $event"
+          @language-detected="onLanguageDetected('B', $event)"
+        />
+      </div>
     </section>
 
     <section
@@ -865,14 +919,24 @@ async function runCompare() {
                 <h3 class="font-headline-md text-headline-md text-on-surface">{{ refactorResult.issue }}</h3>
                 <p class="text-body-sm text-on-surface-variant mt-1">{{ refactorResult.explanation }}</p>
               </div>
-              <button
-                :disabled="exportingRefactorPdf"
-                class="shrink-0 text-body-sm px-2.5 py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center gap-1 disabled:opacity-60"
-                @click="exportRefactorPdf"
-              >
-                <span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>
-                {{ exportingRefactorPdf ? "Exporting…" : "Export PDF" }}
-              </button>
+              <div class="shrink-0 flex items-center gap-2">
+                <button
+                  class="text-body-sm px-2.5 py-1 rounded border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors flex items-center gap-1"
+                  title="Insert this suggestion into Source's editor as a merge conflict to review and accept/reject"
+                  @click="applyRefactorToEditor"
+                >
+                  <span class="material-symbols-outlined text-[16px]">merge</span>
+                  Resolve in Editor
+                </button>
+                <button
+                  :disabled="exportingRefactorPdf"
+                  class="text-body-sm px-2.5 py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center gap-1 disabled:opacity-60"
+                  @click="exportRefactorPdf"
+                >
+                  <span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>
+                  {{ exportingRefactorPdf ? "Exporting…" : "Export PDF" }}
+                </button>
+              </div>
             </div>
             <div class="flex flex-col divide-y divide-outline-variant">
               <div class="p-3">
