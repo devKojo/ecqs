@@ -202,9 +202,32 @@ export async function collectSourceSample(sourceUrl: string): Promise<SandboxRun
   return runInSandbox({ env: { SOURCE_URL: sourceUrl }, script: SAMPLE_SCRIPT, outputLimit: 60_000 });
 }
 
-const SNIPPET_RUNTIMES: Record<string, { ext: string; cmd: string }> = {
-  javascript: { ext: "js", cmd: "node" },
-  python: { ext: "py", cmd: "python3" },
+// `run` receives the written source file's path (relative, e.g.
+// "snippet.java") and must produce a single shell command that compiles (if
+// needed) and executes it, writing to stdout/stderr and exiting non-zero on
+// either a compile or a runtime failure. Interpreted languages just run the
+// file directly; compiled ones chain a compile step with `&&` so a compile
+// error is reported instead of silently trying to run a stale/missing binary.
+const SNIPPET_RUNTIMES: Record<string, { ext: string; run: (file: string) => string }> = {
+  javascript: { ext: "js", run: (f) => `node "${f}"` },
+  // `tsx` is installed globally in the sandbox image (see Dockerfile) rather
+  // than resolved via `npx` on demand - the container has no network access,
+  // so anything not already present in the image can never be fetched.
+  typescript: { ext: "ts", run: (f) => `tsx "${f}"` },
+  python: { ext: "py", run: (f) => `python3 "${f}"` },
+  // Java 11+'s single-file source-launch mode (JEP 330): `java Foo.java` compiles
+  // and runs in one step and - unlike `javac` - does not require the file name to
+  // match the public class name, which matters here since the file is always
+  // named "snippet.java" regardless of what class the pasted code declares.
+  java: { ext: "java", run: (f) => `java "${f}"` },
+  go: { ext: "go", run: (f) => `go run "${f}"` },
+  c: { ext: "c", run: (f) => `gcc "${f}" -o snippet_bin && ./snippet_bin` },
+  cpp: { ext: "cpp", run: (f) => `g++ "${f}" -o snippet_bin && ./snippet_bin` },
+  // No single-file `dotnet run` for a loose .cs file, so a throwaway console
+  // project is scaffolded around the pasted source (see csproj const below)
+  // rather than shelling out to `dotnet new`, which would need to hit
+  // NuGet/template caches on every run.
+  csharp: { ext: "cs", run: (f) => `mkdir -p csproj && mv "${f}" csproj/Program.cs && printf '%s' "$CSPROJ" > csproj/snippet.csproj && cd csproj && dotnet run --configuration Release` },
 };
 
 export function isSnippetLanguageSupported(language: string): boolean {
@@ -215,13 +238,31 @@ export function supportedSnippetLanguages(): string[] {
   return Object.keys(SNIPPET_RUNTIMES);
 }
 
+// Minimal throwaway console-app project file for the C# snippet path above -
+// deliberately fixed/inline rather than generated via `dotnet new` so the
+// only per-run cost is `dotnet run`'s own restore+build, not a template fetch.
+const CSHARP_CSPROJ = `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+</Project>
+`;
+
 // Executes an arbitrary pasted/uploaded code snippet directly (no repo, no
 // install step). Network is disabled: unlike a known repo URL, a pasted
 // snippet has no provenance at all, so it gets no network access regardless
-// of what it claims to need.
+// of what it claims to need - this also means the C# path's `dotnet run`
+// restore must resolve entirely from the SDK's bundled/offline NuGet cache.
+// RUN_CMD (unlike the old single-binary-name version this replaced) is a
+// full shell command line - quoting, "&&" compile-then-run chains, etc. -
+// so it must go through eval to be re-parsed as shell syntax rather than
+// just field-split into literal words by a bare unquoted expansion.
 const SNIPPET_SCRIPT = `
 echo "$CODE_B64" | base64 -d > "snippet.$FILE_EXT"
-"$RUN_CMD" "snippet.$FILE_EXT"
+eval "$RUN_CMD"
 `;
 
 export async function runSnippet(code: string, language: string): Promise<SandboxRunResult> {
@@ -232,7 +273,8 @@ export async function runSnippet(code: string, language: string): Promise<Sandbo
     env: {
       CODE_B64: Buffer.from(code, "utf8").toString("base64"),
       FILE_EXT: runtime.ext,
-      RUN_CMD: runtime.cmd,
+      RUN_CMD: runtime.run(`snippet.${runtime.ext}`),
+      CSPROJ: CSHARP_CSPROJ,
     },
     script: SNIPPET_SCRIPT,
     outputLimit: 10_000,

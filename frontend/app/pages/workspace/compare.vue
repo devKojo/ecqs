@@ -122,6 +122,17 @@ const { request } = useApi();
 
 const supportedLanguages = ref<SupportedLanguagesInfo | null>(null);
 const showManifestDetails = ref(false);
+
+// Miller's Law: cap the always-visible language row at 5 tabs so the bar
+// reads as one glanceable chunk instead of a wall of badges — the rest fold
+// behind a single "+N more" chip (Jakob's Law: the same overflow pattern
+// GitHub topic lists / Trello labels already use, so no one has to learn a
+// new interaction) rather than growing the row indefinitely.
+const VISIBLE_LANGUAGE_COUNT = 5;
+const languagesMenuOpen = ref(false);
+const visibleLanguages = computed(() => supportedLanguages.value?.staticAnalysisLanguages.slice(0, VISIBLE_LANGUAGE_COUNT) ?? []);
+const overflowLanguages = computed(() => supportedLanguages.value?.staticAnalysisLanguages.slice(VISIBLE_LANGUAGE_COUNT) ?? []);
+
 onMounted(async () => {
   try {
     supportedLanguages.value = await request<SupportedLanguagesInfo>("/workspace/supported-languages");
@@ -523,22 +534,59 @@ async function runCompare() {
       </NuxtLink>
     </div>
 
-    <section v-if="supportedLanguages" class="border border-outline-variant rounded-lg px-4 py-3 bg-surface-container flex flex-col gap-2">
+    <section v-if="supportedLanguages" class="relative border border-outline-variant rounded-lg px-4 py-3 bg-surface-container flex flex-col gap-2">
       <div class="flex flex-wrap items-center gap-2">
         <span class="material-symbols-outlined text-[16px] text-primary">verified</span>
-        <span class="text-body-sm text-on-surface-variant">Full static analysis + dependency CVE checks:</span>
+        <span class="text-body-sm text-on-surface-variant">Supported languages: </span>
+        <!-- Gestalt similarity: every language uses the identical pill style so the
+             row reads as one category at a glance, distinct from the differently-styled
+             "+more"/"Show details" affordances next to it. -->
         <span
-          v-for="lang in supportedLanguages.staticAnalysisLanguages"
+          v-for="lang in visibleLanguages"
           :key="lang.key"
-          class="px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface text-[11px] font-medium"
+          class="px-2 py-1 rounded-full bg-surface-container-high text-on-surface text-[11px] font-medium"
         >{{ lang.label }}</span>
-        <button class="ml-auto text-primary text-[11px] font-medium underline underline-offset-2" @click="showManifestDetails = !showManifestDetails">
-          {{ showManifestDetails ? "Hide manifest details" : "Show manifest details" }}
+        <button
+          v-if="overflowLanguages.length"
+          type="button"
+          class="px-2 py-1 min-h-[26px] rounded-full bg-primary-container text-on-primary-container text-[11px] font-medium hover:bg-primary/20 transition-colors"
+          :aria-expanded="languagesMenuOpen"
+          @click="languagesMenuOpen = !languagesMenuOpen"
+        >
+          +{{ overflowLanguages.length }} more
+        </button>
+        <button
+          type="button"
+          class="ml-auto text-primary text-[11px] font-medium underline underline-offset-2 min-h-[26px] px-1"
+          @click="showManifestDetails = !showManifestDetails"
+        >
+          {{ showManifestDetails ? "Hide details" : "Show details" }}
         </button>
       </div>
+
+      <!-- Extended dropdown for the overflowed languages. Anchored directly under the
+           pill row it expands (Gestalt proximity) and closes itself on selection/outside
+           interaction being unnecessary here since this is display-only, not a picker -
+           Hick's Law: it exists precisely so the always-visible row doesn't force a user
+           to scan all 8 languages just to confirm the two or three they care about. -->
+      <div
+        v-if="languagesMenuOpen"
+        class="absolute z-10 top-full left-4 mt-1 w-64 border border-outline-variant rounded-lg bg-surface-container-high shadow-lg p-3"
+      >
+        <p class="text-[11px] font-medium text-on-surface-variant uppercase tracking-wider mb-2">All supported languages</p>
+        <div class="flex flex-wrap gap-1.5">
+          <span
+            v-for="lang in overflowLanguages"
+            :key="lang.key"
+            class="px-2 py-1 rounded-full bg-surface-container text-on-surface text-[11px] font-medium"
+          >{{ lang.label }}</span>
+        </div>
+      </div>
+
       <div v-if="showManifestDetails" class="text-body-sm text-on-surface-variant pl-6 space-y-1">
         <p>
-          Dependency manifests are recognized by filename or content, so pasting the manifest text is enough even without renaming the source:
+          Full static analysis + dependency CVE checks apply to every language above. Dependency manifests are recognized by
+          filename or content, so pasting the manifest text is enough even without renaming the source:
         </p>
         <ul class="list-disc ml-4">
           <li v-for="m in supportedLanguages.dependencyManifests" :key="m.ecosystem">
