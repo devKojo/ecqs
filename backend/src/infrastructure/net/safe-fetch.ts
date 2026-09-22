@@ -53,6 +53,42 @@ export interface FetchedSource {
   content: string;
 }
 
+// A pasted URL is almost always copied straight from the browser's file
+// view (github.com/.../blob/..., gitlab.com/.../-/blob/..., bitbucket.org/
+// .../src/...), which serves an HTML page wrapping the file, not the file
+// itself - fetching it literally would hand the analyzer a full HTML
+// document instead of source code. Rewrite the well-known "blob view"
+// shapes to their raw-content equivalent before ever making the request;
+// anything that doesn't match one of these patterns (including an
+// already-raw URL) passes through unchanged.
+const BLOB_TO_RAW_REWRITES: { host: string; pattern: RegExp; toRaw: (match: RegExpMatchArray) => string }[] = [
+  {
+    host: "github.com",
+    pattern: /^\/([^/]+)\/([^/]+)\/blob\/([^/]+)\/(.+)$/,
+    toRaw: ([, org, repo, ref, path]) => `https://raw.githubusercontent.com/${org}/${repo}/${ref}/${path}`,
+  },
+  {
+    host: "gitlab.com",
+    pattern: /^\/(.+)\/-\/blob\/([^/]+)\/(.+)$/,
+    toRaw: ([, projectPath, ref, path]) => `https://gitlab.com/${projectPath}/-/raw/${ref}/${path}`,
+  },
+  {
+    host: "bitbucket.org",
+    pattern: /^\/([^/]+)\/([^/]+)\/src\/([^/]+)\/(.+)$/,
+    toRaw: ([, workspace, repo, ref, path]) => `https://bitbucket.org/${workspace}/${repo}/raw/${ref}/${path}`,
+  },
+];
+
+function toRawContentUrl(url: URL): URL {
+  const rewrite = BLOB_TO_RAW_REWRITES.find((r) => r.host === url.hostname);
+  if (!rewrite) return url;
+
+  const match = url.pathname.match(rewrite.pattern);
+  if (!match) return url;
+
+  return new URL(rewrite.toRaw(match));
+}
+
 // GitHub/GitLab/Bitbucket all return 404 (never 403) for a private repo an
 // unauthenticated request can't see - the same status a genuinely missing
 // file would get, so a bare "Request failed with status 404" is actively
@@ -83,6 +119,7 @@ export async function fetchRawSource(rawUrl: string): Promise<FetchedSource> {
     throw new UnsafeUrlError("Only http(s) URLs are allowed");
   }
 
+  url = toRawContentUrl(url);
   await assertPublicHost(url.hostname);
 
   const controller = new AbortController();

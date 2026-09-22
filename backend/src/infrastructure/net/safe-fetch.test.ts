@@ -62,3 +62,67 @@ describe("fetchRawSource", () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 });
+
+describe("fetchRawSource blob-view URL rewriting", () => {
+  function capturingFetch(body = "source code here"): ReturnType<typeof vi.fn> {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      text: () => Promise.resolve(body),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  it("rewrites a github.com blob URL to raw.githubusercontent.com before fetching", async () => {
+    const fetchMock = capturingFetch();
+
+    const result = await fetchRawSource("https://github.com/devKojo/taskio/blob/main/resources/js/composables/useTwoFactorAuth.ts");
+
+    const fetchedUrl = fetchMock.mock.calls[0]![0] as URL;
+    expect(fetchedUrl.toString()).toBe(
+      "https://raw.githubusercontent.com/devKojo/taskio/main/resources/js/composables/useTwoFactorAuth.ts"
+    );
+    expect(result.filename).toBe("useTwoFactorAuth.ts");
+    expect(result.content).toBe("source code here");
+  });
+
+  it("rewrites a gitlab.com blob URL to its -/raw/ equivalent", async () => {
+    const fetchMock = capturingFetch();
+
+    await fetchRawSource("https://gitlab.com/group/subgroup/project/-/blob/main/src/index.ts");
+
+    const fetchedUrl = fetchMock.mock.calls[0]![0] as URL;
+    expect(fetchedUrl.toString()).toBe("https://gitlab.com/group/subgroup/project/-/raw/main/src/index.ts");
+  });
+
+  it("rewrites a bitbucket.org src view URL to its raw equivalent", async () => {
+    const fetchMock = capturingFetch();
+
+    await fetchRawSource("https://bitbucket.org/workspace/repo/src/main/src/index.ts");
+
+    const fetchedUrl = fetchMock.mock.calls[0]![0] as URL;
+    expect(fetchedUrl.toString()).toBe("https://bitbucket.org/workspace/repo/raw/main/src/index.ts");
+  });
+
+  it("leaves an already-raw URL unchanged", async () => {
+    const fetchMock = capturingFetch();
+    const rawUrl = "https://raw.githubusercontent.com/devKojo/taskio/main/src/index.ts";
+
+    await fetchRawSource(rawUrl);
+
+    const fetchedUrl = fetchMock.mock.calls[0]![0] as URL;
+    expect(fetchedUrl.toString()).toBe(rawUrl);
+  });
+
+  it("leaves a non-git-host URL unchanged", async () => {
+    const fetchMock = capturingFetch();
+    const url = "https://example.com/some/blob/path/file.js";
+
+    await fetchRawSource(url);
+
+    const fetchedUrl = fetchMock.mock.calls[0]![0] as URL;
+    expect(fetchedUrl.toString()).toBe(url);
+  });
+});
