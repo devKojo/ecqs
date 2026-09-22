@@ -1,10 +1,11 @@
-import { beforeEach, describe, it, expect, vi } from "vitest";
+import { beforeEach, beforeAll, describe, it, expect, vi } from "vitest";
 import request from "supertest";
 import express from "express";
 import { workspaceRouter } from "./workspace.routes";
 import * as workspaceService from "./workspace.service";
 import * as workspaceHistoryService from "@modules/workspace-history/workspace-history.service";
 import { UnsafeUrlError, FetchFailedError } from "@infra/net/safe-fetch";
+import { authHeaderFor } from "@modules/auth/test-auth-helper";
 
 vi.mock("./workspace.service");
 vi.mock("@modules/workspace-history/workspace-history.service");
@@ -19,9 +20,21 @@ function buildApp() {
   return app;
 }
 
+let auth: string;
+
+beforeAll(() => {
+  process.env.JWT_SECRET = "test-secret";
+  auth = authHeaderFor("88888888-8888-8888-8888-888888888888");
+});
+
 describe("workspace routes", () => {
   beforeEach(() => {
     vi.mocked(workspaceHistoryService.saveWorkspaceRun).mockResolvedValue({ id: "run-id" });
+  });
+
+  it("rejects requests with no bearer token", async () => {
+    const res = await request(buildApp()).get("/api/workspace/supported-languages");
+    expect(res.status).toBe(401);
   });
 
   it("GET /supported-languages returns the supported language/manifest info", async () => {
@@ -32,7 +45,7 @@ describe("workspace routes", () => {
     };
     vi.mocked(workspaceService.getSupportedLanguages).mockReturnValue(info as never);
 
-    const res = await request(buildApp()).get("/api/workspace/supported-languages");
+    const res = await request(buildApp()).get("/api/workspace/supported-languages").set("Authorization", auth);
     expect(res.status).toBe(200);
     expect(res.body).toEqual(info);
   });
@@ -40,7 +53,7 @@ describe("workspace routes", () => {
   it("POST /fetch-source returns the fetched content", async () => {
     vi.mocked(workspaceService.fetchSource).mockResolvedValue({ filename: "foo.js", content: "console.log(1)" });
 
-    const res = await request(buildApp()).post("/api/workspace/fetch-source").send({ url: "https://example.com/foo.js" });
+    const res = await request(buildApp()).post("/api/workspace/fetch-source").set("Authorization", auth).send({ url: "https://example.com/foo.js" });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ filename: "foo.js", content: "console.log(1)" });
   });
@@ -48,14 +61,20 @@ describe("workspace routes", () => {
   it("POST /fetch-source returns 400 for an unsafe URL", async () => {
     vi.mocked(workspaceService.fetchSource).mockRejectedValue(new UnsafeUrlError("URL resolves to a private or reserved address"));
 
-    const res = await request(buildApp()).post("/api/workspace/fetch-source").send({ url: "http://169.254.169.254/latest/meta-data" });
+    const res = await request(buildApp())
+      .post("/api/workspace/fetch-source")
+      .set("Authorization", auth)
+      .send({ url: "http://169.254.169.254/latest/meta-data" });
     expect(res.status).toBe(400);
   });
 
   it("POST /fetch-source returns 502 when the fetch fails", async () => {
     vi.mocked(workspaceService.fetchSource).mockRejectedValue(new FetchFailedError("Request failed with status 404"));
 
-    const res = await request(buildApp()).post("/api/workspace/fetch-source").send({ url: "https://example.com/missing.js" });
+    const res = await request(buildApp())
+      .post("/api/workspace/fetch-source")
+      .set("Authorization", auth)
+      .send({ url: "https://example.com/missing.js" });
     expect(res.status).toBe(502);
   });
 
@@ -88,7 +107,10 @@ describe("workspace routes", () => {
     };
     vi.mocked(workspaceService.analyzeStatic).mockResolvedValue(result);
 
-    const res = await request(buildApp()).post("/api/workspace/static-analysis").send({ code: "let x=1;", language: "javascript" });
+    const res = await request(buildApp())
+      .post("/api/workspace/static-analysis")
+      .set("Authorization", auth)
+      .send({ code: "let x=1;", language: "javascript" });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ ...result, runId: "run-id" });
   });
@@ -103,7 +125,10 @@ describe("workspace routes", () => {
       supportedLanguages: ["javascript", "python"],
     });
 
-    const res = await request(buildApp()).post("/api/workspace/dynamic-analysis").send({ code: "console.log('hi')", language: "javascript" });
+    const res = await request(buildApp())
+      .post("/api/workspace/dynamic-analysis")
+      .set("Authorization", auth)
+      .send({ code: "console.log('hi')", language: "javascript" });
     expect(res.status).toBe(200);
     expect(res.body.exitCode).toBe(0);
   });
@@ -114,6 +139,7 @@ describe("workspace routes", () => {
 
     const res = await request(buildApp())
       .post("/api/workspace/refactor")
+      .set("Authorization", auth)
       .send({ code: "let x=1;", language: "javascript", filename: "a.js" });
     expect(res.status).toBe(201);
     expect(res.body).toEqual({ ...suggestion, runId: "run-id" });
@@ -131,6 +157,7 @@ describe("workspace routes", () => {
 
     const res = await request(buildApp())
       .post("/api/workspace/compare")
+      .set("Authorization", auth)
       .send({
         sourceA: { code: "a", language: "javascript", filename: "a.js" },
         sourceB: { code: "b", language: "javascript", filename: "b.js" },
@@ -147,7 +174,10 @@ describe("workspace routes", () => {
   });
 
   it("POST /static-analysis rejects an empty code body", async () => {
-    const res = await request(buildApp()).post("/api/workspace/static-analysis").send({ code: "", language: "javascript" });
+    const res = await request(buildApp())
+      .post("/api/workspace/static-analysis")
+      .set("Authorization", auth)
+      .send({ code: "", language: "javascript" });
     expect(res.status).toBe(400);
   });
 });

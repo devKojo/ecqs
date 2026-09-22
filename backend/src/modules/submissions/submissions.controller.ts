@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { isRepoAnalysisEnabled } from "@shared/feature-flags";
+import { projectOwnerId, submissionOwnerId } from "@modules/projects/project-access";
 import { createSubmissionSchema } from "./submissions.types";
 import * as submissionsService from "./submissions.service";
 
@@ -13,6 +14,10 @@ export async function createSubmissionHandler(req: Request, res: Response, next:
       return;
     }
     const input = createSubmissionSchema.parse(req.body);
+    if ((await projectOwnerId(input.projectId)) !== req.user!.sub) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
     const submission = await submissionsService.createSubmission(input);
     res.status(201).json(submission);
   } catch (err) {
@@ -22,6 +27,10 @@ export async function createSubmissionHandler(req: Request, res: Response, next:
 
 export async function getSubmissionHandler(req: Request, res: Response, next: NextFunction) {
   try {
+    if ((await submissionOwnerId(req.params.id)) !== req.user!.sub) {
+      res.status(404).json({ error: "Submission not found" });
+      return;
+    }
     const submission = await submissionsService.getSubmission(req.params.id);
     if (!submission) {
       res.status(404).json({ error: "Submission not found" });
@@ -38,6 +47,10 @@ export async function listSubmissionsHandler(req: Request, res: Response, next: 
     const { projectId } = req.query;
     if (typeof projectId !== "string") {
       res.status(400).json({ error: "projectId query parameter is required" });
+      return;
+    }
+    if ((await projectOwnerId(projectId)) !== req.user!.sub) {
+      res.status(404).json({ error: "Project not found" });
       return;
     }
     const submissions = await submissionsService.listSubmissionsByProject(projectId);

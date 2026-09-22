@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
+import { analysisOwnerId } from "@modules/projects/project-access";
 import { createEvaluationSchema } from "./evaluation.types";
 import {
   AnalysisNotFoundError,
@@ -12,6 +13,10 @@ import {
 export async function createEvaluationHandler(req: Request, res: Response, next: NextFunction) {
   try {
     const input = createEvaluationSchema.parse(req.body);
+    if ((await analysisOwnerId(input.analysisId)) !== req.user!.sub) {
+      res.status(404).json({ error: "Analysis not found" });
+      return;
+    }
     const result = await evaluateAnalysis(input);
     res.status(201).json(result);
   } catch (err) {
@@ -33,6 +38,10 @@ export async function createEvaluationHandler(req: Request, res: Response, next:
 
 export async function getEvaluationHandler(req: Request, res: Response, next: NextFunction) {
   try {
+    if ((await analysisOwnerId(req.params.analysisId)) !== req.user!.sub) {
+      res.status(404).json({ error: "No evaluation found for this analysis" });
+      return;
+    }
     const result = await getLatestScore(req.params.analysisId);
     if (!result) {
       res.status(404).json({ error: "No evaluation found for this analysis" });
@@ -49,6 +58,10 @@ export async function getEvaluationHandler(req: Request, res: Response, next: Ne
 // presented without the context of how representative it is.
 export async function getRepoAnalysisResultHandler(req: Request, res: Response, next: NextFunction) {
   try {
+    if ((await analysisOwnerId(req.params.analysisId!)) !== req.user!.sub) {
+      res.status(404).json({ error: "Analysis not found" });
+      return;
+    }
     const result = await getRepoAnalysisResult(req.params.analysisId!);
     if (!result) {
       res.status(404).json({ error: "Analysis not found" });

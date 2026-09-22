@@ -1,8 +1,9 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeAll } from "vitest";
 import request from "supertest";
 import express from "express";
 import { workspaceHistoryRouter } from "./workspace-history.routes";
 import * as workspaceHistoryService from "./workspace-history.service";
+import { authHeaderFor } from "@modules/auth/test-auth-helper";
 
 vi.mock("./workspace-history.service");
 
@@ -16,45 +17,74 @@ function buildApp() {
   return app;
 }
 
+const userId = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+let auth: string;
+
+beforeAll(() => {
+  process.env.JWT_SECRET = "test-secret";
+  auth = authHeaderFor(userId);
+});
+
 describe("workspace-history routes", () => {
-  it("GET / lists runs, newest first", async () => {
+  it("rejects requests with no bearer token", async () => {
+    const res = await request(buildApp()).get("/api/workspace-history");
+    expect(res.status).toBe(401);
+  });
+
+  it("GET / lists only the authenticated user's own runs, newest first", async () => {
     const runs = [
       { id: "r2", kind: "static" as const, sourceAFilename: "b.js", sourceBFilename: null, createdAt: "2026-01-02T00:00:00.000Z" },
       { id: "r1", kind: "compare" as const, sourceAFilename: "a.js", sourceBFilename: "b.js", createdAt: "2026-01-01T00:00:00.000Z" },
     ];
     vi.mocked(workspaceHistoryService.listWorkspaceRuns).mockResolvedValue(runs);
 
-    const res = await request(buildApp()).get("/api/workspace-history");
+    const res = await request(buildApp()).get("/api/workspace-history").set("Authorization", auth);
     expect(res.status).toBe(200);
     expect(res.body).toEqual(runs);
+    expect(workspaceHistoryService.listWorkspaceRuns).toHaveBeenCalledWith({ userId });
   });
 
-  it("GET / passes the kind filter through", async () => {
+  it("GET / passes the kind filter through alongside the authenticated user", async () => {
     vi.mocked(workspaceHistoryService.listWorkspaceRuns).mockResolvedValue([]);
 
-    await request(buildApp()).get("/api/workspace-history?kind=compare&limit=5");
+    await request(buildApp()).get("/api/workspace-history?kind=compare&limit=5").set("Authorization", auth);
 
-    expect(workspaceHistoryService.listWorkspaceRuns).toHaveBeenCalledWith({ kind: "compare", limit: 5 });
+    expect(workspaceHistoryService.listWorkspaceRuns).toHaveBeenCalledWith({ kind: "compare", limit: 5, userId });
   });
 
   it("GET / rejects an invalid kind", async () => {
-    const res = await request(buildApp()).get("/api/workspace-history?kind=bogus");
+    const res = await request(buildApp()).get("/api/workspace-history?kind=bogus").set("Authorization", auth);
     expect(res.status).toBe(400);
   });
 
-  it("GET /:id returns the run", async () => {
+  it("GET /:id returns the run for its owner", async () => {
     const run = { id: "r1", kind: "static" as const, sourceA: { filename: "a.js", language: "javascript", code: "x" }, sourceB: null, result: {}, createdAt: "2026-01-01T00:00:00.000Z" };
     vi.mocked(workspaceHistoryService.getWorkspaceRun).mockResolvedValue(run);
 
-    const res = await request(buildApp()).get("/api/workspace-history/r1");
+    const res = await request(buildApp()).get("/api/workspace-history/r1").set("Authorization", auth);
     expect(res.status).toBe(200);
     expect(res.body).toEqual(run);
   });
 
-  it("GET /:id returns 404 when the run does not exist", async () => {
+  it("GET /:id returns 404 when the run does not exist or isn't owned by the caller", async () => {
     vi.mocked(workspaceHistoryService.getWorkspaceRun).mockResolvedValue(null);
 
-    const res = await request(buildApp()).get("/api/workspace-history/missing");
+    const res = await request(buildApp()).get("/api/workspace-history/missing").set("Authorization", auth);
+    expect(res.status).toBe(404);
+  });
+
+  it("DELETE /:id removes the run for its owner", async () => {
+    vi.mocked(workspaceHistoryService.deleteWorkspaceRun).mockResolvedValue(true);
+
+    const res = await request(buildApp()).delete("/api/workspace-history/r1").set("Authorization", auth);
+    expect(res.status).toBe(204);
+    expect(workspaceHistoryService.deleteWorkspaceRun).toHaveBeenCalledWith("r1", userId);
+  });
+
+  it("DELETE /:id returns 404 when the run does not exist or isn't owned by the caller", async () => {
+    vi.mocked(workspaceHistoryService.deleteWorkspaceRun).mockResolvedValue(false);
+
+    const res = await request(buildApp()).delete("/api/workspace-history/missing").set("Authorization", auth);
     expect(res.status).toBe(404);
   });
 });

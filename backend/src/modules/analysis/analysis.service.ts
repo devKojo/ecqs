@@ -43,17 +43,24 @@ export async function getAnalysisDetail(id: string): Promise<AnalysisDetailDTO |
   };
 }
 
-export async function listAnalyses(): Promise<AnalysisSummaryDTO[]> {
-  const analyses = await prisma.analysis.findMany({ orderBy: { createdAt: "desc" } });
-  if (analyses.length === 0) return [];
+export async function listAnalyses(ownerId: string): Promise<AnalysisSummaryDTO[]> {
+  // Walk the ownership chain from the user's own projects downward, instead
+  // of listing every Analysis in the table and filtering after the fact -
+  // this is the query-level equivalent of the per-resource ownership check
+  // used elsewhere (project-access.ts), just batched for a list endpoint.
+  const projects = await prisma.project.findMany({ where: { ownerId } });
+  if (projects.length === 0) return [];
+  const projectById = new Map(projects.map((p) => [p.id, p]));
 
-  const submissionIds = [...new Set(analyses.map((a) => a.submissionId))];
-  const submissions = await prisma.submission.findMany({ where: { id: { in: submissionIds } } });
+  const submissions = await prisma.submission.findMany({ where: { projectId: { in: projects.map((p) => p.id) } } });
+  if (submissions.length === 0) return [];
   const submissionById = new Map(submissions.map((s) => [s.id, s]));
 
-  const projectIds = [...new Set(submissions.map((s) => s.projectId))];
-  const projects = await prisma.project.findMany({ where: { id: { in: projectIds } } });
-  const projectById = new Map(projects.map((p) => [p.id, p]));
+  const analyses = await prisma.analysis.findMany({
+    where: { submissionId: { in: submissions.map((s) => s.id) } },
+    orderBy: { createdAt: "desc" },
+  });
+  if (analyses.length === 0) return [];
 
   const scores = await prisma.eCQSScore.findMany({
     where: { analysisId: { in: analyses.map((a) => a.id) } },

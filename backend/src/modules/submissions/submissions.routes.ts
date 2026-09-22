@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireAuth } from "@modules/auth/auth.middleware";
 import {
   createSubmissionHandler,
   getSubmissionHandler,
@@ -6,6 +7,8 @@ import {
 } from "./submissions.controller";
 
 export const submissionsRouter = Router();
+
+submissionsRouter.use(requireAuth);
 
 submissionsRouter.post("/", createSubmissionHandler);
 submissionsRouter.get("/", listSubmissionsHandler);

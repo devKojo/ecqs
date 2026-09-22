@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireAuth } from "@modules/auth/auth.middleware";
 import {
   createProjectHandler,
   deleteProjectHandler,
@@ -8,6 +9,8 @@ import {
 } from "./projects.controller";
 
 export const projectsRouter = Router();
+
+projectsRouter.use(requireAuth);
 
 projectsRouter.post("/", createProjectHandler);
 projectsRouter.get("/", listProjectsHandler);

@@ -1,10 +1,13 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import request from "supertest";
 import express from "express";
 import { analysisRouter } from "./analysis.routes";
 import * as analysisService from "./analysis.service";
+import * as projectAccess from "@modules/projects/project-access";
+import { authHeaderFor } from "@modules/auth/test-auth-helper";
 
 vi.mock("./analysis.service");
+vi.mock("@modules/projects/project-access");
 
 function buildApp() {
   const app = express();
@@ -16,8 +19,29 @@ function buildApp() {
   return app;
 }
 
+const ownerId = "44444444-4444-4444-4444-444444444444";
+const otherUserId = "55555555-5555-5555-5555-555555555555";
+let auth: string;
+let otherAuth: string;
+
+beforeAll(() => {
+  process.env.JWT_SECRET = "test-secret";
+  auth = authHeaderFor(ownerId);
+  otherAuth = authHeaderFor(otherUserId);
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(projectAccess.analysisOwnerId).mockResolvedValue(ownerId);
+});
+
 describe("analysis routes", () => {
-  it("GET /api/analyses lists all analyses", async () => {
+  it("rejects requests with no bearer token", async () => {
+    const res = await request(buildApp()).get("/api/analyses");
+    expect(res.status).toBe(401);
+  });
+
+  it("GET /api/analyses lists only the authenticated user's own analyses", async () => {
     const summaries = [
       {
         id: "11111111-1111-1111-1111-111111111111",
@@ -32,12 +56,13 @@ describe("analysis routes", () => {
     ];
     vi.mocked(analysisService.listAnalyses).mockResolvedValue(summaries as never);
 
-    const res = await request(buildApp()).get("/api/analyses");
+    const res = await request(buildApp()).get("/api/analyses").set("Authorization", auth);
     expect(res.status).toBe(200);
     expect(res.body).toEqual(summaries);
+    expect(analysisService.listAnalyses).toHaveBeenCalledWith(ownerId);
   });
 
-  it("GET /api/analyses/:id returns the analysis detail", async () => {
+  it("GET /api/analyses/:id returns the analysis detail for its owner", async () => {
     const detail = {
       id: "11111111-1111-1111-1111-111111111111",
       submissionId: "22222222-2222-2222-2222-222222222222",
@@ -48,19 +73,25 @@ describe("analysis routes", () => {
     };
     vi.mocked(analysisService.getAnalysisDetail).mockResolvedValue(detail as never);
 
-    const res = await request(buildApp()).get(`/api/analyses/${detail.id}`);
+    const res = await request(buildApp()).get(`/api/analyses/${detail.id}`).set("Authorization", auth);
     expect(res.status).toBe(200);
     expect(res.body).toEqual(detail);
   });
 
   it("GET /api/analyses/:id returns 404 when missing", async () => {
-    vi.mocked(analysisService.getAnalysisDetail).mockResolvedValue(null);
+    vi.mocked(projectAccess.analysisOwnerId).mockResolvedValue(null);
 
-    const res = await request(buildApp()).get("/api/analyses/does-not-exist");
+    const res = await request(buildApp()).get("/api/analyses/does-not-exist").set("Authorization", auth);
     expect(res.status).toBe(404);
   });
 
-  it("POST /api/analyses/:id/refactor returns the suggestion", async () => {
+  it("GET /api/analyses/:id returns 404 for an analysis owned by someone else", async () => {
+    const res = await request(buildApp()).get("/api/analyses/some-id").set("Authorization", otherAuth);
+    expect(res.status).toBe(404);
+    expect(analysisService.getAnalysisDetail).not.toHaveBeenCalled();
+  });
+
+  it("POST /api/analyses/:id/refactor returns the suggestion for the owner", async () => {
     const result = {
       id: "r1",
       concern: "Undefined variable in benchmark",
@@ -73,14 +104,25 @@ describe("analysis routes", () => {
 
     const res = await request(buildApp())
       .post("/api/analyses/11111111-1111-1111-1111-111111111111/refactor")
+      .set("Authorization", auth)
       .send({ concern: "Undefined variable in benchmark" });
     expect(res.status).toBe(201);
     expect(res.body).toEqual(result);
   });
 
+  it("POST /api/analyses/:id/refactor returns 404 for an analysis owned by someone else", async () => {
+    const res = await request(buildApp())
+      .post("/api/analyses/11111111-1111-1111-1111-111111111111/refactor")
+      .set("Authorization", otherAuth)
+      .send({ concern: "anything" });
+    expect(res.status).toBe(404);
+    expect(analysisService.generateRefactorSuggestion).not.toHaveBeenCalled();
+  });
+
   it("POST /api/analyses/:id/refactor rejects an empty concern", async () => {
     const res = await request(buildApp())
       .post("/api/analyses/11111111-1111-1111-1111-111111111111/refactor")
+      .set("Authorization", auth)
       .send({ concern: "" });
     expect(res.status).toBe(400);
   });
@@ -92,6 +134,7 @@ describe("analysis routes", () => {
 
     const res = await request(buildApp())
       .post("/api/analyses/does-not-exist/refactor")
+      .set("Authorization", auth)
       .send({ concern: "anything" });
     expect(res.status).toBe(404);
   });
@@ -103,6 +146,7 @@ describe("analysis routes", () => {
 
     const res = await request(buildApp())
       .post("/api/analyses/11111111-1111-1111-1111-111111111111/refactor")
+      .set("Authorization", auth)
       .send({ concern: "anything" });
     expect(res.status).toBe(409);
   });
@@ -114,6 +158,7 @@ describe("analysis routes", () => {
 
     const res = await request(buildApp())
       .post("/api/analyses/11111111-1111-1111-1111-111111111111/refactor")
+      .set("Authorization", auth)
       .send({ concern: "anything" });
     expect(res.status).toBe(422);
   });

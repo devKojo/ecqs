@@ -15,9 +15,15 @@ import { analyzeDynamic, analyzeStatic, compareSources, fetchSource, generateSni
 // briefly unreachable) must never turn a successful analysis into a failed
 // response for the user, so callers get `null` back instead of a thrown
 // error and the result is still returned either way.
-async function saveRunSafely(kind: WorkspaceRunKind, sourceA: WorkspaceRunSource, sourceB: WorkspaceRunSource | null, result: unknown): Promise<string | null> {
+async function saveRunSafely(
+  kind: WorkspaceRunKind,
+  userId: string,
+  sourceA: WorkspaceRunSource,
+  sourceB: WorkspaceRunSource | null,
+  result: unknown
+): Promise<string | null> {
   try {
-    const run = await saveWorkspaceRun({ kind, sourceA, sourceB, result });
+    const run = await saveWorkspaceRun({ kind, userId, sourceA, sourceB, result });
     return run.id;
   } catch (err) {
     console.error("Failed to auto-save workspace run", err);
@@ -52,7 +58,7 @@ export async function staticAnalysisHandler(req: Request, res: Response, next: N
     const input = staticAnalysisSchema.parse(req.body);
     const result = await analyzeStatic(input.code, input.language, input.filename);
     const source: WorkspaceRunSource = { filename: input.filename ?? `snippet.${input.language}`, language: input.language, code: input.code };
-    const runId = await saveRunSafely("static", source, null, result);
+    const runId = await saveRunSafely("static", req.user!.sub, source, null, result);
     res.json({ ...result, runId });
   } catch (err) {
     next(err);
@@ -64,7 +70,7 @@ export async function dynamicAnalysisHandler(req: Request, res: Response, next: 
     const input = dynamicAnalysisSchema.parse(req.body);
     const result = await analyzeDynamic(input.code, input.language);
     const source: WorkspaceRunSource = { filename: `snippet.${input.language}`, language: input.language, code: input.code };
-    const runId = await saveRunSafely("dynamic", source, null, result);
+    const runId = await saveRunSafely("dynamic", req.user!.sub, source, null, result);
     res.json({ ...result, runId });
   } catch (err) {
     next(err);
@@ -76,7 +82,7 @@ export async function refactorSnippetHandler(req: Request, res: Response, next: 
     const input = refactorSnippetSchema.parse(req.body);
     const result = await generateSnippetRefactor(input.code, input.language, input.filename);
     const source: WorkspaceRunSource = { filename: input.filename, language: input.language, code: input.code };
-    const runId = await saveRunSafely("refactor", source, null, result);
+    const runId = await saveRunSafely("refactor", req.user!.sub, source, null, result);
     res.status(201).json({ ...result, runId });
   } catch (err) {
     next(err);
@@ -89,11 +95,11 @@ export async function compareSnippetsHandler(req: Request, res: Response, next: 
     const { fullStaticResult, ...comparison } = await compareSources(input);
 
     const [staticRunIdA, staticRunIdB] = await Promise.all([
-      saveRunSafely("static", input.sourceA, null, fullStaticResult.A),
-      saveRunSafely("static", input.sourceB, null, fullStaticResult.B),
+      saveRunSafely("static", req.user!.sub, input.sourceA, null, fullStaticResult.A),
+      saveRunSafely("static", req.user!.sub, input.sourceB, null, fullStaticResult.B),
     ]);
     const withStaticLinks = { ...comparison, staticRunId: { A: staticRunIdA, B: staticRunIdB } };
-    const compareRunId = await saveRunSafely("compare", input.sourceA, input.sourceB, withStaticLinks);
+    const compareRunId = await saveRunSafely("compare", req.user!.sub, input.sourceA, input.sourceB, withStaticLinks);
 
     res.json({ ...withStaticLinks, runId: compareRunId });
   } catch (err) {

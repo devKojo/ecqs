@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireAuth } from "@modules/auth/auth.middleware";
 import {
   compareSnippetsHandler,
   dynamicAnalysisHandler,
@@ -9,6 +10,8 @@ import {
 } from "./workspace.controller";
 
 export const workspaceRouter = Router();
+
+workspaceRouter.use(requireAuth);
 
 workspaceRouter.get("/supported-languages", supportedLanguagesHandler);
 workspaceRouter.post("/fetch-source", fetchSourceHandler);

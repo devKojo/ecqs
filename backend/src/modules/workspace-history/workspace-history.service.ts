@@ -30,6 +30,7 @@ export async function saveWorkspaceRun(input: SaveWorkspaceRunInput): Promise<{ 
   const row = await prisma.workspaceRun.create({
     data: {
       kind: input.kind,
+      userId: input.userId,
       sourceA: input.sourceA as unknown as Prisma.InputJsonValue,
       sourceB: (input.sourceB ?? null) as unknown as Prisma.InputJsonValue,
       result: input.result as Prisma.InputJsonValue,
@@ -38,9 +39,9 @@ export async function saveWorkspaceRun(input: SaveWorkspaceRunInput): Promise<{ 
   return { id: row.id };
 }
 
-export async function listWorkspaceRuns(options: { kind?: WorkspaceRunKind; limit?: number }): Promise<WorkspaceRunSummaryDTO[]> {
+export async function listWorkspaceRuns(options: { userId: string; kind?: WorkspaceRunKind; limit?: number }): Promise<WorkspaceRunSummaryDTO[]> {
   const rows = await prisma.workspaceRun.findMany({
-    where: options.kind ? { kind: options.kind } : undefined,
+    where: { userId: options.userId, ...(options.kind ? { kind: options.kind } : {}) },
     orderBy: { createdAt: "desc" },
     take: options.limit ?? 50,
   });
@@ -57,7 +58,15 @@ export async function listWorkspaceRuns(options: { kind?: WorkspaceRunKind; limi
   });
 }
 
-export async function getWorkspaceRun(id: string): Promise<WorkspaceRunDTO | null> {
+export async function getWorkspaceRun(id: string, userId: string): Promise<WorkspaceRunDTO | null> {
   const row = await prisma.workspaceRun.findUnique({ where: { id } });
-  return row ? toDTO(row) : null;
+  if (!row || row.userId !== userId) return null;
+  return toDTO(row);
+}
+
+export async function deleteWorkspaceRun(id: string, userId: string): Promise<boolean> {
+  const row = await prisma.workspaceRun.findUnique({ where: { id } });
+  if (!row || row.userId !== userId) return false;
+  await prisma.workspaceRun.delete({ where: { id } });
+  return true;
 }

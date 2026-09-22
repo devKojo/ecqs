@@ -11,6 +11,7 @@ export interface WorkspaceRunSource {
 
 export interface SaveWorkspaceRunInput {
   kind: WorkspaceRunKind;
+  userId: string;
   sourceA: WorkspaceRunSource;
   sourceB?: WorkspaceRunSource | null;
   result: unknown;

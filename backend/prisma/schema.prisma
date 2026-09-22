@@ -86,6 +86,7 @@ model Report {
 model WorkspaceRun {
   id        String   @id @default(uuid())
   kind      String // static | dynamic | compare | refactor
+  userId    String? // nullable: rows saved before per-user isolation existed have no owner and are invisible to everyone
   sourceA   Json?
   sourceB   Json?
   result    Json

@@ -11,8 +11,8 @@ function toDTO(project: Project): ProjectDTO {
   };
 }
 
-export async function createProject(input: CreateProjectInput): Promise<ProjectDTO> {
-  const project = await prisma.project.create({ data: input });
+export async function createProject(input: CreateProjectInput, ownerId: string): Promise<ProjectDTO> {
+  const project = await prisma.project.create({ data: { ...input, ownerId } });
   return toDTO(project);
 }
 
