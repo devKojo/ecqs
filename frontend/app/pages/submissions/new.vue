@@ -54,7 +54,7 @@ onMounted(loadProjects);
 
     <div class="bg-surface-container border border-outline-variant rounded p-md">
       <form class="flex flex-col gap-5" @submit.prevent="submit">
-        <div v-if="error" class="text-body-sm text-error bg-error-container/20 border border-error rounded px-3 py-2">{{ error }}</div>
+        <ErrorTerminal v-if="error" :message="error" />
 
         <div class="flex flex-col gap-1.5">
           <label class="font-label-caps text-label-caps text-on-surface-variant uppercase" for="project">Project</label>

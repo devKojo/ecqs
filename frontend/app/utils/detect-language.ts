@@ -125,6 +125,18 @@ function sniffConfusableLanguage(code: string): string | null {
   return null;
 }
 
+// php and xml (html) are markup/templating grammars, not general-purpose
+// code - none of ECQS's own supported analysis languages are among them,
+// and PHP's grammar in particular treats anything outside a literal
+// <?php ?> tag as raw HTML, which can silently swallow ordinary code
+// punctuation (parentheses, braces, semicolons) from a ordinary, non-PHP
+// snippet that just happens to score highest against PHP's loose grammar
+// (observed with a marker-light plain JS `for`/`if` loop, which has no
+// PHP-only idiom but also nothing distinctly JS about it either). Excluded
+// from auto-detection so a generic snippet is never misclassified into one
+// of these and visibly corrupted rather than just miscolored.
+const AUTO_DETECT_LANGUAGES = HLJS_LANGUAGES.filter((l) => l !== "php" && l !== "xml");
+
 // Content-based detection (hljs.highlightAuto) is unreliable for short or idiom-light
 // snippets - e.g. a .ts file with only type annotations and no interfaces/generics/enums
 // scores higher as plain JavaScript, which then fails to parse server-side. When the
@@ -135,14 +147,14 @@ export function detectLanguage(filename: string, code: string): string | null {
   if (!code.trim()) return null;
   const sniffed = sniffConfusableLanguage(code);
   if (sniffed) return sniffed;
-  const result = hljs.highlightAuto(code, HLJS_LANGUAGES);
+  const result = hljs.highlightAuto(code, AUTO_DETECT_LANGUAGES);
   return result.language ?? null;
 }
 
 export function highlightCode(code: string, language: string | null): string {
   if (!code) return "";
   try {
-    return language ? hljs.highlight(code, { language }).value : hljs.highlightAuto(code).value;
+    return language ? hljs.highlight(code, { language }).value : hljs.highlightAuto(code, AUTO_DETECT_LANGUAGES).value;
   } catch {
     return code;
   }

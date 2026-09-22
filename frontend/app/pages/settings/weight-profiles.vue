@@ -124,7 +124,7 @@ onMounted(load);
       </button>
     </div>
 
-    <p v-if="error" class="text-body-sm text-error">{{ error }}</p>
+    <ErrorTerminal v-if="error" :message="error" />
 
     <div v-if="showForm" class="bg-surface-container-lowest border border-outline-variant rounded-xl p-6 space-y-4">
       <h2 class="font-headline-md text-headline-md text-on-surface">{{ editingId ? "Edit Profile" : "New Profile" }}</h2>

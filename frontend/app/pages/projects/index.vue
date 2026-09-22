@@ -72,7 +72,7 @@ onMounted(load);
           {{ creating ? "Creating..." : "Create Project" }}
         </button>
       </form>
-      <p v-if="error" class="text-body-sm text-error mt-2">{{ error }}</p>
+      <ErrorTerminal v-if="error" :message="error" class="mt-2" />
     </div>
 
     <div class="bg-surface-container border border-outline-variant rounded overflow-hidden">

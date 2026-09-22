@@ -302,6 +302,34 @@ function clearResultsExcept(kind: ResultKind) {
 const drawerOpen = ref(false);
 const hasDrawerContent = computed(() => !!compareResult.value || !!refactorResult.value);
 
+// Drag-resizable drawer width - the drawer is anchored to the right edge, so
+// dragging the handle just recomputes width from the pointer's distance to
+// the viewport's right edge. Transition is suspended for the width property
+// while dragging (see isResizingDrawer) so the resize tracks the pointer
+// exactly instead of chasing it through the drawer's normal open/close
+// animation easing.
+const DRAWER_MIN_WIDTH = 360;
+const DRAWER_MAX_WIDTH = 900;
+const drawerWidth = ref(440);
+const isResizingDrawer = ref(false);
+
+function startDrawerResize(event: MouseEvent) {
+  event.preventDefault();
+  isResizingDrawer.value = true;
+
+  function onMove(moveEvent: MouseEvent) {
+    const proposed = window.innerWidth - moveEvent.clientX;
+    drawerWidth.value = Math.min(DRAWER_MAX_WIDTH, Math.max(DRAWER_MIN_WIDTH, proposed));
+  }
+  function onUp() {
+    isResizingDrawer.value = false;
+    window.removeEventListener("mousemove", onMove);
+    window.removeEventListener("mouseup", onUp);
+  }
+  window.addEventListener("mousemove", onMove);
+  window.addEventListener("mouseup", onUp);
+}
+
 const COMPONENT_ROWS: { key: string; label: string }[] = [
   { key: "maintainability", label: "Maintainability" },
   { key: "architecturalIntegrity", label: "Architectural Integrity" },
@@ -757,8 +785,9 @@ async function runCompare() {
     </section>
 
     <section
-      class="fixed bottom-0 left-64 z-20 px-margin py-4 flex flex-wrap items-center gap-4 bg-surface-container border-t border-outline-variant shadow-[0_-4px_12px_rgba(0,0,0,0.08)] transition-[right] duration-300"
-      :class="drawerOpen && hasDrawerContent ? 'right-[440px]' : 'right-0'"
+      class="fixed bottom-0 left-64 z-20 px-margin py-4 flex flex-wrap items-center gap-4 bg-surface-container border-t border-outline-variant shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
+      :class="isResizingDrawer ? '' : 'transition-[right] duration-300'"
+      :style="{ right: drawerOpen && hasDrawerContent ? `${drawerWidth}px` : '0px' }"
     >
       <button
         :disabled="!anyLoaded || runningStatic"
@@ -937,9 +966,22 @@ async function runCompare() {
     <Teleport to="body">
       <div
         v-if="hasDrawerContent"
-        class="fixed top-16 right-0 bottom-0 z-30 w-full max-w-[440px] bg-surface-container-lowest border-l border-outline-variant shadow-2xl flex flex-col transition-transform duration-300"
-        :class="drawerOpen ? 'translate-x-0' : 'translate-x-full'"
+        class="fixed top-16 right-0 bottom-0 z-30 bg-surface-container-lowest border-l border-outline-variant shadow-2xl flex flex-col"
+        :class="[drawerOpen ? 'translate-x-0' : 'translate-x-full', isResizingDrawer ? '' : 'transition-transform duration-300']"
+        :style="{ width: `${drawerWidth}px`, maxWidth: '100vw' }"
       >
+        <!-- Vertical resize handle: a thin draggable bar on the drawer's left
+             edge (Fitts's Law: widened invisible hit target via the negative
+             inset, not just the 4px visible bar) that recomputes drawerWidth
+             on drag, same "col-resize" affordance as a code editor's split-pane
+             gutter (Jakob's Law). -->
+        <div
+          class="absolute left-0 top-0 bottom-0 w-1.5 -translate-x-1/2 cursor-col-resize z-10 group"
+          title="Drag to resize"
+          @mousedown="startDrawerResize"
+        >
+          <div class="absolute inset-y-0 left-1/2 -translate-x-1/2 w-1 rounded-full bg-outline-variant group-hover:bg-primary transition-colors" :class="isResizingDrawer ? 'bg-primary' : ''" />
+        </div>
         <div class="px-4 py-3 border-b border-outline-variant bg-surface-container flex items-center justify-between shrink-0">
           <span class="font-headline-md text-headline-md text-on-surface">Comparison &amp; Refactor</span>
           <button class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center" title="Close" @click="drawerOpen = false">
@@ -1052,12 +1094,10 @@ async function runCompare() {
             </div>
             <div class="flex flex-col divide-y divide-outline-variant">
               <div class="p-3 min-w-0">
-                <span class="text-label-caps font-label-caps text-error uppercase tracking-wider">Before</span>
-                <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 max-h-72 overflow-auto">{{ refactorResult.before }}</pre>
+                <CodeTerminal :code="refactorResult.before" label="Before" label-class="text-error" max-height-class="max-h-72" />
               </div>
               <div class="p-3 min-w-0">
-                <span class="text-label-caps font-label-caps text-primary uppercase tracking-wider">After</span>
-                <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 max-h-72 overflow-auto">{{ refactorResult.after }}</pre>
+                <CodeTerminal :code="refactorResult.after" label="After" label-class="text-primary" max-height-class="max-h-72" />
               </div>
             </div>
           </section>
@@ -1087,12 +1127,10 @@ async function runCompare() {
           </div>
           <div class="flex-1 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
             <div class="min-w-0">
-              <span class="text-label-caps font-label-caps text-error uppercase tracking-wider">Before</span>
-              <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-auto max-h-[75vh]">{{ refactorResult.before }}</pre>
+              <CodeTerminal :code="refactorResult.before" label="Before" label-class="text-error" max-height-class="max-h-[75vh]" />
             </div>
             <div class="min-w-0">
-              <span class="text-label-caps font-label-caps text-primary uppercase tracking-wider">After</span>
-              <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-auto max-h-[75vh]">{{ refactorResult.after }}</pre>
+              <CodeTerminal :code="refactorResult.after" label="After" label-class="text-primary" max-height-class="max-h-[75vh]" />
             </div>
           </div>
         </div>

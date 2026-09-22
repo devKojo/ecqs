@@ -126,7 +126,7 @@ onMounted(load);
             <span class="material-symbols-outlined text-[18px]">auto_fix_high</span>
             {{ generating ? "Generating..." : "Generate Refactor" }}
           </button>
-          <p v-if="error" class="text-body-sm text-error">{{ error }}</p>
+          <ErrorTerminal v-if="error" :message="error" />
         </div>
 
         <RefactorSuggestionCard

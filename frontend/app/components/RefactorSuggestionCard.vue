@@ -86,15 +86,9 @@ function apply() {
         <span class="material-symbols-outlined text-[16px]">{{ diffOpen ? "expand_less" : "expand_more" }}</span>
         View diff
       </button>
-      <div v-if="diffOpen" class="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-outline-variant mt-3 border border-outline-variant rounded-lg overflow-hidden">
-        <div class="p-4">
-          <span class="text-label-caps font-label-caps text-error uppercase tracking-wider">Before</span>
-          <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-x-auto">{{ before }}</pre>
-        </div>
-        <div class="p-4">
-          <span class="text-label-caps font-label-caps text-primary uppercase tracking-wider">After</span>
-          <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-x-auto">{{ after }}</pre>
-        </div>
+      <div v-if="diffOpen" class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
+        <CodeTerminal :code="before" label="Before" label-class="text-error" :language="language" />
+        <CodeTerminal :code="after" label="After" label-class="text-primary" :language="language" />
       </div>
     </div>
   </div>

@@ -222,7 +222,7 @@ async function deleteRun() {
         </button>
       </div>
     </div>
-    <p v-if="deleteError" class="text-body-sm text-error">{{ deleteError }}</p>
+    <ErrorTerminal v-if="deleteError" :message="deleteError" />
 
     <div v-if="loading" class="text-body-sm text-on-surface-variant">Loading…</div>
     <div v-else-if="notFound" class="text-body-sm text-error">Workspace run not found.</div>
@@ -265,15 +265,9 @@ async function deleteRun() {
           <h3 class="font-headline-md text-headline-md text-on-surface">{{ refactorResult.issue }}</h3>
           <p class="text-body-sm text-on-surface-variant mt-1">{{ refactorResult.explanation }}</p>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-outline-variant">
-          <div class="p-4">
-            <span class="text-label-caps font-label-caps text-error uppercase tracking-wider">Before</span>
-            <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-x-auto">{{ refactorResult.before }}</pre>
-          </div>
-          <div class="p-4">
-            <span class="text-label-caps font-label-caps text-primary uppercase tracking-wider">After</span>
-            <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-x-auto">{{ refactorResult.after }}</pre>
-          </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 p-4">
+          <CodeTerminal :code="refactorResult.before" label="Before" label-class="text-error" />
+          <CodeTerminal :code="refactorResult.after" label="After" label-class="text-primary" />
         </div>
       </div>
 

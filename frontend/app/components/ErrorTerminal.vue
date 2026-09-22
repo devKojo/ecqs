@@ -5,31 +5,9 @@ const props = defineProps<{
   preClass?: string;
 }>();
 
-const copied = ref(false);
-async function copyMessage() {
-  const clipboardSucceeded = await Promise.race([
-    navigator.clipboard?.writeText(props.message).then(() => true, () => false) ?? Promise.resolve(false),
-    new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 400)),
-  ]);
-  if (!clipboardSucceeded) {
-    // navigator.clipboard.writeText() can reject OR hang indefinitely with no
-    // user-activation/permission context - fall back to the classic
-    // execCommand("copy") textarea trick rather than failing with no feedback.
-    const textarea = document.createElement("textarea");
-    textarea.value = props.message;
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    document.body.appendChild(textarea);
-    textarea.select();
-    try {
-      document.execCommand("copy");
-    } catch {
-      // Nothing more we can do - both copy paths are unavailable in this context.
-    }
-    document.body.removeChild(textarea);
-  }
-  copied.value = true;
-  setTimeout(() => (copied.value = false), 1500);
+const { copied, copy } = useClipboardCopy();
+function copyMessage() {
+  copy(props.message);
 }
 </script>
 
