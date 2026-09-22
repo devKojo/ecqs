@@ -12,7 +12,6 @@ interface SubmissionDTO {
   analysisId: string | null;
 }
 
-const auth = useAuthStore();
 const { request } = useApi();
 const route = useRoute();
 
@@ -23,7 +22,8 @@ const loading = ref(false);
 const error = ref("");
 
 async function loadProjects() {
-  projects.value = await request<ProjectDTO[]>("/projects", { query: { ownerId: auth.user?.id } });
+  // The backend derives the owner from the authenticated request's token.
+  projects.value = await request<ProjectDTO[]>("/projects");
   if (!projectId.value && projects.value.length > 0) projectId.value = projects.value[0]!.id;
 }
 

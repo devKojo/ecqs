@@ -16,6 +16,8 @@ const runs = ref<RunSummary[]>([]);
 const loading = ref(true);
 const error = ref("");
 const kindFilter = ref<"" | RunSummary["kind"]>("");
+const deletingId = ref<string | null>(null);
+const confirmingId = ref<string | null>(null);
 
 const KIND_LABELS: Record<RunSummary["kind"], string> = {
   static: "Static Analysis",
@@ -47,6 +49,19 @@ async function load() {
 
 onMounted(load);
 watch(kindFilter, load);
+
+async function deleteRun(id: string) {
+  deletingId.value = id;
+  try {
+    await request(`/workspace-history/${id}`, { method: "DELETE" });
+    runs.value = runs.value.filter((r) => r.id !== id);
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : "Failed to delete workspace run";
+  } finally {
+    deletingId.value = null;
+    confirmingId.value = null;
+  }
+}
 </script>
 
 <template>
@@ -107,7 +122,23 @@ watch(kindFilter, load);
             </td>
             <td class="p-3 text-body-sm text-on-surface-variant">{{ new Date(run.createdAt).toLocaleString() }}</td>
             <td class="p-3 pr-4 text-right">
-              <NuxtLink :to="`/workspace/history/${run.id}`" class="text-primary hover:underline text-label-caps font-label-caps">View</NuxtLink>
+              <div class="flex items-center justify-end gap-3">
+                <template v-if="confirmingId === run.id">
+                  <span class="text-body-sm text-on-surface-variant">Delete this run?</span>
+                  <button
+                    :disabled="deletingId === run.id"
+                    class="text-label-caps font-label-caps text-error hover:underline disabled:opacity-60"
+                    @click="deleteRun(run.id)"
+                  >
+                    {{ deletingId === run.id ? "Deleting…" : "Confirm" }}
+                  </button>
+                  <button class="text-label-caps font-label-caps text-on-surface-variant hover:underline" @click="confirmingId = null">Cancel</button>
+                </template>
+                <template v-else>
+                  <NuxtLink :to="`/workspace/history/${run.id}`" class="text-primary hover:underline text-label-caps font-label-caps">View</NuxtLink>
+                  <button class="text-label-caps font-label-caps text-error hover:underline" @click="confirmingId = run.id">Delete</button>
+                </template>
+              </div>
             </td>
           </tr>
         </tbody>

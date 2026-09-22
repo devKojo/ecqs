@@ -9,7 +9,6 @@ interface ProjectDTO {
   createdAt: string;
 }
 
-const auth = useAuthStore();
 const { request } = useApi();
 
 const projects = ref<ProjectDTO[]>([]);
@@ -21,7 +20,8 @@ const error = ref("");
 async function load() {
   loading.value = true;
   try {
-    projects.value = await request<ProjectDTO[]>("/projects", { query: { ownerId: auth.user?.id } });
+    // The backend derives the owner from the authenticated request's token.
+    projects.value = await request<ProjectDTO[]>("/projects");
   } finally {
     loading.value = false;
   }
@@ -32,7 +32,7 @@ async function createProject() {
   error.value = "";
   creating.value = true;
   try {
-    await request("/projects", { method: "POST", body: { name: newProjectName.value, ownerId: auth.user?.id } });
+    await request("/projects", { method: "POST", body: { name: newProjectName.value } });
     newProjectName.value = "";
     await load();
   } catch (err) {

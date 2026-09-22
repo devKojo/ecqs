@@ -41,7 +41,6 @@ const WORKSPACE_KIND_LABEL: Record<WorkspaceRunSummaryDTO["kind"], string> = {
   refactor: "Refactor Suggestion",
 };
 
-const auth = useAuthStore();
 const { request } = useApi();
 const featureFlags = useFeatureFlagsStore();
 
@@ -78,8 +77,51 @@ function scoreColorClass(score: number | null) {
   return "text-error";
 }
 
+// Real ECQS score history, oldest first, for the trend chart below - one
+// point per completed+scored repo analysis, across all of the user's
+// projects (not per-project, since the dashboard is a cross-project view).
+const scoreHistory = computed(() =>
+  rows.value
+    .filter((r): r is HistoryRow & { score: number } => r.score !== null)
+    .map((r) => ({ date: r.date, score: r.score }))
+    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+);
+
+const CHART_WIDTH = 400;
+const CHART_HEIGHT = 150;
+const CHART_TOP = 10;
+const CHART_BOTTOM = 130;
+
+const scoreTrendPoints = computed(() => {
+  const history = scoreHistory.value;
+  if (history.length === 0) return [];
+  const xStep = history.length > 1 ? CHART_WIDTH / (history.length - 1) : 0;
+  return history.map((point, i) => ({
+    x: history.length > 1 ? i * xStep : CHART_WIDTH / 2,
+    // Score 0-100 maps to the chart's vertical span, inverted (higher score = higher on screen).
+    y: CHART_BOTTOM - (point.score / 100) * (CHART_BOTTOM - CHART_TOP),
+    score: point.score,
+    date: point.date,
+  }));
+});
+
+const scoreTrendLinePath = computed(() => {
+  const points = scoreTrendPoints.value;
+  if (points.length === 0) return "";
+  return points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
+});
+
+const scoreTrendAreaPath = computed(() => {
+  const points = scoreTrendPoints.value;
+  if (points.length === 0) return "";
+  const last = points[points.length - 1]!;
+  return `${scoreTrendLinePath.value} L${last.x},${CHART_HEIGHT} L${points[0]!.x},${CHART_HEIGHT} Z`;
+});
+
 async function loadRepoAnalyses() {
-  projects.value = await request<ProjectDTO[]>("/projects", { query: { ownerId: auth.user?.id } });
+  // The backend now derives the owner from the authenticated request's
+  // token - no query param needed (and one would be ignored if sent).
+  projects.value = await request<ProjectDTO[]>("/projects");
 
   const submissionLists = await Promise.all(
     projects.value.map((p) => request<SubmissionDTO[]>("/submissions", { query: { projectId: p.id } }))
@@ -275,26 +317,36 @@ onMounted(load);
     <div class="flex justify-between items-start mb-4">
       <div>
         <h2 class="font-headline-md text-headline-md mb-1 text-on-surface">Score Trends</h2>
-        <p class="text-label-caps font-label-caps text-on-surface-variant uppercase tracking-widest">Illustrative</p>
+        <p class="text-label-caps font-label-caps text-on-surface-variant uppercase tracking-widest">
+          {{ scoreTrendPoints.length > 0 ? `${scoreTrendPoints.length} scored analyses` : "No data yet" }}
+        </p>
       </div>
     </div>
-    <div class="h-32 w-full relative mb-4">
-      <svg class="w-full h-full overflow-visible" viewBox="0 0 400 150">
+    <div v-if="scoreTrendPoints.length >= 2" class="h-32 w-full relative mb-4">
+      <svg class="w-full h-full overflow-visible" :viewBox="`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`">
         <defs>
           <linearGradient id="chartGradientDark" x1="0" x2="0" y1="0" y2="1">
             <stop offset="0%" stop-color="#c3c0ff" stop-opacity="0.15" />
             <stop offset="100%" stop-color="#c3c0ff" stop-opacity="0" />
           </linearGradient>
         </defs>
-        <line stroke="#464555" stroke-dasharray="2 4" x1="0" x2="400" y1="130" y2="130" />
-        <line stroke="#464555" stroke-dasharray="2 4" x1="0" x2="400" y1="90" y2="90" />
-        <line stroke="#464555" stroke-dasharray="2 4" x1="0" x2="400" y1="50" y2="50" />
-        <line stroke="#464555" stroke-dasharray="2 4" x1="0" x2="400" y1="10" y2="10" />
-        <path d="M0,130 L50,110 L100,120 L150,80 L200,85 L250,60 L300,55 L350,40 L400,30 L400,150 L0,150 Z" fill="url(#chartGradientDark)" />
-        <path d="M0,130 L50,110 L100,120 L150,80 L200,85 L250,60 L300,55 L350,40 L400,30" fill="none" stroke="#c3c0ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" />
+        <line v-for="y in [10, 50, 90, 130]" :key="y" stroke="#464555" stroke-dasharray="2 4" x1="0" :x2="CHART_WIDTH" :y1="y" :y2="y" />
+        <path :d="scoreTrendAreaPath" fill="url(#chartGradientDark)" />
+        <path :d="scoreTrendLinePath" fill="none" stroke="#c3c0ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" />
+        <circle v-for="p in scoreTrendPoints" :key="p.date" :cx="p.x" :cy="p.y" r="3" fill="#c3c0ff">
+          <title>{{ new Date(p.date).toLocaleDateString() }}: {{ p.score.toFixed(1) }}</title>
+        </circle>
       </svg>
     </div>
-    <p class="text-body-sm text-on-surface-variant">Historical score trends require a metrics time-series, not yet tracked per project.</p>
+    <p v-if="scoreTrendPoints.length === 0" class="text-body-sm text-on-surface-variant">
+      No scored analyses yet. Submit and evaluate a repo to start tracking a trend.
+    </p>
+    <p v-else-if="scoreTrendPoints.length === 1" class="text-body-sm text-on-surface-variant">
+      Only one scored analysis so far ({{ scoreTrendPoints[0]!.score.toFixed(1) }}) - a trend needs at least two.
+    </p>
+    <p v-else class="text-body-sm text-on-surface-variant">
+      ECQS score across all completed, evaluated repo analyses - oldest to newest.
+    </p>
   </div>
 
   <footer class="mt-8 w-full py-4 flex justify-between items-center border-t border-outline-variant">

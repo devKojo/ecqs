@@ -113,6 +113,9 @@ const loading = ref(true);
 const notFound = ref(false);
 const contentRef = ref<HTMLElement | null>(null);
 const exportingPdf = ref(false);
+const deleting = ref(false);
+const confirmingDelete = ref(false);
+const deleteError = ref("");
 
 const COMPONENT_ROWS: { key: string; label: string }[] = [
   { key: "maintainability", label: "Maintainability" },
@@ -165,6 +168,19 @@ async function exportPdf() {
     exportingPdf.value = false;
   }
 }
+
+async function deleteRun() {
+  if (!run.value) return;
+  deleting.value = true;
+  deleteError.value = "";
+  try {
+    await request(`/workspace-history/${run.value.id}`, { method: "DELETE" });
+    await navigateTo("/workspace/history");
+  } catch (err) {
+    deleteError.value = err instanceof Error ? err.message : "Failed to delete workspace run";
+    deleting.value = false;
+  }
+}
 </script>
 
 <template>
@@ -174,16 +190,39 @@ async function exportPdf() {
         <span class="material-symbols-outlined text-[16px]">arrow_back</span>
         Back to History
       </NuxtLink>
-      <button
-        v-if="run"
-        :disabled="exportingPdf"
-        class="px-3 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center gap-1.5 text-body-sm font-medium disabled:opacity-60"
-        @click="exportPdf"
-      >
-        <span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>
-        {{ exportingPdf ? "Exporting…" : "Export PDF" }}
-      </button>
+      <div v-if="run" class="flex items-center gap-2">
+        <button
+          :disabled="exportingPdf"
+          class="px-3 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center gap-1.5 text-body-sm font-medium disabled:opacity-60"
+          @click="exportPdf"
+        >
+          <span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>
+          {{ exportingPdf ? "Exporting…" : "Export PDF" }}
+        </button>
+        <template v-if="confirmingDelete">
+          <span class="text-body-sm text-on-surface-variant">Delete this run?</span>
+          <button
+            :disabled="deleting"
+            class="px-3 py-1.5 rounded border border-error text-error hover:bg-error/10 transition-colors text-body-sm font-medium disabled:opacity-60"
+            @click="deleteRun"
+          >
+            {{ deleting ? "Deleting…" : "Confirm" }}
+          </button>
+          <button class="px-3 py-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors text-body-sm font-medium" @click="confirmingDelete = false">
+            Cancel
+          </button>
+        </template>
+        <button
+          v-else
+          class="px-3 py-1.5 rounded border border-error text-error hover:bg-error/10 transition-colors flex items-center gap-1.5 text-body-sm font-medium"
+          @click="confirmingDelete = true"
+        >
+          <span class="material-symbols-outlined text-[16px]">delete</span>
+          Delete
+        </button>
+      </div>
     </div>
+    <p v-if="deleteError" class="text-body-sm text-error">{{ deleteError }}</p>
 
     <div v-if="loading" class="text-body-sm text-on-surface-variant">Loading…</div>
     <div v-else-if="notFound" class="text-body-sm text-error">Workspace run not found.</div>
