@@ -53,6 +53,18 @@ export interface FetchedSource {
   content: string;
 }
 
+// GitHub/GitLab/Bitbucket all return 404 (never 403) for a private repo an
+// unauthenticated request can't see - the same status a genuinely missing
+// file would get, so a bare "Request failed with status 404" is actively
+// misleading here. This tool only ever fetches anonymously (no PAT/OAuth),
+// so it can never distinguish the two cases either - the best it can do is
+// name the likely cause on a known git host.
+const KNOWN_GIT_HOSTS = [/(^|\.)github\.com$/, /(^|\.)raw\.githubusercontent\.com$/, /(^|\.)gitlab\.com$/, /(^|\.)bitbucket\.org$/];
+
+function isKnownGitHost(hostname: string): boolean {
+  return KNOWN_GIT_HOSTS.some((pattern) => pattern.test(hostname));
+}
+
 /**
  * Fetches a raw source file from a user-supplied URL, guarding against SSRF:
  * only http(s), and only hostnames that don't resolve to a private/loopback/
@@ -79,6 +91,11 @@ export async function fetchRawSource(rawUrl: string): Promise<FetchedSource> {
   try {
     const response = await fetch(url, { signal: controller.signal, redirect: "follow" });
     if (!response.ok) {
+      if (response.status === 404 && isKnownGitHost(url.hostname)) {
+        throw new FetchFailedError(
+          "File not found (404). If this is a private repository, that's expected - GitHub/GitLab/Bitbucket return 404 for both a missing file and a private repo you don't have access to, since this tool fetches anonymously with no login. Paste the code directly or use Upload Files instead."
+        );
+      }
       throw new FetchFailedError(`Request failed with status ${response.status}`);
     }
 
