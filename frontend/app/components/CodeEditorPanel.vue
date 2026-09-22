@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { detectLanguage, highlightCode } from "~/utils/detect-language";
+import { computeConflictLineTypes, type ConflictLineType } from "~/utils/merge-markers";
 
 const props = defineProps<{
   label: string;
@@ -23,6 +24,21 @@ const emit = defineEmits<{
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const preRef = ref<HTMLElement | null>(null);
 const gutterRef = ref<HTMLElement | null>(null);
+const highlightRef = ref<HTMLElement | null>(null);
+
+// Per-line background for an unresolved (or just-resolved, still-visible-
+// until-scrolled-past) merge-conflict block - the same "before"/"after"/
+// marker classification the resolve-in-editor toolbar reads to decide which
+// buttons to show, applied here as a literal line-by-line highlight instead
+// of just plain-highlighted text a reader could easily miss.
+const conflictLineTypes = computed(() => computeConflictLineTypes(props.code));
+
+function conflictLineClass(type: ConflictLineType): string {
+  if (type === "before") return "bg-error/10 border-l-4 border-error/70";
+  if (type === "after") return "bg-tertiary/10 border-l-4 border-tertiary/70";
+  if (type === "marker") return "bg-secondary/15 border-l-4 border-secondary/50";
+  return "";
+}
 
 const detectedLanguage = computed(() => detectLanguage(props.filename, props.code));
 const effectiveLanguage = computed(() => props.manualLanguage ?? detectedLanguage.value);
@@ -47,6 +63,7 @@ function onScroll() {
     preRef.value.scrollLeft = textareaRef.value.scrollLeft;
   }
   if (gutterRef.value) gutterRef.value.scrollTop = textareaRef.value.scrollTop;
+  if (highlightRef.value) highlightRef.value.scrollTop = textareaRef.value.scrollTop;
 }
 </script>
 
@@ -81,6 +98,14 @@ function onScroll() {
         <div v-for="n in lineCount" :key="n">{{ n }}</div>
       </div>
       <div class="relative flex-1 overflow-hidden">
+        <div
+          v-if="conflictLineTypes.some((t) => t !== null)"
+          ref="highlightRef"
+          aria-hidden="true"
+          class="absolute inset-0 overflow-hidden pointer-events-none pt-4"
+        >
+          <div v-for="(type, n) in conflictLineTypes" :key="n" class="leading-[1.5] text-code-md font-code-md" :class="conflictLineClass(type)">&nbsp;</div>
+        </div>
         <!-- eslint-disable-next-line vue/no-v-html -- hljs.highlight() HTML-escapes the source text before wrapping it in span tags, so pasted code can't inject markup here -->
         <pre
           ref="preRef"

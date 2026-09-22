@@ -315,6 +315,7 @@ const compareSectionRef = ref<HTMLElement | null>(null);
 const exportingComparePdf = ref(false);
 const refactorSectionRef = ref<HTMLElement | null>(null);
 const exportingRefactorPdf = ref(false);
+const refactorFullscreen = ref(false);
 
 async function exportComparePdf() {
   const el = compareSectionRef.value;
@@ -342,6 +343,43 @@ async function exportComparePdf() {
 // shows up where there's actually something to resolve.
 const editorHasConflict = computed(() => ({ A: hasConflictMarkers(sourceA.code), B: hasConflictMarkers(sourceB.code) }));
 
+// Undo/redo for the resolve-in-editor workflow specifically (inserting a
+// conflict block, then accepting/keeping a side) - these are programmatic
+// code.value swaps, not real keystrokes, so the textarea's own native
+// browser undo never sees them and can't undo them. A snapshot is pushed
+// immediately before each such mutation; undoing pops it back and files the
+// pre-undo code away in `future` so redo can restore it.
+interface EditHistoryState { past: string[]; future: string[] }
+const editHistory = reactive<{ A: EditHistoryState; B: EditHistoryState }>({
+  A: { past: [], future: [] },
+  B: { past: [], future: [] },
+});
+const canUndo = computed(() => ({ A: editHistory.A.past.length > 0, B: editHistory.B.past.length > 0 }));
+const canRedo = computed(() => ({ A: editHistory.A.future.length > 0, B: editHistory.B.future.length > 0 }));
+
+function recordHistory(side: "A" | "B", previousCode: string) {
+  editHistory[side].past.push(previousCode);
+  editHistory[side].future = [];
+}
+
+function undoEdit(side: "A" | "B") {
+  const hist = editHistory[side];
+  const previous = hist.past.pop();
+  if (previous === undefined) return;
+  const target = side === "A" ? sourceA : sourceB;
+  hist.future.push(target.code);
+  target.code = previous;
+}
+
+function redoEdit(side: "A" | "B") {
+  const hist = editHistory[side];
+  const next = hist.future.pop();
+  if (next === undefined) return;
+  const target = side === "A" ? sourceA : sourceB;
+  hist.past.push(target.code);
+  target.code = next;
+}
+
 // Inserts the refactor suggestion into the target side's editor as a git-
 // style merge conflict, in place of the exact `before` snippet - the user
 // then resolves it with Accept Refactor / Keep Original, same vocabulary
@@ -358,11 +396,13 @@ function applyRefactorToEditor() {
     return;
   }
   actionError.value = "";
+  recordHistory(side, target.code);
   target.code = merged;
 }
 
 function resolveEditorConflict(side: "A" | "B", accept: "original" | "refactored") {
   const target = side === "A" ? sourceA : sourceB;
+  recordHistory(side, target.code);
   target.code = resolveConflictMarkers(target.code, accept);
 }
 
@@ -653,15 +693,23 @@ async function runCompare() {
 
     <section class="flex gap-4 flex-1">
       <div class="flex-1 flex flex-col gap-2 min-w-0">
-        <div v-if="editorHasConflict.A" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-container border border-outline-variant text-body-sm">
+        <div v-if="editorHasConflict.A || canUndo.A || canRedo.A" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-container border border-outline-variant text-body-sm">
           <span class="material-symbols-outlined text-[16px] text-secondary">merge</span>
-          <span class="text-on-surface-variant">Unresolved refactor suggestion in Source A</span>
-          <button class="ml-auto px-2.5 py-1 rounded bg-primary text-on-primary text-label-caps font-label-caps hover:bg-primary-container transition-colors" @click="resolveEditorConflict('A', 'refactored')">
-            Accept Refactor
-          </button>
-          <button class="px-2.5 py-1 rounded border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors text-label-caps font-label-caps" @click="resolveEditorConflict('A', 'original')">
-            Keep Original
-          </button>
+          <span class="text-on-surface-variant">{{ editorHasConflict.A ? "Unresolved refactor suggestion in Source A" : "Refactor resolved in Source A" }}</span>
+          <div class="ml-auto flex items-center gap-1.5">
+            <button title="Undo" :disabled="!canUndo.A" class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center" @click="undoEdit('A')">
+              <span class="material-symbols-outlined text-[16px]">undo</span>
+            </button>
+            <button title="Redo" :disabled="!canRedo.A" class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center" @click="redoEdit('A')">
+              <span class="material-symbols-outlined text-[16px]">redo</span>
+            </button>
+            <button v-if="editorHasConflict.A" class="px-2.5 py-1 rounded bg-primary text-on-primary text-label-caps font-label-caps hover:bg-primary-container transition-colors" @click="resolveEditorConflict('A', 'refactored')">
+              Accept Refactor
+            </button>
+            <button v-if="editorHasConflict.A" class="px-2.5 py-1 rounded border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors text-label-caps font-label-caps" @click="resolveEditorConflict('A', 'original')">
+              Keep Original
+            </button>
+          </div>
         </div>
         <CodeEditorPanel
           label="Source A"
@@ -676,15 +724,23 @@ async function runCompare() {
         />
       </div>
       <div class="flex-1 flex flex-col gap-2 min-w-0">
-        <div v-if="editorHasConflict.B" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-container border border-outline-variant text-body-sm">
+        <div v-if="editorHasConflict.B || canUndo.B || canRedo.B" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-container border border-outline-variant text-body-sm">
           <span class="material-symbols-outlined text-[16px] text-secondary">merge</span>
-          <span class="text-on-surface-variant">Unresolved refactor suggestion in Source B</span>
-          <button class="ml-auto px-2.5 py-1 rounded bg-primary text-on-primary text-label-caps font-label-caps hover:bg-primary-container transition-colors" @click="resolveEditorConflict('B', 'refactored')">
-            Accept Refactor
-          </button>
-          <button class="px-2.5 py-1 rounded border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors text-label-caps font-label-caps" @click="resolveEditorConflict('B', 'original')">
-            Keep Original
-          </button>
+          <span class="text-on-surface-variant">{{ editorHasConflict.B ? "Unresolved refactor suggestion in Source B" : "Refactor resolved in Source B" }}</span>
+          <div class="ml-auto flex items-center gap-1.5">
+            <button title="Undo" :disabled="!canUndo.B" class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center" @click="undoEdit('B')">
+              <span class="material-symbols-outlined text-[16px]">undo</span>
+            </button>
+            <button title="Redo" :disabled="!canRedo.B" class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center" @click="redoEdit('B')">
+              <span class="material-symbols-outlined text-[16px]">redo</span>
+            </button>
+            <button v-if="editorHasConflict.B" class="px-2.5 py-1 rounded bg-primary text-on-primary text-label-caps font-label-caps hover:bg-primary-container transition-colors" @click="resolveEditorConflict('B', 'refactored')">
+              Accept Refactor
+            </button>
+            <button v-if="editorHasConflict.B" class="px-2.5 py-1 rounded border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors text-label-caps font-label-caps" @click="resolveEditorConflict('B', 'original')">
+              Keep Original
+            </button>
+          </div>
         </div>
         <CodeEditorPanel
           label="Source B"
@@ -962,12 +1018,16 @@ async function runCompare() {
           </section>
 
           <section v-if="refactorResult" ref="refactorSectionRef" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
-            <div class="px-4 py-3 border-b border-outline-variant bg-surface-container-highest flex items-start justify-between gap-3">
-              <div>
-                <h3 class="font-headline-md text-headline-md text-on-surface">{{ refactorResult.issue }}</h3>
-                <p class="text-body-sm text-on-surface-variant mt-1">{{ refactorResult.explanation }}</p>
-              </div>
-              <div class="shrink-0 flex items-center gap-2">
+            <div class="px-4 py-3 border-b border-outline-variant bg-surface-container-highest flex flex-col gap-2">
+              <div class="flex items-center justify-end gap-2">
+                <button
+                  class="text-body-sm px-2.5 py-1 rounded border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors flex items-center gap-1"
+                  title="Expand for a full-screen, side-by-side view"
+                  @click="refactorFullscreen = true"
+                >
+                  <span class="material-symbols-outlined text-[16px]">open_in_full</span>
+                  Expand
+                </button>
                 <button
                   class="text-body-sm px-2.5 py-1 rounded border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors flex items-center gap-1"
                   title="Insert this suggestion into Source's editor as a merge conflict to review and accept/reject"
@@ -985,18 +1045,56 @@ async function runCompare() {
                   {{ exportingRefactorPdf ? "Exporting…" : "Export PDF" }}
                 </button>
               </div>
+              <div>
+                <h3 class="font-headline-md text-headline-md text-on-surface">{{ refactorResult.issue }}</h3>
+                <p class="text-body-sm text-on-surface-variant mt-1">{{ refactorResult.explanation }}</p>
+              </div>
             </div>
             <div class="flex flex-col divide-y divide-outline-variant">
-              <div class="p-3">
+              <div class="p-3 min-w-0">
                 <span class="text-label-caps font-label-caps text-error uppercase tracking-wider">Before</span>
-                <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-x-auto">{{ refactorResult.before }}</pre>
+                <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 max-h-72 overflow-auto">{{ refactorResult.before }}</pre>
               </div>
-              <div class="p-3">
+              <div class="p-3 min-w-0">
                 <span class="text-label-caps font-label-caps text-primary uppercase tracking-wider">After</span>
-                <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-x-auto">{{ refactorResult.after }}</pre>
+                <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 max-h-72 overflow-auto">{{ refactorResult.after }}</pre>
               </div>
             </div>
           </section>
+        </div>
+      </div>
+    </Teleport>
+
+    <Teleport to="body">
+      <div
+        v-if="refactorFullscreen && refactorResult"
+        class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-6"
+        @click.self="refactorFullscreen = false"
+      >
+        <div class="bg-surface-container-lowest rounded-lg shadow-2xl w-full max-w-6xl max-h-[90vh] flex flex-col overflow-hidden">
+          <div class="px-4 py-3 border-b border-outline-variant bg-surface-container-highest flex items-start justify-between gap-3 shrink-0">
+            <div>
+              <h3 class="font-headline-md text-headline-md text-on-surface">{{ refactorResult.issue }}</h3>
+              <p class="text-body-sm text-on-surface-variant mt-1">{{ refactorResult.explanation }}</p>
+            </div>
+            <button
+              class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center shrink-0"
+              title="Close"
+              @click="refactorFullscreen = false"
+            >
+              <span class="material-symbols-outlined text-[18px]">close</span>
+            </button>
+          </div>
+          <div class="flex-1 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="min-w-0">
+              <span class="text-label-caps font-label-caps text-error uppercase tracking-wider">Before</span>
+              <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-auto max-h-[75vh]">{{ refactorResult.before }}</pre>
+            </div>
+            <div class="min-w-0">
+              <span class="text-label-caps font-label-caps text-primary uppercase tracking-wider">After</span>
+              <pre class="mt-2 font-code-sm text-code-sm text-on-surface-variant bg-surface-container-low rounded p-3 overflow-auto max-h-[75vh]">{{ refactorResult.after }}</pre>
+            </div>
+          </div>
         </div>
       </div>
     </Teleport>

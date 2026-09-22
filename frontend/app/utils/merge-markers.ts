@@ -36,3 +36,34 @@ export function resolveConflictMarkers(code: string, accept: "original" | "refac
     accept === "original" ? originalText : refactoredText
   );
 }
+
+export type ConflictLineType = "marker" | "before" | "after" | null;
+
+// Per-line classification of an editor's current code, so the editor can
+// paint a distinct background behind the original ("before") lines, the
+// suggested ("after") lines, and the marker lines themselves - the same
+// line-by-line indexing the line-number gutter already uses, so the two
+// stay pixel-aligned for free.
+export function computeConflictLineTypes(code: string): ConflictLineType[] {
+  const lines = code.split("\n");
+  const types: ConflictLineType[] = new Array(lines.length).fill(null);
+  let state: "none" | "before" | "after" = "none";
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line === CONFLICT_START) {
+      types[i] = "marker";
+      state = "before";
+    } else if (line === CONFLICT_SEP) {
+      types[i] = "marker";
+      state = "after";
+    } else if (line === CONFLICT_END) {
+      types[i] = "marker";
+      state = "none";
+    } else if (state !== "none") {
+      types[i] = state;
+    }
+  }
+
+  return types;
+}
