@@ -14,11 +14,22 @@ FROM node:20-slim
 # build and cold `docker pull`.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates python3 python3-pip \
-        default-jdk maven golang-go build-essential wget \
+        default-jdk maven build-essential wget \
     && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir --break-system-packages pytest
 RUN npm install -g tsx
+
+# Go toolchain installed from the official upstream tarball rather than the
+# apt `golang-go` package - that package pulls in a golang-*-src Debian
+# source archive that this network's AV-scanning proxy has repeatedly
+# failed to scan ("av_unscannable"), reliably breaking the build partway
+# through a many-minutes-long apt install. A single upstream tarball avoids
+# that dependency entirely and is a much smaller, faster download besides.
+ENV PATH="/usr/local/go/bin:${PATH}"
+RUN wget -q https://go.dev/dl/go1.22.5.linux-amd64.tar.gz -O /tmp/go.tar.gz \
+    && tar -C /usr/local -xzf /tmp/go.tar.gz \
+    && rm /tmp/go.tar.gz
 
 # .NET SDK for the Workspace snippet runner's C# support - installed via
 # Microsoft's official install script (no system package manager entry for

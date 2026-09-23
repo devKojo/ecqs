@@ -12,6 +12,21 @@ const reviewSchema = z.object({
 
 export type CodeReview = z.infer<typeof reviewSchema>;
 
+// Groq's on-demand tier for this model has a very low tokens-per-minute
+// budget (observed failure: an 8000 TPM cap, one request alone measured at
+// 9332 tokens). Nothing upstream bounds a Workspace snippet's size - the
+// paste-code textarea has no length limit, and a fetched source file can be
+// up to 300KB (safe-fetch.ts's MAX_CONTENT_LENGTH) - so two ordinary-sized
+// files sent verbatim can trivially blow the per-minute budget in one
+// request. Truncated rather than rejected outright: a comparison/refactor
+// on the first N characters of an oversized file is still useful, and this
+// API fails a too-large request completely with no partial response.
+const MAX_AI_SNIPPET_CHARS = 6_000;
+
+function truncateForAi(code: string): string {
+  return code.length > MAX_AI_SNIPPET_CHARS ? `${code.slice(0, MAX_AI_SNIPPET_CHARS)}\n...[truncated]` : code;
+}
+
 let client: ChatGroq | null = null;
 
 function getClient(): ChatGroq {
@@ -76,7 +91,7 @@ export async function refactorSnippet(code: string, language: string, filename: 
     { role: "system", content: SNIPPET_REFACTOR_SYSTEM_PROMPT },
     {
       role: "user",
-      content: `File: ${filename}\nLanguage: ${language}\n\n${code}`,
+      content: `File: ${filename}\nLanguage: ${language}\n\n${truncateForAi(code)}`,
     },
   ]);
 }
@@ -108,7 +123,7 @@ export async function compareSnippets(sourceA: ComparisonSource, sourceB: Compar
     { role: "system", content: COMPARISON_SYSTEM_PROMPT },
     {
       role: "user",
-      content: `Source A (${sourceA.filename}, ${sourceA.language}):\n${sourceA.code}\n\nSource B (${sourceB.filename}, ${sourceB.language}):\n${sourceB.code}`,
+      content: `Source A (${sourceA.filename}, ${sourceA.language}):\n${truncateForAi(sourceA.code)}\n\nSource B (${sourceB.filename}, ${sourceB.language}):\n${truncateForAi(sourceB.code)}`,
     },
   ]);
 }

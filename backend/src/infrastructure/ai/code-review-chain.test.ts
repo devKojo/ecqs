@@ -53,3 +53,47 @@ describe("reviewCodeWithArchitecture", () => {
     expect(messages[1].content).toContain("https://github.com/example/repo");
   });
 });
+
+describe("compareSnippets / refactorSnippet size cap", () => {
+  const originalEnv = { ...process.env };
+
+  beforeEach(() => {
+    vi.resetModules();
+    invokeMock.mockReset();
+    withStructuredOutputMock.mockClear();
+    process.env.LLM_API_KEY = "test-key";
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+  });
+
+  it("truncates an oversized source before sending it to the model", async () => {
+    invokeMock.mockResolvedValue({ winner: "tie", summary: "tie", differences: [] });
+    const { compareSnippets } = await import("./code-review-chain");
+
+    const hugeCode = "x".repeat(20_000);
+    await compareSnippets(
+      { filename: "a.js", language: "javascript", code: hugeCode },
+      { filename: "b.js", language: "javascript", code: "short" }
+    );
+
+    const [messages] = invokeMock.mock.calls[0];
+    const content = messages[1].content as string;
+    expect(content.length).toBeLessThan(hugeCode.length);
+    expect(content).toContain("...[truncated]");
+    expect(content).toContain("short");
+  });
+
+  it("leaves an ordinary-sized source untouched", async () => {
+    invokeMock.mockResolvedValue({ issue: "x", explanation: "y", before: "a", after: "b" });
+    const { refactorSnippet } = await import("./code-review-chain");
+
+    const code = "const x = 1;";
+    await refactorSnippet(code, "javascript", "a.js");
+
+    const [messages] = invokeMock.mock.calls[0];
+    expect(messages[1].content).not.toContain("...[truncated]");
+    expect(messages[1].content).toContain(code);
+  });
+});

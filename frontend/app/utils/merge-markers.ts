@@ -11,17 +11,64 @@ const CONFLICT_BLOCK_PATTERN = new RegExp(
   "g"
 );
 
-// Inserts one conflict block in place of the first exact occurrence of
-// `before` within `source`. Returns null if `before` can't be found
-// verbatim - e.g. the editor's content has changed since the refactor
-// suggestion was generated - so the caller can surface that explicitly
-// instead of silently inserting markers in the wrong place.
-export function insertConflictMarkers(source: string, before: string, after: string): string | null {
-  const index = source.indexOf(before);
-  if (index === -1) return null;
+// Finds `before` within `source`, tolerating indentation differences: an
+// exact substring match is tried first, but an AI-returned snippet is very
+// often dedented (or reindented) relative to the real source it came from -
+// e.g. pasted back at column 0 instead of nested three levels deep inside a
+// function - which an exact match would reject outright even though the
+// code is unambiguously the same. The fallback matches line-by-line with
+// each line's leading/trailing whitespace ignored, then returns the ACTUAL
+// matched lines from `source` (with their real indentation intact) rather
+// than `before` itself, so the conflict block's "ORIGINAL" side always shows
+// the user's real code, never the AI's reformatted copy of it.
+function locateSnippet(source: string, before: string): { start: number; end: number; matchedText: string } | null {
+  const exactIndex = source.indexOf(before);
+  if (exactIndex !== -1) return { start: exactIndex, end: exactIndex + before.length, matchedText: before };
 
-  const block = `${CONFLICT_START}\n${before}\n${CONFLICT_SEP}\n${after}\n${CONFLICT_END}`;
-  return source.slice(0, index) + block + source.slice(index + before.length);
+  const beforeLines = before.replace(/\n$/, "").split("\n");
+  const normalizedBefore = beforeLines.map((line) => line.trim());
+  if (normalizedBefore.every((line) => line === "")) return null;
+
+  const sourceLines = source.split("\n");
+  const lineStartOffsets: number[] = [];
+  let offset = 0;
+  for (const line of sourceLines) {
+    lineStartOffsets.push(offset);
+    offset += line.length + 1; // +1 for the newline consumed by split("\n")
+  }
+
+  for (let i = 0; i + normalizedBefore.length <= sourceLines.length; i++) {
+    let matches = true;
+    for (let j = 0; j < normalizedBefore.length; j++) {
+      if (sourceLines[i + j]!.trim() !== normalizedBefore[j]) {
+        matches = false;
+        break;
+      }
+    }
+    if (!matches) continue;
+
+    const lastLineIndex = i + normalizedBefore.length - 1;
+    const start = lineStartOffsets[i]!;
+    const end = lineStartOffsets[lastLineIndex]! + sourceLines[lastLineIndex]!.length;
+    return { start, end, matchedText: source.slice(start, end) };
+  }
+
+  return null;
+}
+
+// Inserts one conflict block in place of the first occurrence of `before`
+// within `source` (see locateSnippet for the whitespace-tolerant matching
+// rules). Returns null if `before` can't be located at all - e.g. the
+// editor's content has genuinely changed since the refactor suggestion was
+// generated - so the caller can surface that explicitly instead of silently
+// inserting markers in the wrong place.
+export function insertConflictMarkers(source: string, before: string, after: string): string | null {
+  const located = locateSnippet(source, before);
+  if (!located) return null;
+
+  const { start, end, matchedText } = located;
+  const block = `${CONFLICT_START}\n${matchedText}\n${CONFLICT_SEP}\n${after}\n${CONFLICT_END}`;
+  return source.slice(0, start) + block + source.slice(end);
 }
 
 export function hasConflictMarkers(code: string): boolean {
