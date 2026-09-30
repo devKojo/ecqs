@@ -35,6 +35,13 @@ export const useFeatureFlagsStore = defineStore("feature-flags", {
         this.loaded = true;
       }
     },
+    // Applies a change made in another tab (the storage event only fires in
+    // other tabs, so this never echoes our own write back). A null key means
+    // storage was cleared entirely, which resets to the default (enabled).
+    syncFromStorageEvent(e: StorageEvent) {
+      if (e.key !== null && e.key !== USER_PREF_KEY) return;
+      this.userRepoAnalysisEnabled = e.key === null ? true : e.newValue !== "false";
+    },
     setUserRepoAnalysisEnabled(enabled: boolean) {
       this.userRepoAnalysisEnabled = enabled;
       try {

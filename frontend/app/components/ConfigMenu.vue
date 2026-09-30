@@ -6,8 +6,29 @@ const root = ref<HTMLElement | null>(null);
 function onDocumentClick(e: MouseEvent) {
   if (open.value && root.value && !root.value.contains(e.target as Node)) open.value = false;
 }
-onMounted(() => document.addEventListener("click", onDocumentClick));
-onBeforeUnmount(() => document.removeEventListener("click", onDocumentClick));
+const trigger = ref<HTMLButtonElement | null>(null);
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === "Escape" && open.value) {
+    open.value = false;
+    trigger.value?.focus();
+  }
+}
+
+function onStorage(e: StorageEvent) {
+  featureFlags.syncFromStorageEvent(e);
+}
+
+onMounted(() => {
+  document.addEventListener("click", onDocumentClick);
+  document.addEventListener("keydown", onKeydown);
+  window.addEventListener("storage", onStorage);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("click", onDocumentClick);
+  document.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("storage", onStorage);
+});
 
 const locked = computed(() => !featureFlags.serverRepoAnalysisEnabled);
 const checked = computed(() => featureFlags.repoAnalysisEnabled);
@@ -17,16 +38,23 @@ const route = useRoute();
 function toggle() {
   if (locked.value) return;
   featureFlags.setUserRepoAnalysisEnabled(!featureFlags.userRepoAnalysisEnabled);
-  // Same redirect the route middleware applies on direct navigation.
-  if (!featureFlags.repoAnalysisEnabled && /^\/(projects|submissions)(\/|$)/.test(route.path)) {
-    navigateTo("/dashboard");
-  }
 }
+
+// Watching the flag (rather than redirecting in toggle) also covers a change
+// arriving from another tab. Same redirect the route middleware applies on
+// direct navigation.
+watch(
+  () => featureFlags.repoAnalysisEnabled,
+  (enabled) => {
+    if (!enabled && /^\/(projects|submissions)(\/|$)/.test(route.path)) navigateTo("/dashboard");
+  }
+);
 </script>
 
 <template>
   <div ref="root" class="relative">
     <button
+      ref="trigger"
       class="p-2 rounded-full hover:bg-surface-container-highest transition-colors"
       title="Config"
       aria-haspopup="menu"
