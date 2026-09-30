@@ -23,6 +23,7 @@ function logout() {
       </div>
       <div class="flex items-center gap-4">
         <ThemeToggleButton />
+        <ConfigMenu />
         <span class="text-body-sm text-on-surface-variant hidden md:inline">{{ auth.user?.email }}</span>
         <button class="p-2 rounded-full hover:bg-surface-container-highest transition-colors" title="Log out" @click="logout">
           <span class="material-symbols-outlined text-on-surface-variant text-[20px]">logout</span>

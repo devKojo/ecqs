@@ -51,7 +51,7 @@ const workspaceRuns = ref<WorkspaceRunSummaryDTO[]>([]);
 
 const totalAnalyses = computed(() => rows.value.length);
 const totalWorkspaceRuns = computed(() => workspaceRuns.value.length);
-const totalActivity = computed(() => totalAnalyses.value + totalWorkspaceRuns.value);
+const totalActivity = computed(() => (featureFlags.repoAnalysisEnabled ? totalAnalyses.value : 0) + totalWorkspaceRuns.value);
 const completedAnalyses = computed(() => rows.value.filter((r) => r.status === "COMPLETED").length);
 const avgScore = computed(() => {
   const scored = rows.value.filter((r): r is HistoryRow & { score: number } => r.score !== null);
@@ -169,6 +169,14 @@ async function load() {
 }
 
 onMounted(load);
+
+// Toggled on from the Config menu after the initial load skipped it.
+watch(
+  () => featureFlags.repoAnalysisEnabled,
+  (enabled) => {
+    if (enabled && featureFlags.loaded && !loading.value) loadRepoAnalyses();
+  }
+);
 </script>
 
 <template>
@@ -180,7 +188,10 @@ onMounted(load);
     </div>
   </div>
 
-  <div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-md mb-lg">
+  <div
+    class="grid grid-cols-1 gap-md mb-lg"
+    :class="featureFlags.repoAnalysisEnabled ? 'md:grid-cols-3 lg:grid-cols-6' : 'md:grid-cols-2'"
+  >
     <div class="bg-surface-container border border-outline-variant p-md rounded hover:border-outline transition-colors">
       <div class="flex justify-between items-start mb-sm">
         <h3 class="text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider">Total Activity</h3>
@@ -225,7 +236,7 @@ onMounted(load);
     </div>
   </div>
 
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-md mb-lg">
+  <div class="grid grid-cols-1 gap-md mb-lg" :class="featureFlags.repoAnalysisEnabled ? 'lg:grid-cols-2' : ''">
     <div v-if="featureFlags.repoAnalysisEnabled" class="bg-surface-container border border-outline-variant rounded flex flex-col">
       <div class="px-md py-sm border-b border-outline-variant flex justify-between items-center bg-surface-container-highest rounded-t">
         <h2 class="font-headline-md text-headline-md text-on-surface">Repo Analyses</h2>
@@ -266,9 +277,6 @@ onMounted(load);
           </tbody>
         </table>
       </div>
-    </div>
-    <div v-else class="bg-surface-container border border-outline-variant rounded p-md flex items-center justify-center text-center">
-      <p class="text-body-sm text-on-surface-variant">Repo Analysis is currently unavailable.</p>
     </div>
 
     <div class="bg-surface-container border border-outline-variant rounded flex flex-col">
