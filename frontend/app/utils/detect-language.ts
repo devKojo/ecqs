@@ -118,10 +118,19 @@ const CSHARP_MARKER = /\bConsole\s*\.\s*(Write|WriteLine)\s*\(|^\s*using\s+Syste
 // real C++ file isn't misdetected via an overly broad C# marker.
 const CPP_MARKER = /\bstd\s*::|\btemplate\s*</m;
 
+// Short JavaScript snippets are routinely misread by hljs.highlightAuto (a bare
+// `function add(a, b) { return a + b; }` comes back as CSS, whose brace-and-colon
+// shape it resembles). These are idioms that only JavaScript/TypeScript use, so
+// they're checked first. A <?php tag means PHP, whose `function` keyword looks the same.
+const JS_MARKER =
+  /\bfunction\s*\w*\s*\(|=>\s*[{(\w]|\b(?:const|let)\s+[\w{[]+\s*=|\bconsole\.\w+\s*\(|\brequire\(\s*['"]|^\s*import\s[^\n]*\sfrom\s['"]|\bmodule\.exports\b|\bexport\s+(?:default|const|function|class)\b/m;
+const TS_MARKER = /:\s*(?:string|number|boolean|void|any|unknown|never)\b|\binterface\s+\w+\s*\{|\bas\s+const\b|\btype\s+\w+\s*=\s*[\w{|(]/m;
+
 function sniffConfusableLanguage(code: string): string | null {
   if (JAVA_MARKER.test(code)) return "java";
   if (CSHARP_MARKER.test(code)) return "csharp";
   if (CPP_MARKER.test(code)) return "cpp";
+  if (!code.includes("<?php") && JS_MARKER.test(code)) return TS_MARKER.test(code) ? "typescript" : "javascript";
   return null;
 }
 

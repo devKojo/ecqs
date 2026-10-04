@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import JSZip from "jszip";
+import type { UploadProgress } from "~/composables/useSourceUpload";
 import { insertConflictMarkers, hasConflictMarkers, resolveConflictMarkers } from "~/utils/merge-markers";
 import type { CompareResult, DynamicResult, RefactorResult, StaticResult, SupportedLanguagesInfo } from "~/types/workspace";
 import type { InputMode, WorkspaceRunDTO } from "~/stores/workspace";
 import type { SelectOption } from "~/types/ui";
+import type { EditorFinding } from "~/utils/editor/decorations";
 
 definePageMeta({ middleware: "auth", layout: "app" });
 useHead({ title: "Code Comparison Workspace | ECQS" });
@@ -212,6 +213,20 @@ watch(
   }
 );
 
+// Static-analysis results drawn inline in each editor: ESLint findings, OWASP
+// pattern hits and detected secrets all carry a line number.
+function editorFindings(side: "A" | "B"): EditorFinding[] {
+  const result = staticResults[side];
+  if (!result) return [];
+  return [
+    ...result.findings.map((f) => ({ line: f.line, column: f.column, severity: f.severity, message: f.ruleId ? `${f.message} (${f.ruleId})` : f.message, source: "ESLint" })),
+    ...result.security.owaspFindings.map((f) => ({ line: f.line, severity: "warning" as const, message: `${f.owaspCategory} (${f.cweId}): ${f.remediationHint}`, source: "OWASP" })),
+    ...result.security.secrets.map((f) => ({ line: f.line, severity: "error" as const, message: `Possible hard-coded secret: ${f.kind}`, source: "Secrets" })),
+  ];
+}
+const findingsA = computed(() => editorFindings("A"));
+const findingsB = computed(() => editorFindings("B"));
+
 const bothLoaded = computed(() => sourceA.code.trim().length > 0 && sourceB.code.trim().length > 0);
 const anyLoaded = computed(() => sourceA.code.trim().length > 0 || sourceB.code.trim().length > 0);
 
@@ -219,36 +234,77 @@ function setMode(mode: InputMode) {
   inputMode.value = mode;
 }
 
-async function readFileAsText(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsText(file);
-  });
-}
+// File and ZIP uploads go to S3 (see useSourceUpload); the API then reads the
+// stored object back, so what lands in the editors is what S3 actually holds.
+const { uploadAndInspect, readFromUpload } = useSourceUpload();
+const uploadProgress = reactive<{ A: UploadProgress | null; B: UploadProgress | null; zip: UploadProgress | null }>({ A: null, B: null, zip: null });
+const uploadError = reactive({ A: "", B: "", zip: "" });
 
-async function onUploadFile(side: "A" | "B", event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0];
-  if (!file) return;
-  replaceSource(side, file.name, await readFileAsText(file));
-}
+const baseName = (path: string) => path.split("/").pop() || path;
 
-async function onUploadZip(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0];
-  if (!file) return;
+async function uploadSourceFile(side: "A" | "B", file: File) {
+  // A ZIP dropped on a file target is still handled as a ZIP.
+  if (file.name.toLowerCase().endsWith(".zip")) return uploadZip(file);
 
-  const zip = await JSZip.loadAsync(file);
-  const entries = Object.values(zip.files).filter((f) => !f.dir);
-  if (entries.length === 0) {
-    actionError.value = "ZIP file contains no files.";
-    return;
+  uploadError[side] = "";
+  try {
+    const { result } = await uploadAndInspect(file, (p) => (uploadProgress[side] = p));
+    const loaded = result.files[0];
+    if (loaded?.content === undefined) throw new Error("The uploaded file couldn't be read");
+    replaceSource(side, baseName(loaded.path), loaded.content);
+    toast.push(`Loaded ${file.name} into Source ${side}`, { tone: "success", duration: 3000 });
+  } catch (err) {
+    uploadError[side] = err instanceof Error ? err.message : "Upload failed";
+  } finally {
+    uploadProgress[side] = null;
   }
+}
 
-  const [first, second] = entries;
-  if (first) replaceSource("A", first.name.split("/").pop() || first.name, await first.async("text"));
-  if (second) replaceSource("B", second.name.split("/").pop() || second.name, await second.async("text"));
-  actionError.value = entries.length > 2 ? "ZIP had more than 2 files — only the first two were used." : "";
+// ZIP archives with up to two source files load straight into A and B; with more,
+// the user picks which files to open.
+const zipPicker = reactive({ open: false, loading: false, key: "", name: "", files: [] as { path: string; size: number }[], skipped: [] as { path: string; reason: string }[], truncated: false });
+
+async function loadZipChoice(key: string, choice: { A: string | null; B: string | null }) {
+  const paths = [choice.A, choice.B].filter((p): p is string => p !== null);
+  const files = await readFromUpload(key, paths);
+  const byPath = new Map(files.map((f) => [f.path, f.content]));
+  if (choice.A) replaceSource("A", baseName(choice.A), byPath.get(choice.A) ?? "");
+  if (choice.B) replaceSource("B", baseName(choice.B), byPath.get(choice.B) ?? "");
+}
+
+async function uploadZip(file: File) {
+  uploadError.zip = "";
+  try {
+    const { key, result } = await uploadAndInspect(file, (p) => (uploadProgress.zip = p));
+    if (result.files.length === 0) {
+      throw new Error(result.skipped.length ? `No supported source files in the ZIP (${result.skipped.length} skipped).` : "The ZIP contains no files.");
+    }
+
+    if (result.files.length <= 2) {
+      await loadZipChoice(key, { A: result.files[0]?.path ?? null, B: result.files[1]?.path ?? null });
+      toast.push(`Loaded ${result.files.length} file${result.files.length === 1 ? "" : "s"} from ${file.name}`, { tone: "success", duration: 3000 });
+    } else {
+      Object.assign(zipPicker, { key, name: file.name, files: result.files, skipped: result.skipped, truncated: result.truncated, open: true });
+    }
+  } catch (err) {
+    uploadError.zip = err instanceof Error ? err.message : "Upload failed";
+  } finally {
+    uploadProgress.zip = null;
+  }
+}
+
+async function confirmZipChoice(choice: { A: string | null; B: string | null }) {
+  zipPicker.loading = true;
+  try {
+    await loadZipChoice(zipPicker.key, choice);
+    zipPicker.open = false;
+    toast.push(`Loaded files from ${zipPicker.name}`, { tone: "success", duration: 3000 });
+  } catch (err) {
+    uploadError.zip = err instanceof Error ? err.message : "Couldn't read the selected files";
+    zipPicker.open = false;
+  } finally {
+    zipPicker.loading = false;
+  }
 }
 
 async function fetchFromUrl(side: "A" | "B") {
@@ -754,21 +810,31 @@ async function runCompare() {
     </section>
 
     <section v-if="inputMode === 'file'" class="flex gap-4">
-      <label class="flex-1 border border-dashed border-outline-variant rounded-lg p-3 text-body-sm text-on-surface-variant text-center cursor-pointer hover:bg-surface-container-high transition-colors">
-        Upload file for Source A
-        <input type="file" class="hidden" @change="onUploadFile('A', $event)">
-      </label>
-      <label class="flex-1 border border-dashed border-outline-variant rounded-lg p-3 text-body-sm text-on-surface-variant text-center cursor-pointer hover:bg-surface-container-high transition-colors">
-        Upload file for Source B
-        <input type="file" class="hidden" @change="onUploadFile('B', $event)">
-      </label>
+      <FileDropZone
+        label="Upload or drop a file for Source A"
+        hint="Stored in S3 · up to 200 KB"
+        :progress="uploadProgress.A"
+        :error="uploadError.A"
+        @select="uploadSourceFile('A', $event)"
+      />
+      <FileDropZone
+        label="Upload or drop a file for Source B"
+        hint="Stored in S3 · up to 200 KB"
+        :progress="uploadProgress.B"
+        :error="uploadError.B"
+        @select="uploadSourceFile('B', $event)"
+      />
     </section>
 
     <section v-else-if="inputMode === 'zip'" class="flex gap-4">
-      <label class="flex-1 border border-dashed border-outline-variant rounded-lg p-3 text-body-sm text-on-surface-variant text-center cursor-pointer hover:bg-surface-container-high transition-colors">
-        Upload a ZIP with up to 2 files (first → Source A, second → Source B)
-        <input type="file" accept=".zip" class="hidden" @change="onUploadZip">
-      </label>
+      <FileDropZone
+        label="Upload or drop a ZIP archive"
+        hint="Stored in S3 · up to 10 MB · up to two files load straight into A and B, otherwise you choose"
+        accept=".zip,application/zip"
+        :progress="uploadProgress.zip"
+        :error="uploadError.zip"
+        @select="uploadZip"
+      />
     </section>
 
     <section v-else-if="inputMode === 'url'" class="flex gap-4">
@@ -790,8 +856,8 @@ async function runCompare() {
       <ErrorTerminal v-if="urlError.B" class="flex-1" :message="urlError.B" />
     </section>
 
-    <section class="flex flex-col flex-1">
-     <div ref="editorRow" class="flex flex-1">
+    <section class="flex flex-col">
+     <div ref="editorRow" class="flex items-start">
       <div class="flex flex-col gap-2 min-w-0 shrink-0 grow-0" :style="{ flexBasis: `calc(${splitPercent}% - 8px)` }">
         <div v-if="editorHasConflict.A || canUndo.A || canRedo.A" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-container border border-outline-variant text-body-sm">
           <span class="material-symbols-outlined text-[16px] text-secondary">merge</span>
@@ -818,6 +884,7 @@ async function runCompare() {
           :manual-language="sourceA.manualLanguage"
           :language-options="supportedLanguages?.staticAnalysisLanguages ?? []"
           :height="editorHeight"
+          :findings="findingsA"
           @update:code="sourceA.code = $event"
           @update:filename="sourceA.filename = $event"
           @update:manual-language="sourceA.manualLanguage = $event"
@@ -835,7 +902,7 @@ async function runCompare() {
         :aria-valuemax="SPLIT.max"
         tabindex="0"
         title="Drag to resize · double-click to reset"
-        class="group relative flex w-4 shrink-0 cursor-col-resize touch-none items-center justify-center outline-none"
+        class="group relative flex w-4 shrink-0 cursor-col-resize touch-none items-center justify-center self-stretch outline-none"
         @pointerdown="splitDrag.start"
         @keydown="onSplitKey"
         @dblclick="resetLayout"
@@ -870,6 +937,7 @@ async function runCompare() {
           :manual-language="sourceB.manualLanguage"
           :language-options="supportedLanguages?.staticAnalysisLanguages ?? []"
           :height="editorHeight"
+          :findings="findingsB"
           @update:code="sourceB.code = $event"
           @update:filename="sourceB.filename = $event"
           @update:manual-language="sourceB.manualLanguage = $event"
@@ -1196,6 +1264,16 @@ async function runCompare() {
         max-height-class="max-h-[60vh]"
       />
     </AppModal>
+
+    <ZipPickerModal
+      v-model="zipPicker.open"
+      :file-name="zipPicker.name"
+      :files="zipPicker.files"
+      :skipped="zipPicker.skipped"
+      :truncated="zipPicker.truncated"
+      :loading="zipPicker.loading"
+      @confirm="confirmZipChoice"
+    />
 
     <ConfirmDialog
       v-model="confirmingClear"
