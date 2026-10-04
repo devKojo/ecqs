@@ -83,12 +83,6 @@ interface DynamicRunResult {
   timedOut: boolean;
   supportedLanguages: string[];
 }
-interface RefactorRunResult {
-  issue: string;
-  explanation: string;
-  before: string;
-  after: string;
-}
 interface CompareRunResult {
   winner: "A" | "B" | "tie";
   summary: string;
@@ -134,7 +128,8 @@ function interpretationColor(interpretation: string) {
 
 const staticResult = computed(() => (run.value?.kind === "static" ? (run.value.result as StaticResult) : null));
 const dynamicResult = computed(() => (run.value?.kind === "dynamic" ? (run.value.result as DynamicRunResult) : null));
-const refactorResult = computed(() => (run.value?.kind === "refactor" ? (run.value.result as RefactorRunResult) : null));
+const refactorResult = computed(() => (run.value?.kind === "refactor" ? normalizeRefactor(run.value.result) : null));
+const refactorIndex = ref(0);
 const compareResult = computed(() => (run.value?.kind === "compare" ? (run.value.result as CompareRunResult) : null));
 
 const sectionOpen = reactive({ breakdown: true, methodology: false, summary: true, security: true, eslint: true });
@@ -191,6 +186,13 @@ async function deleteRun() {
         Back to History
       </NuxtLink>
       <div v-if="run" class="flex items-center gap-2">
+        <NuxtLink
+          :to="{ path: '/workspace/compare', query: { run: run.id } }"
+          class="px-3 py-1.5 rounded border border-primary text-primary hover:bg-primary/10 transition-colors flex items-center gap-1.5 text-body-sm font-medium"
+        >
+          <span class="material-symbols-outlined text-[16px]">edit_note</span>
+          Open in workspace
+        </NuxtLink>
         <button
           :disabled="exportingPdf"
           class="px-3 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center gap-1.5 text-body-sm font-medium disabled:opacity-60"
@@ -200,7 +202,7 @@ async function deleteRun() {
           {{ exportingPdf ? "Exporting…" : "Export PDF" }}
         </button>
         <template v-if="confirmingDelete">
-          <span class="text-body-sm text-on-surface-variant">Delete this run?</span>
+          <span class="text-body-sm text-on-surface-variant">Move to Recently deleted?</span>
           <button
             :disabled="deleting"
             class="px-3 py-1.5 rounded border border-error text-error hover:bg-error/10 transition-colors text-body-sm font-medium disabled:opacity-60"
@@ -261,14 +263,7 @@ async function deleteRun() {
       </div>
 
       <div v-else-if="refactorResult" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
-        <div class="px-6 py-4 border-b border-outline-variant bg-surface-container-highest">
-          <h3 class="font-headline-md text-headline-md text-on-surface">{{ refactorResult.issue }}</h3>
-          <p class="text-body-sm text-on-surface-variant mt-1">{{ refactorResult.explanation }}</p>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 p-4">
-          <CodeTerminal :code="refactorResult.before" label="Before" label-class="text-error" />
-          <CodeTerminal :code="refactorResult.after" label="After" label-class="text-primary" />
-        </div>
+        <RefactorSlider v-model:index="refactorIndex" :suggestions="refactorResult.suggestions" layout="split" />
       </div>
 
       <div v-else-if="compareResult" class="bg-surface-container border border-outline-variant rounded-lg p-6">

@@ -1,7 +1,7 @@
 import { fetchRawSource, type FetchedSource } from "@infra/net/safe-fetch";
 import { runStaticAnalysis, type StaticAnalysisResult } from "@infra/static-analysis/eslint-analyzer";
 import { isSnippetLanguageSupported, runSnippet, supportedSnippetLanguages } from "@infra/sandbox/docker-sandbox";
-import { compareSnippets, refactorSnippet, type SnippetComparison, type SnippetRefactorSuggestion } from "@infra/ai/code-review-chain";
+import { compareSnippets, refactorSnippet, type SnippetComparison, type SnippetRefactorResult } from "@infra/ai/code-review-chain";
 import { scanOwaspPatterns, type OwaspFinding } from "@infra/security/owasp-patterns";
 import {
   checkDependencies,
@@ -20,6 +20,8 @@ import type { SampledFile } from "@infra/signals/sample-parser";
 import type { StaticFinding } from "@infra/static-analysis/eslint-analyzer";
 import { computeComponentScores, computeEcqs, type RawMetric } from "@modules/scoring/scoring.service";
 import { normaliseMetric } from "@modules/scoring/signal-category-map";
+import { resolveWeights, WeightProfileNotFoundError } from "@modules/weight-profiles/weight-profiles.service";
+import type { WeightMap } from "@modules/weight-profiles/weight-profiles.types";
 import type { CompareSnippetsInput } from "./workspace.types";
 
 export async function fetchSource(url: string): Promise<FetchedSource> {
@@ -149,12 +151,26 @@ export interface StaticAnalysisWithSignalsResult extends StaticAnalysisResult {
 }
 
 // The official ECQS weights (spec §10.2) — mirrors the seeded "Balanced
-// Default" profile in weight-profiles.service.ts. Duplicated as a plain
-// constant (rather than calling resolveWeights()) so scoring a pasted
-// snippet never needs a DB round-trip.
-const BALANCED_DEFAULT_WEIGHTS = { ms: 0.25, ais: 0.2, ss: 0.2, ts: 0.15, ds: 0.1, ps: 0.1 };
+// Default" profile in weight-profiles.service.ts. Used as the fallback when a
+// profile can't be resolved (e.g. the DB is briefly unreachable), so scoring
+// a pasted snippet never fails just because of the weight lookup.
+const BALANCED_DEFAULT_WEIGHTS: WeightMap = { ms: 0.25, ais: 0.2, ss: 0.2, ts: 0.15, ds: 0.1, ps: 0.1 };
 
-const COMPONENT_WEIGHT_KEY: Record<string, keyof typeof BALANCED_DEFAULT_WEIGHTS> = {
+// Resolves the weights a workspace run is scored with: the chosen profile, or
+// the one marked default in Weight Profiles when none is chosen. An unknown
+// profile id is surfaced to the caller; any other lookup failure falls back to
+// the balanced defaults.
+export async function resolveWorkspaceWeights(weightProfileId?: string): Promise<WeightMap> {
+  try {
+    return await resolveWeights(weightProfileId);
+  } catch (err) {
+    if (err instanceof WeightProfileNotFoundError && weightProfileId) throw err;
+    console.error("Failed to resolve weight profile, using balanced defaults", err);
+    return BALANCED_DEFAULT_WEIGHTS;
+  }
+}
+
+const COMPONENT_WEIGHT_KEY: Record<string, keyof WeightMap> = {
   maintainability: "ms",
   architecturalIntegrity: "ais",
   security: "ss",
@@ -213,7 +229,8 @@ function buildEcqsReport(
   security: StaticAnalysisWithSignalsResult["security"],
   architecture: { godClassCandidates: number; circularDependencyCount: number },
   severityCounts: { critical: number; high: number; medium: number },
-  totalLoc: number
+  totalLoc: number,
+  profileWeights: WeightMap
 ): EcqsReport {
   const metrics: RawMetric[] = [
     { name: "eslintErrorDensity", value: countDensity(findings, "error", totalLoc) },
@@ -230,11 +247,11 @@ function buildEcqsReport(
   ];
 
   const componentScores = computeComponentScores(metrics);
-  const score = computeEcqs(componentScores, BALANCED_DEFAULT_WEIGHTS);
+  const score = computeEcqs(componentScores, profileWeights);
 
   const breakdown: Record<string, EcqsBreakdownEntry> = {};
   for (const [component, value] of Object.entries(componentScores)) {
-    const weight = BALANCED_DEFAULT_WEIGHTS[COMPONENT_WEIGHT_KEY[component]!];
+    const weight = profileWeights[COMPONENT_WEIGHT_KEY[component]!];
     breakdown[component] = { value, weight, contribution: value * weight, interpretation: interpret(value) };
   }
   for (const metric of metrics) {
@@ -252,7 +269,7 @@ function buildEcqsReport(
     breakdown[name] = { value, weight: 1, contribution: value, interpretation: value === 0 ? "Good" : "Needs Attention" };
   }
 
-  const weights = Object.fromEntries(Object.entries(COMPONENT_WEIGHT_KEY).map(([component, key]) => [component, BALANCED_DEFAULT_WEIGHTS[key]]));
+  const weights = Object.fromEntries(Object.entries(COMPONENT_WEIGHT_KEY).map(([component, key]) => [component, profileWeights[key]]));
 
   return {
     score,
@@ -280,7 +297,12 @@ function buildEcqsReport(
 // pipeline runs (static.worker.ts) - so pasting a manifest into the
 // workspace surfaces known-vulnerable dependencies too, not just OWASP
 // pattern/secret findings.
-export async function analyzeStatic(code: string, language: string, filename?: string): Promise<StaticAnalysisWithSignalsResult> {
+export async function analyzeStatic(
+  code: string,
+  language: string,
+  filename?: string,
+  weights: WeightMap = BALANCED_DEFAULT_WEIGHTS
+): Promise<StaticAnalysisWithSignalsResult> {
   const eslintResult = runStaticAnalysis(code, language);
   const files = [toSampledFile(code, language)];
 
@@ -323,7 +345,8 @@ export async function analyzeStatic(code: string, language: string, filename?: s
       security,
       { godClassCandidates: architecture.godClassCandidates, circularDependencyCount: architecture.circularDependencyCount },
       severityCounts,
-      totalLoc
+      totalLoc,
+      weights
     ),
   };
 }
@@ -353,7 +376,7 @@ export async function analyzeDynamic(code: string, language: string): Promise<Dy
   return { supported: true, ...result, supportedLanguages: supportedSnippetLanguages() };
 }
 
-export async function generateSnippetRefactor(code: string, language: string, filename: string): Promise<SnippetRefactorSuggestion> {
+export async function generateSnippetRefactor(code: string, language: string, filename: string): Promise<SnippetRefactorResult> {
   return refactorSnippet(code, language, filename);
 }
 
@@ -377,11 +400,11 @@ export interface WorkspaceComparisonWithFullStatic extends WorkspaceComparisonRe
   fullStaticResult: { A: StaticAnalysisWithSignalsResult; B: StaticAnalysisWithSignalsResult };
 }
 
-export async function compareSources(input: CompareSnippetsInput): Promise<WorkspaceComparisonWithFullStatic> {
+export async function compareSources(input: CompareSnippetsInput, weights: WeightMap = BALANCED_DEFAULT_WEIGHTS): Promise<WorkspaceComparisonWithFullStatic> {
   const [comparison, staticA, staticB] = await Promise.all([
     compareSnippets(input.sourceA, input.sourceB),
-    analyzeStatic(input.sourceA.code, input.sourceA.language, input.sourceA.filename),
-    analyzeStatic(input.sourceB.code, input.sourceB.language, input.sourceB.filename),
+    analyzeStatic(input.sourceA.code, input.sourceA.language, input.sourceA.filename, weights),
+    analyzeStatic(input.sourceB.code, input.sourceB.language, input.sourceB.filename, weights),
   ]);
 
   return {

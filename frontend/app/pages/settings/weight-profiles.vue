@@ -95,6 +95,16 @@ async function save() {
   }
 }
 
+async function makeDefault(id: string) {
+  error.value = "";
+  try {
+    await request(`/weight-profiles/${id}/default`, { method: "PUT" });
+    await load();
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : "Failed to set the default weight profile";
+  }
+}
+
 async function remove(id: string) {
   error.value = "";
   try {
@@ -114,7 +124,7 @@ onMounted(load);
     <div class="flex items-center justify-between">
       <div>
         <h1 class="font-display-lg text-display-lg text-on-surface mb-2">Weight Profiles</h1>
-        <p class="text-body-sm text-on-surface-variant">Configure the ECQS component weights used when evaluating an analysis.</p>
+        <p class="text-body-sm text-on-surface-variant">Configure the ECQS component weights used when scoring. The default profile applies to new analyses and the workspace unless you pick another.</p>
       </div>
       <button
         class="bg-primary text-on-primary px-4 py-2 rounded-lg text-body-md font-medium hover:bg-primary-container transition-colors flex items-center gap-2"
@@ -172,7 +182,7 @@ onMounted(load);
           <tr class="border-b border-outline-variant bg-surface-container-low">
             <th class="px-md py-2 text-label-caps font-label-caps text-on-surface-variant">Name</th>
             <th class="px-md py-2 text-label-caps font-label-caps text-on-surface-variant">Weights (MS / AIS / SS / TS / DS / PS)</th>
-            <th class="px-md py-2 text-label-caps font-label-caps text-on-surface-variant w-32 text-right">Actions</th>
+            <th class="px-md py-2 text-label-caps font-label-caps text-on-surface-variant w-64 text-right">Actions</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-outline-variant bg-surface">
@@ -189,9 +199,16 @@ onMounted(load);
               {{ Math.round(p.weights.ts * 100) }}% / {{ Math.round(p.weights.ds * 100) }}% / {{ Math.round(p.weights.ps * 100) }}%
             </td>
             <td class="px-md py-3 text-right">
-              <div class="flex gap-3 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
+              <div class="flex gap-3 justify-end">
+                <button v-if="!p.isDefault" class="text-primary hover:text-primary-fixed text-label-caps font-label-caps" @click="makeDefault(p.id)">Set as default</button>
                 <button class="text-primary hover:text-primary-fixed text-label-caps font-label-caps" @click="startEdit(p)">Edit</button>
-                <button class="text-error hover:text-error text-label-caps font-label-caps" @click="remove(p.id)">Delete</button>
+                <button
+                  v-if="!p.isDefault"
+                  class="text-error hover:text-error text-label-caps font-label-caps"
+                  @click="remove(p.id)"
+                >
+                  Delete
+                </button>
               </div>
             </td>
           </tr>

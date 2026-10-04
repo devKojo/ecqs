@@ -63,7 +63,9 @@ async function ensureSeeded(): Promise<void> {
 
 export async function list(): Promise<WeightProfileDTO[]> {
   await ensureSeeded();
-  const rows = await prisma.analysisConfiguration.findMany({ orderBy: { createdAt: "asc" } });
+  // The seed profiles are inserted in one createMany and share a createdAt, so
+  // the id tie-breaker keeps their order stable (e.g. after setting a default).
+  const rows = await prisma.analysisConfiguration.findMany({ orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
   return rows.map(toDto);
 }
 
@@ -109,8 +111,28 @@ export async function update(id: string, input: UpdateWeightProfileInput): Promi
   return toDto(row);
 }
 
+export class DefaultProfileDeletionError extends Error {
+  constructor() {
+    super("The default weight profile can't be deleted - set another profile as the default first");
+  }
+}
+
+// Makes one profile the default (the one used when no profile is specified),
+// clearing the flag on every other profile so there is only ever one.
+export async function setDefault(id: string): Promise<WeightProfileDTO> {
+  const existing = await prisma.analysisConfiguration.findUnique({ where: { id } });
+  if (!existing) throw new WeightProfileNotFoundError();
+
+  const [, row] = await prisma.$transaction([
+    prisma.analysisConfiguration.updateMany({ where: { isDefault: true, NOT: { id } }, data: { isDefault: false } }),
+    prisma.analysisConfiguration.update({ where: { id }, data: { isDefault: true } }),
+  ]);
+  return toDto(row);
+}
+
 export async function remove(id: string): Promise<void> {
   const existing = await prisma.analysisConfiguration.findUnique({ where: { id } });
   if (!existing) throw new WeightProfileNotFoundError();
+  if (existing.isDefault) throw new DefaultProfileDeletionError();
   await prisma.analysisConfiguration.delete({ where: { id } });
 }

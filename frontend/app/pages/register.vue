@@ -12,15 +12,9 @@ const showPassword = ref(false);
 const loading = ref(false);
 const error = ref("");
 
-const strengthScore = computed(() => {
-  const val = password.value;
-  let score = 0;
-  if (val.length > 6) score++;
-  if (/[A-Z]/.test(val)) score++;
-  if (/[0-9]/.test(val)) score++;
-  if (/[^A-Za-z0-9]/.test(val)) score++;
-  return score;
-});
+const rules = computed(() => passwordRules(password.value));
+const strengthScore = computed(() => rules.value.filter((r) => r.met).length);
+const fullNameError = computed(() => (fullName.value ? validateFullName(fullName.value) : null));
 
 const strengthLabels = ["Weak", "Fair", "Good", "Strong"];
 const strengthBarColors = ["bg-error", "bg-tertiary", "bg-primary", "bg-primary"];
@@ -29,6 +23,15 @@ const strengthTextColors = ["text-error", "text-tertiary", "text-primary", "text
 async function onSubmit() {
   error.value = "";
 
+  const nameError = validateFullName(fullName.value);
+  if (nameError) {
+    error.value = nameError;
+    return;
+  }
+  if (rules.value.some((r) => !r.met)) {
+    error.value = "Password must meet all of the requirements below";
+    return;
+  }
   if (password.value !== confirmPassword.value) {
     error.value = "Passwords do not match";
     return;
@@ -40,7 +43,7 @@ async function onSubmit() {
 
   loading.value = true;
   try {
-    await auth.register(email.value, password.value);
+    await auth.register(fullName.value.trim(), email.value, password.value);
     await navigateTo("/dashboard");
   } catch (err) {
     error.value = err instanceof Error ? err.message : "Account creation failed";
@@ -85,9 +88,13 @@ async function onSubmit() {
                   placeholder="Enter your full name"
                   required
                   type="text"
-                  class="w-full pl-10 pr-4 py-2.5 bg-surface border border-outline-variant rounded-lg font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                  autocomplete="name"
+                  :aria-invalid="Boolean(fullNameError)"
+                  class="w-full pl-10 pr-4 py-2.5 bg-surface border rounded-lg font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                  :class="fullNameError ? 'border-error' : 'border-outline-variant'"
                 >
               </div>
+              <p v-if="fullNameError" class="font-body-sm text-body-sm text-error">{{ fullNameError }}</p>
             </div>
 
             <div class="flex flex-col gap-1.5">
@@ -143,9 +150,20 @@ async function onSubmit() {
                     class="font-label-caps text-label-caps"
                     :class="password.length === 0 ? 'text-outline' : strengthTextColors[strengthScore - 1]"
                   >
-                    {{ password.length === 0 ? "Weak" : strengthLabels[strengthScore - 1] }}
+                    {{ password.length === 0 || strengthScore === 0 ? "Weak" : strengthLabels[strengthScore - 1] }}
                   </span>
                 </div>
+                <ul class="grid grid-cols-2 gap-x-3 gap-y-1">
+                  <li
+                    v-for="rule in rules"
+                    :key="rule.label"
+                    class="flex items-center gap-1.5 font-body-sm text-body-sm"
+                    :class="rule.met ? 'text-primary' : 'text-on-surface-variant'"
+                  >
+                    <span class="material-symbols-outlined text-[16px]">{{ rule.met ? "check_circle" : "radio_button_unchecked" }}</span>
+                    {{ rule.label }}
+                  </li>
+                </ul>
               </div>
             </div>
 

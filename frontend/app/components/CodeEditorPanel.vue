@@ -12,13 +12,17 @@ const props = defineProps<{
   // for accurate parsing. `null`/undefined defers to auto-detection.
   manualLanguage?: string | null;
   languageOptions?: { key: string; label: string }[];
+  // Height of the editing area in px; the page owns it so both editors stay aligned while resizing.
+  height?: number;
 }>();
 
 const emit = defineEmits<{
   "update:code": [string];
   "update:filename": [string];
   "update:manualLanguage": [string | null];
-  languageDetected: [string];
+  // null when nothing can be detected (e.g. the code was cleared), so the
+  // parent never keeps analysing against a stale language from earlier code.
+  languageDetected: [string | null];
 }>();
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
@@ -43,14 +47,18 @@ function conflictLineClass(type: ConflictLineType): string {
 const detectedLanguage = computed(() => detectLanguage(props.filename, props.code));
 const effectiveLanguage = computed(() => props.manualLanguage ?? detectedLanguage.value);
 
-watch(effectiveLanguage, (lang) => {
-  if (lang) emit("languageDetected", lang);
-}, { immediate: true });
+watch(effectiveLanguage, (lang) => emit("languageDetected", lang), { immediate: true });
 
-function onLanguageSelect(event: Event) {
-  const value = (event.target as HTMLSelectElement).value;
-  emit("update:manualLanguage", value === "" ? null : value);
-}
+// "" is the "Auto-detect" choice; picking it clears the manual override.
+const languageChoice = computed<string>({
+  get: () => props.manualLanguage ?? "",
+  set: (value) => emit("update:manualLanguage", value === "" ? null : value),
+});
+
+const languageMenu = computed(() => [
+  { value: "", label: detectedLanguage.value ? `Auto-detect (${detectedLanguage.value})` : "Auto-detect" },
+  ...(props.languageOptions ?? []).map((opt) => ({ value: opt.key, label: opt.label })),
+]);
 
 const highlightedHtml = computed(() => highlightCode(props.code, effectiveLanguage.value) || "");
 
@@ -71,17 +79,20 @@ function onScroll() {
   <div class="flex-1 flex flex-col rounded-lg border border-outline-variant overflow-hidden bg-surface-container-lowest min-w-0">
     <div class="flex items-center justify-between px-4 py-2 bg-surface-container-low border-b border-outline-variant">
       <div class="flex items-center gap-3 min-w-0">
-        <select
+        <AppSelect
           v-if="effectiveLanguage || languageOptions?.length"
-          :value="manualLanguage ?? ''"
-          :title="manualLanguage ? 'Manually set - click to change or reset to auto-detect' : 'Auto-detected - pick a language for more accurate parsing if this is wrong'"
-          class="lang-select px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-tight shrink-0 outline-none cursor-pointer border-none appearance-none"
-          :class="manualLanguage ? 'bg-primary text-on-primary' : 'bg-surface-container-high text-on-surface'"
-          @change="onLanguageSelect"
+          v-model="languageChoice"
+          :options="languageMenu"
+          aria-label="Language"
+          :min-menu-width="220"
+          :button-class="`rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-tight shrink-0 ${manualLanguage ? 'bg-primary text-on-primary' : 'bg-surface-container-high text-on-surface'}`"
         >
-          <option class="lang-select-option" value="">{{ detectedLanguage ? `AUTO (${detectedLanguage})` : "AUTO" }}</option>
-          <option v-for="opt in languageOptions" :key="opt.key" class="lang-select-option" :value="opt.key">{{ opt.label }}</option>
-        </select>
+          <template #trigger="{ option }">
+            <span class="truncate" :title="manualLanguage ? 'Manually set - pick Auto-detect to reset' : 'Auto-detected - pick a language if this is wrong'">
+              {{ manualLanguage ? (option?.label ?? manualLanguage) : `AUTO${detectedLanguage ? ` (${detectedLanguage})` : ""}` }}
+            </span>
+          </template>
+        </AppSelect>
         <input
           :value="filename"
           class="font-code-sm text-code-sm text-on-surface bg-transparent border-none outline-none focus:underline min-w-0"
@@ -90,7 +101,7 @@ function onScroll() {
       </div>
       <span class="text-on-surface-variant font-label-caps text-[10px] shrink-0">{{ label }}</span>
     </div>
-    <div class="flex overflow-hidden" style="height: 420px">
+    <div class="flex overflow-hidden" :style="{ height: `${height ?? 420}px` }">
       <div
         ref="gutterRef"
         class="w-12 shrink-0 bg-surface-container-low text-on-surface-variant/70 text-right pr-3 pt-4 select-none border-r border-outline-variant font-code-md text-code-md leading-[1.5] overflow-hidden"
@@ -126,15 +137,6 @@ function onScroll() {
 </template>
 
 <style scoped>
-/* A native <select>'s closed box respects author classes, but the open
-   dropdown list is browser/OS-rendered and often ignores them - style
-   <option> directly (still theme-aware via the same CSS vars) so the list
-   itself doesn't fall back to unreadable default colors. */
-.lang-select-option {
-  background-color: rgb(var(--color-surface-container-highest));
-  color: rgb(var(--color-on-surface));
-}
-
 /* highlight.js's prebuilt themes are fixed-palette and don't follow the
    app's light/dark toggle, so this maps the common hljs token classes onto
    the same CSS variables the rest of the app themes with - .dark flips

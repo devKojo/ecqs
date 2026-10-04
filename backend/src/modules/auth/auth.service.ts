@@ -26,7 +26,7 @@ function getJwtSecret(): string {
 }
 
 function toUserDTO(user: User): UserDTO {
-  return { id: user.id, email: user.email, createdAt: user.createdAt };
+  return { id: user.id, email: user.email, fullName: user.fullName, createdAt: user.createdAt };
 }
 
 function issueToken(user: User): string {
@@ -39,7 +39,7 @@ export async function register(input: RegisterInput): Promise<AuthResultDTO> {
   if (existing) throw new EmailInUseError();
 
   const passwordHash = await bcrypt.hash(input.password, SALT_ROUNDS);
-  const user = await prisma.user.create({ data: { email: input.email, passwordHash } });
+  const user = await prisma.user.create({ data: { email: input.email, passwordHash, fullName: input.fullName } });
 
   return { user: toUserDTO(user), token: issueToken(user) };
 }

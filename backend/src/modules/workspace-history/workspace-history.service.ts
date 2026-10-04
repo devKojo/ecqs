@@ -39,10 +39,19 @@ export async function saveWorkspaceRun(input: SaveWorkspaceRunInput): Promise<{ 
   return { id: row.id };
 }
 
-export async function listWorkspaceRuns(options: { userId: string; kind?: WorkspaceRunKind; limit?: number }): Promise<WorkspaceRunSummaryDTO[]> {
+export async function listWorkspaceRuns(options: {
+  userId: string;
+  kind?: WorkspaceRunKind;
+  limit?: number;
+  deleted?: boolean;
+}): Promise<WorkspaceRunSummaryDTO[]> {
   const rows = await prisma.workspaceRun.findMany({
-    where: { userId: options.userId, ...(options.kind ? { kind: options.kind } : {}) },
-    orderBy: { createdAt: "desc" },
+    where: {
+      userId: options.userId,
+      deletedAt: options.deleted ? { not: null } : null,
+      ...(options.kind ? { kind: options.kind } : {}),
+    },
+    orderBy: options.deleted ? { deletedAt: "desc" } : { createdAt: "desc" },
     take: options.limit ?? 50,
   });
   return rows.map((row) => {
@@ -54,6 +63,7 @@ export async function listWorkspaceRuns(options: { userId: string; kind?: Worksp
       sourceAFilename: sourceA?.filename ?? "unknown",
       sourceBFilename: sourceB?.filename ?? null,
       createdAt: row.createdAt.toISOString(),
+      deletedAt: row.deletedAt?.toISOString() ?? null,
     };
   });
 }
@@ -64,9 +74,26 @@ export async function getWorkspaceRun(id: string, userId: string): Promise<Works
   return toDTO(row);
 }
 
+// Soft delete: the row is only hidden (deletedAt set), so it can be brought
+// back with restoreWorkspaceRun until it's purged.
 export async function deleteWorkspaceRun(id: string, userId: string): Promise<boolean> {
   const row = await prisma.workspaceRun.findUnique({ where: { id } });
   if (!row || row.userId !== userId) return false;
+  await prisma.workspaceRun.update({ where: { id }, data: { deletedAt: row.deletedAt ?? new Date() } });
+  return true;
+}
+
+export async function restoreWorkspaceRun(id: string, userId: string): Promise<boolean> {
+  const row = await prisma.workspaceRun.findUnique({ where: { id } });
+  if (!row || row.userId !== userId) return false;
+  await prisma.workspaceRun.update({ where: { id }, data: { deletedAt: null } });
+  return true;
+}
+
+// Permanent removal, only for runs already in the trash.
+export async function purgeWorkspaceRun(id: string, userId: string): Promise<boolean> {
+  const row = await prisma.workspaceRun.findUnique({ where: { id } });
+  if (!row || row.userId !== userId || !row.deletedAt) return false;
   await prisma.workspaceRun.delete({ where: { id } });
   return true;
 }

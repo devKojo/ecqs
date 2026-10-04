@@ -1,6 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { createWeightProfileSchema, updateWeightProfileSchema } from "./weight-profiles.types";
-import { WeightProfileNotFoundError, create, list, remove, update } from "./weight-profiles.service";
+import { DefaultProfileDeletionError, WeightProfileNotFoundError, create, list, remove, setDefault, update } from "./weight-profiles.service";
 
 export async function listWeightProfilesHandler(_req: Request, res: Response, next: NextFunction) {
   try {
@@ -32,11 +32,27 @@ export async function updateWeightProfileHandler(req: Request, res: Response, ne
   }
 }
 
+export async function setDefaultWeightProfileHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await setDefault(req.params.id));
+  } catch (err) {
+    if (err instanceof WeightProfileNotFoundError) {
+      res.status(404).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+}
+
 export async function deleteWeightProfileHandler(req: Request, res: Response, next: NextFunction) {
   try {
     await remove(req.params.id);
     res.status(204).send();
   } catch (err) {
+    if (err instanceof DefaultProfileDeletionError) {
+      res.status(409).json({ error: err.message });
+      return;
+    }
     if (err instanceof WeightProfileNotFoundError) {
       res.status(404).json({ error: err.message });
       return;

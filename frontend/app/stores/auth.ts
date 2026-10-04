@@ -3,6 +3,7 @@ import { defineStore } from "pinia";
 export interface AuthUser {
   id: string;
   email: string;
+  fullName: string;
   createdAt: string;
 }
 
@@ -11,7 +12,22 @@ interface AuthResult {
   token: string;
 }
 
-const STORAGE_KEY = "ecqs.auth";
+const COOKIE_KEY = "ecqs.auth";
+// Matches the backend's 1h JWT TTL so the cookie doesn't outlive the token.
+const COOKIE_MAX_AGE = 60 * 60;
+
+// The session lives in a cookie (not localStorage) so the server can see it
+// during SSR; otherwise protected pages render for signed-out visitors before
+// the client-side guard redirects them to /login.
+// Must be called synchronously (before any await) to keep the Nuxt context.
+function useAuthCookie() {
+  return useCookie<AuthResult | null>(COOKIE_KEY, {
+    maxAge: COOKIE_MAX_AGE,
+    sameSite: "lax",
+    path: "/",
+    default: () => null,
+  });
+}
 
 export const useAuthStore = defineStore("auth", {
   state: () => ({
@@ -23,48 +39,41 @@ export const useAuthStore = defineStore("auth", {
   },
   actions: {
     restore() {
-      if (import.meta.server) return;
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return;
-        const parsed = JSON.parse(raw) as AuthResult;
-        this.user = parsed.user;
-        this.token = parsed.token;
-      } catch {
-        localStorage.removeItem(STORAGE_KEY);
+      const stored = useAuthCookie().value;
+      if (stored?.token && stored.user) {
+        this.user = stored.user;
+        this.token = stored.token;
       }
     },
-    persist(result: AuthResult) {
+    persist(result: AuthResult, cookie = useAuthCookie()) {
       this.user = result.user;
       this.token = result.token;
-      if (!import.meta.server) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(result));
-      }
+      cookie.value = result;
     },
     async login(email: string, password: string) {
       const config = useRuntimeConfig();
+      const cookie = useAuthCookie();
       const result = await $fetch<AuthResult>("/auth/login", {
         baseURL: config.public.apiBase,
         method: "POST",
         body: { email, password },
       });
-      this.persist(result);
+      this.persist(result, cookie);
     },
-    async register(email: string, password: string) {
+    async register(fullName: string, email: string, password: string) {
       const config = useRuntimeConfig();
+      const cookie = useAuthCookie();
       const result = await $fetch<AuthResult>("/auth/register", {
         baseURL: config.public.apiBase,
         method: "POST",
-        body: { email, password },
+        body: { fullName, email, password },
       });
-      this.persist(result);
+      this.persist(result, cookie);
     },
     logout() {
       this.user = null;
       this.token = null;
-      if (!import.meta.server) {
-        localStorage.removeItem(STORAGE_KEY);
-      }
+      useAuthCookie().value = null;
     },
   },
 });

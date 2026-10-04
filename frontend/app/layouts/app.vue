@@ -1,16 +1,26 @@
 <script setup lang="ts">
 const auth = useAuthStore();
 const featureFlags = useFeatureFlagsStore();
-onMounted(() => featureFlags.load());
+onMounted(() => {
+  if (auth.isAuthenticated) featureFlags.load();
+});
 
 function logout() {
   auth.logout();
+  // Don't leave the previous user's code and results in the workspace.
+  useWorkspaceStore().clearWorkspace();
+  try {
+    sessionStorage.removeItem("ecqs.workspace");
+  } catch {
+    // storage unavailable - nothing to clear
+  }
   navigateTo("/login");
 }
 </script>
 
 <template>
   <div class="bg-background font-body-sm text-on-background min-h-screen selection:bg-primary-container selection:text-on-primary-container">
+    <AppToaster />
     <header class="fixed top-0 left-0 w-full z-50 flex justify-between items-center px-margin h-16 bg-surface-container border-b border-outline-variant">
       <div class="flex items-center gap-8">
         <NuxtLink to="/dashboard" class="font-display-lg text-headline-md font-bold text-primary tracking-tight">ECQS</NuxtLink>

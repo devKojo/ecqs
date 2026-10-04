@@ -6,7 +6,7 @@ import * as weightProfilesService from "./weight-profiles.service";
 
 vi.mock("./weight-profiles.service", async () => {
   const actual = await vi.importActual<typeof import("./weight-profiles.service")>("./weight-profiles.service");
-  return { ...actual, list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() };
+  return { ...actual, list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(), setDefault: vi.fn() };
 });
 
 function buildApp() {
@@ -69,5 +69,24 @@ describe("weight-profiles routes", () => {
     vi.mocked(weightProfilesService.remove).mockResolvedValue(undefined);
     const res = await request(buildApp()).delete(`/api/weight-profiles/${profile.id}`);
     expect(res.status).toBe(204);
+  });
+
+  it("PUT /:id/default makes a profile the default", async () => {
+    vi.mocked(weightProfilesService.setDefault).mockResolvedValue({ ...profile, isDefault: true });
+    const res = await request(buildApp()).put(`/api/weight-profiles/${profile.id}/default`);
+    expect(res.status).toBe(200);
+    expect(res.body.isDefault).toBe(true);
+  });
+
+  it("PUT /:id/default returns 404 when missing", async () => {
+    vi.mocked(weightProfilesService.setDefault).mockRejectedValue(new weightProfilesService.WeightProfileNotFoundError());
+    const res = await request(buildApp()).put(`/api/weight-profiles/${profile.id}/default`);
+    expect(res.status).toBe(404);
+  });
+
+  it("DELETE /:id returns 409 for the default profile", async () => {
+    vi.mocked(weightProfilesService.remove).mockRejectedValue(new weightProfilesService.DefaultProfileDeletionError());
+    const res = await request(buildApp()).delete(`/api/weight-profiles/${profile.id}`);
+    expect(res.status).toBe(409);
   });
 });

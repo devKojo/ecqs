@@ -32,9 +32,15 @@ export interface WorkspaceRunSummaryDTO {
   sourceAFilename: string;
   sourceBFilename: string | null;
   createdAt: string;
+  deletedAt: string | null;
 }
 
 export const listWorkspaceRunsQuerySchema = z.object({
   kind: z.enum(WORKSPACE_RUN_KINDS).optional(),
+  // "true" lists the soft-deleted (recoverable) runs instead of the live ones.
+  deleted: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
 });

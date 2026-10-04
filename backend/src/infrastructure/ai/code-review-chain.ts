@@ -70,30 +70,66 @@ export async function suggestRefactor(sourceSample: string, sourceUrl: string, c
   ]);
 }
 
-const snippetRefactorSchema = z.object({
-  issue: z.string().describe("The single most important issue found in this snippet"),
+const allRefactorsSchema = z.object({
+  suggestions: z
+    .array(refactorSchema.extend({ concern: z.string().describe("The listed concern, verbatim, that this fix addresses") }))
+    .describe("One fix per listed concern that can be tied to code in the sample"),
+});
+
+export type RepoRefactorSuggestion = z.infer<typeof allRefactorsSchema>["suggestions"][number];
+
+const ALL_REFACTORS_SYSTEM_PROMPT = `You are a senior software engineer proposing concrete, minimal code fixes as part of the Enterprise Code Quality Signal (ECQS) platform. You will be shown a bounded sample of files from a submitted repository and the full list of concerns raised by an earlier review. Address EVERY listed concern in this single response: for each one, quote the exact offending snippet as "before" (verbatim from the sample, including its file) and give a corrected "after" snippet. Keep each change minimal and directly tied to its concern. If a concern cannot be tied to any code in the sample, omit it rather than inventing a fix.`;
+
+// One call that covers all of an analysis's concerns, so the user reviews every fix
+// together instead of requesting them one concern at a time.
+export async function suggestRefactorsForConcerns(sourceSample: string, sourceUrl: string, concerns: string[]): Promise<RepoRefactorSuggestion[]> {
+  const model = getClient().withStructuredOutput(allRefactorsSchema);
+
+  const result = await model.invoke([
+    { role: "system", content: ALL_REFACTORS_SYSTEM_PROMPT },
+    {
+      role: "user",
+      content: `Repository: ${sourceUrl}\n\nConcerns to fix:\n${concerns.map((c, i) => `${i + 1}. ${c}`).join("\n")}\n\nSampled files:\n\n${sourceSample}`,
+    },
+  ]);
+  return result.suggestions;
+}
+
+const MAX_SNIPPET_SUGGESTIONS = 10;
+
+const snippetSuggestionSchema = z.object({
+  issue: z.string().describe("Short title of the issue (a bug, security problem, or maintainability problem)"),
+  severity: z.enum(["LOW", "MEDIUM", "HIGH"]).describe("How serious the issue is"),
   explanation: z.string().describe("Why this is a problem and why the fix addresses it"),
-  before: z.string().describe("The exact original snippet (or the relevant part of it) being replaced"),
+  before: z.string().describe("The exact original snippet (or the relevant part of it) being replaced, verbatim"),
   after: z.string().describe("The proposed replacement code"),
 });
 
-export type SnippetRefactorSuggestion = z.infer<typeof snippetRefactorSchema>;
+const snippetRefactorSchema = z.object({
+  suggestions: z
+    .array(snippetSuggestionSchema)
+    .describe("One suggestion per distinct issue found, most severe first. Empty if the snippet has no real issues."),
+});
 
-const SNIPPET_REFACTOR_SYSTEM_PROMPT = `You are a senior software engineer reviewing a single pasted code snippet \
-as part of the Enterprise Code Quality Signal (ECQS) platform. Identify the single most important issue in the \
-snippet (a bug, a security problem, or a significant readability/maintainability problem) and propose ONE focused \
-fix. Quote the exact offending part as "before" and give a corrected "after". Keep the change minimal.`;
+export type SnippetRefactorSuggestion = z.infer<typeof snippetSuggestionSchema>;
+export type SnippetRefactorResult = { suggestions: SnippetRefactorSuggestion[] };
 
-export async function refactorSnippet(code: string, language: string, filename: string): Promise<SnippetRefactorSuggestion> {
+const SNIPPET_REFACTOR_SYSTEM_PROMPT = `You are a senior software engineer reviewing a single pasted code snippet as part of the Enterprise Code Quality Signal (ECQS) platform. Identify EVERY distinct issue in the snippet in one pass (bugs, security problems, and significant readability/maintainability problems) - up to ${MAX_SNIPPET_SUGGESTIONS} of them, most severe first - and propose one focused fix for each. For every issue quote the exact offending part as "before" (verbatim, so it can be located in the original) and give a corrected "after". Keep each change minimal and independent of the others. Do not invent issues: if the snippet is clean, return an empty list.`;
+
+export async function refactorSnippet(code: string, language: string, filename: string): Promise<SnippetRefactorResult> {
   const model = getClient().withStructuredOutput(snippetRefactorSchema);
 
-  return model.invoke([
+  const result = await model.invoke([
     { role: "system", content: SNIPPET_REFACTOR_SYSTEM_PROMPT },
     {
       role: "user",
-      content: `File: ${filename}\nLanguage: ${language}\n\n${truncateForAi(code)}`,
+      content: `File: ${filename}
+Language: ${language}
+
+${truncateForAi(code)}`,
     },
   ]);
+  return { suggestions: result.suggestions.slice(0, MAX_SNIPPET_SUGGESTIONS) };
 }
 
 const comparisonSchema = z.object({

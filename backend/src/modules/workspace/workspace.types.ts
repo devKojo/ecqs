@@ -7,15 +7,19 @@ export const fetchSourceSchema = z.object({
 const MAX_CODE_LENGTH = 200_000;
 const codeSchema = z.string().min(1).max(MAX_CODE_LENGTH);
 
+const weightProfileIdSchema = z.string().uuid().optional();
+
 export const staticAnalysisSchema = z.object({
   code: codeSchema,
   language: z.string().min(1),
   filename: z.string().min(1).optional(),
+  weightProfileId: weightProfileIdSchema,
 });
 
 export const dynamicAnalysisSchema = z.object({
   code: codeSchema,
   language: z.string().min(1),
+  filename: z.string().min(1).optional(),
 });
 
 export const refactorSnippetSchema = z.object({
@@ -33,6 +37,7 @@ const comparisonSourceSchema = z.object({
 export const compareSnippetsSchema = z.object({
   sourceA: comparisonSourceSchema,
   sourceB: comparisonSourceSchema,
+  weightProfileId: weightProfileIdSchema,
 });
 
 export type FetchSourceInput = z.infer<typeof fetchSourceSchema>;
