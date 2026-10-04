@@ -889,6 +889,7 @@ async function runCompare() {
           @update:filename="sourceA.filename = $event"
           @update:manual-language="sourceA.manualLanguage = $event"
           @language-detected="onLanguageDetected('A', $event)"
+          @pasted="setMode('paste')"
         />
       </div>
 
@@ -942,6 +943,7 @@ async function runCompare() {
           @update:filename="sourceB.filename = $event"
           @update:manual-language="sourceB.manualLanguage = $event"
           @language-detected="onLanguageDetected('B', $event)"
+          @pasted="setMode('paste')"
         />
       </div>
      </div>
