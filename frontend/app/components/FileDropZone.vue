@@ -20,7 +20,7 @@ const dragging = ref(false);
 const input = ref<HTMLInputElement | null>(null);
 const busy = computed(() => props.progress !== null);
 
-const STAGE_LABEL = { preparing: "Preparing…", uploading: "Uploading to S3", processing: "Reading file…" } as const;
+const STAGE_LABEL = { uploading: "Uploading", processing: "Saving to S3…" } as const;
 
 function pick(file: File | undefined) {
   if (file && !busy.value) emit("select", file);

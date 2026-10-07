@@ -8,7 +8,7 @@ export interface ApiError extends Error {
 // instead of every page needing its own "is this a session problem"
 // check: clear the stale session and send the user back to /login with a
 // redirect so they land where they were after logging in again.
-async function handleUnauthorized(): Promise<void> {
+export async function handleUnauthorized(): Promise<void> {
   const auth = useAuthStore();
   auth.logout();
   const route = useRoute();

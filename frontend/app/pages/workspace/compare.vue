@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { UploadProgress } from "~/composables/useSourceUpload";
+import { SOURCE_FILE_ACCEPT, type UploadProgress } from "~/composables/useSourceUpload";
 import { insertConflictMarkers, hasConflictMarkers, resolveConflictMarkers } from "~/utils/merge-markers";
 import type { CompareResult, DynamicResult, RefactorResult, StaticResult, SupportedLanguagesInfo } from "~/types/workspace";
 import type { InputMode, WorkspaceRunDTO } from "~/stores/workspace";
@@ -812,14 +812,16 @@ async function runCompare() {
     <section v-if="inputMode === 'file'" class="flex gap-4">
       <FileDropZone
         label="Upload or drop a file for Source A"
-        hint="Stored in S3 · up to 200 KB"
+        hint="Saved to S3 · up to 200 KB"
+        :accept="SOURCE_FILE_ACCEPT"
         :progress="uploadProgress.A"
         :error="uploadError.A"
         @select="uploadSourceFile('A', $event)"
       />
       <FileDropZone
         label="Upload or drop a file for Source B"
-        hint="Stored in S3 · up to 200 KB"
+        hint="Saved to S3 · up to 200 KB"
+        :accept="SOURCE_FILE_ACCEPT"
         :progress="uploadProgress.B"
         :error="uploadError.B"
         @select="uploadSourceFile('B', $event)"
@@ -829,7 +831,7 @@ async function runCompare() {
     <section v-else-if="inputMode === 'zip'" class="flex gap-4">
       <FileDropZone
         label="Upload or drop a ZIP archive"
-        hint="Stored in S3 · up to 10 MB · up to two files load straight into A and B, otherwise you choose"
+        hint="Saved to S3 · up to 10 MB · up to two files load straight into A and B, otherwise you choose"
         accept=".zip,application/zip"
         :progress="uploadProgress.zip"
         :error="uploadError.zip"

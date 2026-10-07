@@ -3,14 +3,16 @@ import request from "supertest";
 import express from "express";
 import { workspaceRouter } from "../workspace.routes";
 import * as uploadService from "./upload.service";
+import { createUploadLimiter, uploadHandler, uploadMiddleware } from "./upload.controller";
 import { InvalidZipError } from "./zip-extract";
 import { authHeaderFor } from "@modules/auth/test-auth-helper";
+import { requireAuth } from "@modules/auth/auth.middleware";
 
 vi.mock("../workspace.service");
 vi.mock("@modules/workspace-history/workspace-history.service");
 vi.mock("./upload.service", async () => {
   const actual = await vi.importActual<typeof import("./upload.service")>("./upload.service");
-  return { ...actual, createUploadUrl: vi.fn(), inspectUpload: vi.fn(), readUpload: vi.fn() };
+  return { ...actual, storeUpload: vi.fn(), readUpload: vi.fn() };
 });
 
 function buildApp() {
@@ -33,56 +35,88 @@ beforeAll(() => {
 
 beforeEach(() => vi.resetAllMocks());
 
-describe("workspace upload routes", () => {
+const stored = { key: `workspace-uploads/${USER}/abc.js`, kind: "file" as const, files: [{ path: "app.js", size: 3, content: "x=1" }], skipped: [], truncated: false };
+
+describe("POST /api/workspace/uploads", () => {
   it("requires authentication", async () => {
-    const res = await request(buildApp()).post("/api/workspace/uploads/presign").send({ filename: "a.js", size: 10 });
+    const res = await request(buildApp()).post("/api/workspace/uploads").attach("file", Buffer.from("x"), "a.js");
     expect(res.status).toBe(401);
   });
 
-  it("POST /uploads/presign returns the presigned upload for the caller", async () => {
-    const presigned = { key: `workspace-uploads/${USER}/x/a.js`, url: "https://s3/x", method: "PUT", headers: {}, expiresInSeconds: 300, kind: "file", maxBytes: 200000 };
-    vi.mocked(uploadService.createUploadUrl).mockResolvedValue(presigned as never);
+  it("stores the uploaded file for the caller and returns what the editors need", async () => {
+    vi.mocked(uploadService.storeUpload).mockResolvedValue(stored);
 
-    const res = await request(buildApp()).post("/api/workspace/uploads/presign").set("Authorization", auth).send({ filename: "a.js", size: 10 });
+    const res = await request(buildApp()).post("/api/workspace/uploads").set("Authorization", auth).attach("file", Buffer.from("x=1"), "app.js");
 
     expect(res.status).toBe(201);
-    expect(res.body).toEqual(presigned);
-    expect(uploadService.createUploadUrl).toHaveBeenCalledWith(USER, { filename: "a.js", size: 10 });
+    expect(res.body).toEqual(stored);
+    const [userId, upload] = vi.mocked(uploadService.storeUpload).mock.calls[0]!;
+    expect(userId).toBe(USER);
+    expect(upload.originalname).toBe("app.js");
+    expect(upload.buffer.toString()).toBe("x=1");
   });
 
-  it("POST /uploads/presign validates the body", async () => {
-    const res = await request(buildApp()).post("/api/workspace/uploads/presign").set("Authorization", auth).send({ filename: "", size: -1 });
+  it("asks for a file when none is sent", async () => {
+    const res = await request(buildApp()).post("/api/workspace/uploads").set("Authorization", auth).field("note", "x");
     expect(res.status).toBe(400);
   });
 
-  it("maps an oversized upload to 413", async () => {
-    vi.mocked(uploadService.createUploadUrl).mockRejectedValue(new uploadService.UploadRejectedError("too big", 413));
-    const res = await request(buildApp()).post("/api/workspace/uploads/presign").set("Authorization", auth).send({ filename: "a.js", size: 9999999 });
+  it("rejects a file over the hard ceiling with a clear 413 before the service runs", async () => {
+    const res = await request(buildApp())
+      .post("/api/workspace/uploads")
+      .set("Authorization", auth)
+      .attach("file", Buffer.alloc(10 * 1024 * 1024 + 1024), "huge.zip");
+
     expect(res.status).toBe(413);
-    expect(res.body.error).toBe("too big");
+    expect(res.body.error).toContain("too large");
+    expect(uploadService.storeUpload).not.toHaveBeenCalled();
   });
 
-  it("maps unconfigured storage to 503", async () => {
-    vi.mocked(uploadService.createUploadUrl).mockRejectedValue(new uploadService.StorageNotConfiguredError());
-    const res = await request(buildApp()).post("/api/workspace/uploads/presign").set("Authorization", auth).send({ filename: "a.js", size: 10 });
-    expect(res.status).toBe(503);
+  it.each([
+    ["a rejected file", new uploadService.UploadRejectedError("nope", 413), 413],
+    ["a bad ZIP", new InvalidZipError(), 400],
+    ["storage trouble", new uploadService.StorageUnavailableError("S3 is unhappy"), 502],
+    ["unconfigured storage", new uploadService.StorageNotConfiguredError(), 503],
+  ])("maps %s to its status", async (_label, error, status) => {
+    vi.mocked(uploadService.storeUpload).mockRejectedValue(error);
+    const res = await request(buildApp()).post("/api/workspace/uploads").set("Authorization", auth).attach("file", Buffer.from("x"), "a.js");
+    expect(res.status).toBe(status);
+    expect(res.body.error).toBeTruthy();
   });
+});
 
-  it("POST /uploads/inspect returns 404 for a missing/foreign object and 400 for a bad ZIP", async () => {
-    vi.mocked(uploadService.inspectUpload).mockRejectedValueOnce(new uploadService.UploadNotFoundError());
-    const missing = await request(buildApp()).post("/api/workspace/uploads/inspect").set("Authorization", auth).send({ key: "k" });
-    expect(missing.status).toBe(404);
+describe("upload rate limit", () => {
+  it("allows only N uploads per minute per user, and counts users separately", async () => {
+    vi.mocked(uploadService.storeUpload).mockResolvedValue(stored);
+    const app = express();
+    app.use(requireAuth);
+    app.post("/uploads", createUploadLimiter(2), uploadMiddleware, uploadHandler);
 
-    vi.mocked(uploadService.inspectUpload).mockRejectedValueOnce(new InvalidZipError());
-    const bad = await request(buildApp()).post("/api/workspace/uploads/inspect").set("Authorization", auth).send({ key: "k" });
-    expect(bad.status).toBe(400);
+    const upload = (token: string) => request(app).post("/uploads").set("Authorization", token).attach("file", Buffer.from("x"), "a.js");
+    const other = authHeaderFor("11111111-1111-1111-1111-111111111111");
+
+    expect((await upload(auth)).status).toBe(201);
+    expect((await upload(auth)).status).toBe(201);
+    const limited = await upload(auth);
+    expect(limited.status).toBe(429);
+    expect(limited.body.error).toContain("Too many uploads");
+
+    expect((await upload(other)).status).toBe(201);
   });
+});
 
-  it("POST /uploads/read passes the chosen paths through", async () => {
+describe("POST /api/workspace/uploads/read", () => {
+  it("passes the chosen paths through for the caller", async () => {
     vi.mocked(uploadService.readUpload).mockResolvedValue({ files: [{ path: "a.js", content: "x" }] });
     const res = await request(buildApp()).post("/api/workspace/uploads/read").set("Authorization", auth).send({ key: "k", paths: ["a.js"] });
     expect(res.status).toBe(200);
     expect(res.body.files[0].content).toBe("x");
     expect(uploadService.readUpload).toHaveBeenCalledWith(USER, "k", ["a.js"]);
+  });
+
+  it("returns 404 for a missing or foreign object", async () => {
+    vi.mocked(uploadService.readUpload).mockRejectedValue(new uploadService.UploadNotFoundError());
+    const res = await request(buildApp()).post("/api/workspace/uploads/read").set("Authorization", auth).send({ key: "k" });
+    expect(res.status).toBe(404);
   });
 });

@@ -5,6 +5,11 @@ import { unzipSync } from "fflate";
 // can always be analysed.
 export const MAX_SOURCE_BYTES = 200_000;
 export const MAX_ZIP_BYTES = 10 * 1024 * 1024;
+
+// "200 KB" / "10 MB" for user-facing limit messages.
+export function formatLimit(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${Math.round(bytes / (1024 * 1024))} MB` : `${Math.round(bytes / 1000)} KB`;
+}
 // A ZIP can list far more entries than anyone will pick from; beyond this the
 // listing is cut off (and flagged) rather than walking an arbitrarily large archive.
 export const MAX_ZIP_ENTRIES = 1000;
