@@ -57,6 +57,27 @@ describe("workspace-history routes", () => {
     expect(res.status).toBe(400);
   });
 
+  it("GET /analytics returns the caller's aggregate, not a run lookup", async () => {
+    const analytics = {
+      totalRuns: 3,
+      byKind: { static: 2, dynamic: 0, compare: 1, refactor: 0 },
+      scored: 2,
+      avgScore: 80,
+      bestScore: 90,
+      latestScore: 90,
+      previousScore: 70,
+      trend: [],
+      activity: [],
+    };
+    vi.mocked(workspaceHistoryService.getWorkspaceAnalytics).mockResolvedValue(analytics);
+
+    const res = await request(buildApp()).get("/api/workspace-history/analytics").set("Authorization", auth);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(analytics);
+    expect(workspaceHistoryService.getWorkspaceAnalytics).toHaveBeenCalledWith(userId);
+    expect(workspaceHistoryService.getWorkspaceRun).not.toHaveBeenCalled();
+  });
+
   it("GET /:id returns the run for its owner", async () => {
     const run = { id: "r1", kind: "static" as const, sourceA: { filename: "a.js", language: "javascript", code: "x" }, sourceB: null, result: {}, createdAt: "2026-01-01T00:00:00.000Z" };
     vi.mocked(workspaceHistoryService.getWorkspaceRun).mockResolvedValue(run);

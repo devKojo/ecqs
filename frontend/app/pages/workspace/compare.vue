@@ -1158,6 +1158,7 @@ async function runCompare() {
                 Winner: {{ compareResult.winner === "tie" ? "Tie" : `Source ${compareResult.winner}` }}
               </span>
               <button
+                data-pdf-hide
                 :disabled="exportingComparePdf"
                 class="text-body-sm px-2.5 py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center gap-1 disabled:opacity-60"
                 @click="exportComparePdf"
@@ -1223,7 +1224,7 @@ async function runCompare() {
           </section>
 
           <section v-if="refactorResult" ref="refactorSectionRef" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
-            <div class="px-4 py-3 border-b border-outline-variant bg-surface-container-highest flex flex-col gap-2">
+            <div data-pdf-hide class="px-4 py-3 border-b border-outline-variant bg-surface-container-highest flex flex-col gap-2">
               <div class="flex items-center justify-end gap-2">
                 <button
                   class="text-body-sm px-2.5 py-1 rounded border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors flex items-center gap-1"

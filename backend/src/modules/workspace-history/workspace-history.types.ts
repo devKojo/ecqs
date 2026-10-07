@@ -44,3 +44,19 @@ export const listWorkspaceRunsQuerySchema = z.object({
     .optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
 });
+
+export interface WorkspaceAnalyticsDTO {
+  totalRuns: number;
+  byKind: Record<WorkspaceRunKind, number>;
+  // Runs that produced an ECQS score (static analyses; a comparison's two sides
+  // are saved as their own static runs, so they're covered here too).
+  scored: number;
+  avgScore: number | null;
+  bestScore: number | null;
+  latestScore: number | null;
+  previousScore: number | null;
+  // Up to the 30 most recent scored runs, oldest first.
+  trend: { id: string; createdAt: string; score: number }[];
+  // Runs per UTC day for the last 14 days (today last), zero-filled.
+  activity: { date: string; count: number }[];
+}

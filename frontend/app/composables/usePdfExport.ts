@@ -1,14 +1,20 @@
-// Shared multi-page html2canvas + jsPDF capture used by every exportable
-// report (workspace results, comparison, history detail, analysis report) so
-// they all get the same header/pagination/footer treatment.
+import { CHART_PRINT_ATTRIBUTE, renderChartsForPrint } from "~/utils/chart-print";
+
+// Shared multi-page html2canvas + jsPDF export used by every report (workspace
+// results, comparison, history detail, analysis report), so they all come out the
+// same way. What keeps the output consistent and readable:
 //
-// Three things keep the output readable:
-//  - it is always rendered with the LIGHT theme (restored afterwards) - the
-//    app is dark by default, and chart canvases are captured as pixels, so a
-//    dark-mode capture puts pale text on a white page;
-//  - page breaks fall between content blocks (cards, tables, charts) instead
-//    of at a fixed height, so nothing is cut in half across two pages;
-//  - slices are JPEG, which keeps multi-page reports a sensible size.
+//  - Nothing happens to the visible page. The capture is taken from html2canvas's
+//    own cloned copy of the document; in that clone the page is switched to the
+//    light theme, scroll boxes are opened up, and controls are removed. (An earlier
+//    version flipped the live app to light mode for the duration, which flashed.)
+//  - Every report is laid out at the same fixed width, whatever size it happens to
+//    be on screen (half-width card, modal, full page), so responsive breakpoints and
+//    line wrapping are identical from one PDF to the next.
+//  - Charts are re-drawn off-screen with a light palette (utils/chart-print.ts).
+//  - Page breaks fall between content blocks (cards, tables, charts) instead of at a
+//    fixed height, so nothing is cut in half across two pages.
+//  - Pages are JPEG, which keeps multi-page reports a sensible size.
 export interface PdfExportOptions {
   el: HTMLElement;
   filename: string;
@@ -16,48 +22,99 @@ export interface PdfExportOptions {
   subtitleLines?: string[];
 }
 
+// Reports are rendered 1024px wide in a 1280px-wide viewport (so the `lg:` layouts apply).
+const REPORT_WIDTH = 1024;
+const WINDOW_WIDTH = 1280;
 const CAPTURE_SCALE = 2;
 const JPEG_QUALITY = 0.92;
-// Don't start a page with a sliver: a block break closer than this to the
-// page start is ignored in favour of splitting the block.
-const MIN_PAGE_FILL_PX = 40 * CAPTURE_SCALE;
+// A block taller than this share of a page is split at its inner boundaries rather than
+// kept whole, so a big card can't be shoved to the next page leaving this one mostly blank.
+const SPLIT_BLOCK_RATIO = 0.4;
+// A block is only moved to the next page if the current page is at least this full
+// already; otherwise it's cut through instead (a little split beats a half-empty page).
+const MIN_PAGE_FILL_RATIO = 0.5;
+// A block this short, ending within this distance of a page break, is treated as a heading.
+const HEADING_MAX_HEIGHT_PX = 56 * CAPTURE_SCALE;
+const HEADING_REACH_PX = 48 * CAPTURE_SCALE;
 const MAX_BLOCK_DEPTH = 4;
+
+const MARGIN = 36;
+const FOOTER_HEIGHT = 24;
 
 interface Block {
   top: number;
   bottom: number;
 }
 
-function nextFrame(): Promise<void> {
-  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+// Styles applied only inside the cloned document.
+const PRINT_CSS = `
+  *, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }
+  [data-pdf-hide] { display: none !important; }
+  .overflow-auto, .overflow-y-auto, .overflow-x-auto, [class*="max-h-"] { overflow: visible !important; max-height: none !important; }
+  .sticky, .fixed { position: static !important; }
+  pre, code { white-space: pre-wrap !important; word-break: break-word !important; }
+  html, body { background: #ffffff !important; }
+`;
+
+function forceVisible(node: HTMLElement) {
+  node.style.setProperty("overflow", "visible", "important");
+  node.style.setProperty("max-height", "none", "important");
+  node.style.setProperty("height", "auto", "important");
+  node.style.setProperty("position", "static", "important");
+  node.style.setProperty("transform", "none", "important");
 }
 
-// Waits for the theme class change to reach the DOM and for charts to redraw
-// in the new colors (their animation is disabled, see CapabilityRadarChart).
-async function waitForThemeRepaint(): Promise<void> {
-  await nextFrame();
-  await nextFrame();
-  await new Promise((resolve) => setTimeout(resolve, 200));
+// Runs inside html2canvas's cloned document (never the live page).
+function prepareClone(doc: Document, root: HTMLElement, chartImages: (string | null)[]) {
+  doc.documentElement.classList.remove("dark");
+
+  const style = doc.createElement("style");
+  style.textContent = PRINT_CSS;
+  doc.head.appendChild(style);
+
+  // Ancestors (modal bodies, scroll panes, fixed overlays) must not clip or constrain the report.
+  for (let parent = root.parentElement; parent && parent !== doc.body; parent = parent.parentElement) {
+    forceVisible(parent);
+    parent.style.setProperty("width", "auto", "important");
+    parent.style.setProperty("max-width", "none", "important");
+  }
+
+  forceVisible(root);
+  root.style.setProperty("width", `${REPORT_WIDTH}px`, "important");
+  root.style.setProperty("min-width", "0", "important");
+  root.style.setProperty("max-width", "none", "important");
+  root.style.setProperty("margin", "0", "important");
+
+  // Swap each live chart canvas for its light-palette render.
+  root.querySelectorAll<HTMLElement>(`[${CHART_PRINT_ATTRIBUTE}]`).forEach((container, index) => {
+    const src = chartImages[index];
+    const canvas = container.querySelector("canvas");
+    if (!src || !canvas) return;
+    const img = doc.createElement("img");
+    img.src = src;
+    img.style.cssText = "display:block;width:100%;height:100%;object-fit:contain";
+    canvas.replaceWith(img);
+  });
 }
 
-// Content blocks, as vertical ranges in canvas pixels relative to `el`. Starts
-// from the element's children (descending through single-child wrappers) and
-// splits any block taller than a page into its own children so a long section
-// can still break at its inner boundaries.
-function collectBlocks(el: HTMLElement, pagePx: number): Block[] {
-  const elTop = el.getBoundingClientRect().top;
+// Content blocks as vertical ranges (canvas px, relative to the report's top), measured in
+// the clone so they match the layout that gets captured. Starts from the report's
+// children (descending through single-child wrappers) and splits any block taller than a
+// page into its own children, so a long section can still break at its inner boundaries.
+function collectBlocks(root: HTMLElement, pagePx: number): Block[] {
+  const rootTop = root.getBoundingClientRect().top;
   const toBlock = (node: Element): Block => {
     const rect = node.getBoundingClientRect();
-    return { top: (rect.top - elTop) * CAPTURE_SCALE, bottom: (rect.bottom - elTop) * CAPTURE_SCALE };
+    return { top: (rect.top - rootTop) * CAPTURE_SCALE, bottom: (rect.bottom - rootTop) * CAPTURE_SCALE };
   };
 
-  let container: Element = el;
+  let container: Element = root;
   while (container.children.length === 1) container = container.children[0]!;
 
   const blocks: Block[] = [];
   const visit = (node: Element, depth: number) => {
     const block = toBlock(node);
-    const tooTall = block.bottom - block.top > pagePx;
+    const tooTall = block.bottom - block.top > pagePx * SPLIT_BLOCK_RATIO;
     if (tooTall && depth < MAX_BLOCK_DEPTH && node.children.length > 0) {
       Array.from(node.children).forEach((child) => visit(child, depth + 1));
     } else if (block.bottom > block.top) {
@@ -68,99 +125,112 @@ function collectBlocks(el: HTMLElement, pagePx: number): Block[] {
   return blocks;
 }
 
-// End of the page that starts at `start`: normally start + capacity, pulled
-// up to the top of any block that would otherwise be sliced in two.
+// End of the page that starts at `start`: normally start + capacity, pulled up to the top
+// of any block that would otherwise be sliced in two.
 function pageEnd(start: number, capacity: number, blocks: Block[]): number {
   let end = start + capacity;
   for (const block of blocks) {
     const straddles = block.top < end && block.bottom > end;
-    if (straddles && block.top - start >= MIN_PAGE_FILL_PX) end = block.top;
+    if (straddles && block.top - start >= capacity * MIN_PAGE_FILL_RATIO) end = block.top;
   }
-  return end;
+
+  // Keep a heading with what follows it: if the break lands right after a short block
+  // (a section title), move the break above that block so the title isn't stranded at
+  // the bottom of a page.
+  const heading = blocks.find(
+    (block) =>
+      block.bottom <= end &&
+      end - block.bottom <= HEADING_REACH_PX &&
+      block.bottom - block.top <= HEADING_MAX_HEIGHT_PX &&
+      block.top - start >= capacity * MIN_PAGE_FILL_RATIO
+  );
+  return heading ? heading.top : end;
 }
 
 export async function exportElementToPdf({ el, filename, title, subtitleLines = [] }: PdfExportOptions): Promise<void> {
-  const { theme } = useTheme();
-  const previousTheme = theme.value;
-  const previousMaxHeight = el.style.maxHeight;
-  const previousOverflow = el.style.overflow;
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
+  await document.fonts?.ready;
 
-  try {
-    if (previousTheme !== "light") {
-      // Set the shared state directly (not apply()) so the choice isn't saved to localStorage.
-      theme.value = "light";
-      await waitForThemeRepaint();
-    }
-    el.style.maxHeight = "none";
-    el.style.overflow = "visible";
+  const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const contentWidth = pageWidth - MARGIN * 2;
+  const contentHeight = pageHeight - MARGIN * 2 - FOOTER_HEIGHT;
+  const headerHeight = 18 + 20 + subtitleLines.length * 13 + 14;
 
-    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
+  // The report is always REPORT_WIDTH css px wide, so the canvas width - and therefore the
+  // px -> pt scale and how many canvas px fit a page - is known before capturing.
+  const scaleFactor = contentWidth / (REPORT_WIDTH * CAPTURE_SCALE);
+  const firstPagePx = (contentHeight - headerHeight) / scaleFactor;
+  const nextPagePx = contentHeight / scaleFactor;
 
-    const resolvedBg = getComputedStyle(el).backgroundColor;
-    const bg = resolvedBg && resolvedBg !== "rgba(0, 0, 0, 0)" ? resolvedBg : "#ffffff";
-    const canvas = await html2canvas(el, { backgroundColor: bg, scale: CAPTURE_SCALE, useCORS: true });
+  const chartImages = renderChartsForPrint(el);
+  let blocks: Block[] = [];
 
-    const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
-    const pageWidth = pdf.internal.pageSize.getWidth();
-    const pageHeight = pdf.internal.pageSize.getHeight();
-    const margin = 32;
-    const footerHeight = 20;
-    const contentWidth = pageWidth - margin * 2;
-    const contentHeight = pageHeight - margin * 2 - footerHeight;
-    const headerHeight = 40 + subtitleLines.length * 13;
+  const canvas = await html2canvas(el, {
+    backgroundColor: "#ffffff",
+    scale: CAPTURE_SCALE,
+    useCORS: true,
+    logging: false,
+    windowWidth: WINDOW_WIDTH,
+    onclone: (clonedDoc, clonedRoot) => {
+      prepareClone(clonedDoc, clonedRoot, chartImages);
+      blocks = collectBlocks(clonedRoot, nextPagePx);
+    },
+  });
 
-    pdf.setFontSize(16);
-    pdf.setTextColor(20, 20, 20);
-    pdf.text(title, margin, margin + 6);
-    pdf.setFontSize(9);
-    pdf.setTextColor(110, 110, 110);
-    subtitleLines.forEach((line, i) => pdf.text(line, margin, margin + 22 + i * 13));
+  // Header (page 1): brand, title, subtitle lines, rule.
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(8);
+  pdf.setTextColor(79, 70, 229);
+  pdf.text("ECQS ENTERPRISE", MARGIN, MARGIN + 6);
+  pdf.setFontSize(17);
+  pdf.setTextColor(20, 20, 20);
+  pdf.text(title, MARGIN, MARGIN + 26);
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(9);
+  pdf.setTextColor(110, 110, 110);
+  subtitleLines.forEach((line, i) => pdf.text(line, MARGIN, MARGIN + 41 + i * 13));
+  pdf.setDrawColor(210, 210, 220);
+  pdf.line(MARGIN, MARGIN + headerHeight - 6, pageWidth - MARGIN, MARGIN + headerHeight - 6);
 
-    const scaleFactor = contentWidth / canvas.width;
-    const firstPageCanvasPx = (contentHeight - headerHeight) / scaleFactor;
-    const pageCanvasPx = contentHeight / scaleFactor;
-    const blocks = collectBlocks(el, pageCanvasPx);
+  let renderedPx = 0;
+  let pageIndex = 0;
+  const rawScale = canvas.width / (REPORT_WIDTH * CAPTURE_SCALE); // ~1; guards against a capture that came back at another width
+  const pageScale = scaleFactor / rawScale;
 
-    let renderedPx = 0;
-    let pageIndex = 0;
+  while (renderedPx < canvas.height) {
+    const capacity = pageIndex === 0 ? firstPagePx : nextPagePx;
+    const end = Math.min(pageEnd(renderedPx, capacity, blocks), canvas.height);
+    const sliceHeightPx = Math.max(1, Math.floor(end - renderedPx));
 
-    while (renderedPx < canvas.height) {
-      const capacity = pageIndex === 0 ? firstPageCanvasPx : pageCanvasPx;
-      const end = Math.min(pageEnd(renderedPx, capacity, blocks), canvas.height);
-      const sliceHeightPx = Math.max(1, Math.floor(end - renderedPx));
-
-      const sliceCanvas = document.createElement("canvas");
-      sliceCanvas.width = canvas.width;
-      sliceCanvas.height = sliceHeightPx;
-      const ctx = sliceCanvas.getContext("2d");
-      if (ctx) {
-        ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
-        ctx.drawImage(canvas, 0, renderedPx, canvas.width, sliceHeightPx, 0, 0, canvas.width, sliceHeightPx);
-      }
-
-      const sliceData = sliceCanvas.toDataURL("image/jpeg", JPEG_QUALITY);
-      const sliceHeightPt = sliceHeightPx * scaleFactor;
-      const y = pageIndex === 0 ? margin + headerHeight : margin;
-      pdf.addImage(sliceData, "JPEG", margin, y, contentWidth, sliceHeightPt);
-
-      renderedPx += sliceHeightPx;
-      pageIndex += 1;
-      if (renderedPx < canvas.height) pdf.addPage();
+    const slice = document.createElement("canvas");
+    slice.width = canvas.width;
+    slice.height = sliceHeightPx;
+    const ctx = slice.getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, slice.width, slice.height);
+      ctx.drawImage(canvas, 0, renderedPx, canvas.width, sliceHeightPx, 0, 0, canvas.width, sliceHeightPx);
     }
 
-    const totalPages = pdf.getNumberOfPages();
-    for (let p = 1; p <= totalPages; p++) {
-      pdf.setPage(p);
-      pdf.setFontSize(8);
-      pdf.setTextColor(150, 150, 150);
-      pdf.text(`ECQS Enterprise · Page ${p} of ${totalPages}`, pageWidth / 2, pageHeight - 16, { align: "center" });
-    }
+    const y = pageIndex === 0 ? MARGIN + headerHeight : MARGIN;
+    pdf.addImage(slice.toDataURL("image/jpeg", JPEG_QUALITY), "JPEG", MARGIN, y, contentWidth, sliceHeightPx * pageScale);
 
-    pdf.save(filename);
-  } finally {
-    el.style.maxHeight = previousMaxHeight;
-    el.style.overflow = previousOverflow;
-    theme.value = previousTheme;
+    renderedPx += sliceHeightPx;
+    pageIndex += 1;
+    if (renderedPx < canvas.height) pdf.addPage();
   }
+
+  // Footer on every page.
+  const totalPages = pdf.getNumberOfPages();
+  for (let page = 1; page <= totalPages; page++) {
+    pdf.setPage(page);
+    pdf.setFontSize(8);
+    pdf.setTextColor(140, 140, 150);
+    pdf.text(`ECQS Enterprise · ${title}`, MARGIN, pageHeight - 20);
+    pdf.text(`Page ${page} of ${totalPages}`, pageWidth - MARGIN, pageHeight - 20, { align: "right" });
+  }
+
+  pdf.save(filename);
 }

@@ -34,6 +34,18 @@ interface WorkspaceRunSummaryDTO {
   createdAt: string;
 }
 
+interface WorkspaceAnalyticsDTO {
+  totalRuns: number;
+  byKind: Record<WorkspaceRunSummaryDTO["kind"], number>;
+  scored: number;
+  avgScore: number | null;
+  bestScore: number | null;
+  latestScore: number | null;
+  previousScore: number | null;
+  trend: { id: string; createdAt: string; score: number }[];
+  activity: { date: string; count: number }[];
+}
+
 const WORKSPACE_KIND_LABEL: Record<WorkspaceRunSummaryDTO["kind"], string> = {
   static: "Static Analysis",
   dynamic: "Dynamic Analysis",
@@ -50,7 +62,8 @@ const rows = ref<HistoryRow[]>([]);
 const workspaceRuns = ref<WorkspaceRunSummaryDTO[]>([]);
 
 const totalAnalyses = computed(() => rows.value.length);
-const totalWorkspaceRuns = computed(() => workspaceRuns.value.length);
+// The history list is capped at 50 rows, so the headline count comes from the analytics aggregate.
+const totalWorkspaceRuns = computed(() => analytics.value?.totalRuns ?? workspaceRuns.value.length);
 const totalActivity = computed(() => (featureFlags.repoAnalysisEnabled ? totalAnalyses.value : 0) + totalWorkspaceRuns.value);
 const completedAnalyses = computed(() => rows.value.filter((r) => r.status === "COMPLETED").length);
 const avgScore = computed(() => {
@@ -87,35 +100,43 @@ const scoreHistory = computed(() =>
     .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
 );
 
-const CHART_WIDTH = 400;
-const CHART_HEIGHT = 150;
-const CHART_TOP = 10;
-const CHART_BOTTOM = 130;
+const scoreTrendPoints = computed(() =>
+  scoreHistory.value.map((p) => ({ label: new Date(p.date).toLocaleDateString(), value: p.score }))
+);
 
-const scoreTrendPoints = computed(() => {
-  const history = scoreHistory.value;
-  if (history.length === 0) return [];
-  const xStep = history.length > 1 ? CHART_WIDTH / (history.length - 1) : 0;
-  return history.map((point, i) => ({
-    x: history.length > 1 ? i * xStep : CHART_WIDTH / 2,
-    // Score 0-100 maps to the chart's vertical span, inverted (higher score = higher on screen).
-    y: CHART_BOTTOM - (point.score / 100) * (CHART_BOTTOM - CHART_TOP),
-    score: point.score,
-    date: point.date,
+// ---- Workspace analytics ---------------------------------------------------------
+// Aggregated server-side over every workspace run (not just the latest page of the
+// history list), and re-fetched silently so the numbers move as runs happen.
+const analytics = ref<WorkspaceAnalyticsDTO | null>(null);
+
+const KIND_ORDER: WorkspaceRunSummaryDTO["kind"][] = ["static", "dynamic", "compare", "refactor"];
+const KIND_BAR_CLASS: Record<WorkspaceRunSummaryDTO["kind"], string> = {
+  static: "bg-primary",
+  dynamic: "bg-secondary",
+  compare: "bg-tertiary",
+  refactor: "bg-outline",
+};
+
+const workspaceTrendPoints = computed(() =>
+  (analytics.value?.trend ?? []).map((p) => ({ label: new Date(p.createdAt).toLocaleString(), value: p.score }))
+);
+
+const kindBreakdown = computed(() => {
+  const counts = analytics.value?.byKind;
+  const total = analytics.value?.totalRuns ?? 0;
+  return KIND_ORDER.map((kind) => ({
+    kind,
+    label: WORKSPACE_KIND_LABEL[kind],
+    count: counts?.[kind] ?? 0,
+    percent: total > 0 ? ((counts?.[kind] ?? 0) / total) * 100 : 0,
   }));
 });
 
-const scoreTrendLinePath = computed(() => {
-  const points = scoreTrendPoints.value;
-  if (points.length === 0) return "";
-  return points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
-});
+const activityMax = computed(() => Math.max(1, ...(analytics.value?.activity ?? []).map((d) => d.count)));
 
-const scoreTrendAreaPath = computed(() => {
-  const points = scoreTrendPoints.value;
-  if (points.length === 0) return "";
-  const last = points[points.length - 1]!;
-  return `${scoreTrendLinePath.value} L${last.x},${CHART_HEIGHT} L${points[0]!.x},${CHART_HEIGHT} Z`;
+const scoreDelta = computed(() => {
+  const a = analytics.value;
+  return a && a.latestScore !== null && a.previousScore !== null ? a.latestScore - a.previousScore : null;
 });
 
 async function loadRepoAnalyses() {
@@ -152,23 +173,81 @@ async function loadRepoAnalyses() {
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 }
 
+// Fetches the recent-runs table and the aggregate analytics together. Failures
+// keep whatever is already on screen rather than blanking the dashboard.
+async function loadWorkspace() {
+  const [list, stats] = await Promise.all([
+    request<WorkspaceRunSummaryDTO[]>("/workspace-history", { query: { limit: 50 } }).catch(() => null),
+    request<WorkspaceAnalyticsDTO>("/workspace-history/analytics").catch(() => null),
+  ]);
+  if (list) workspaceRuns.value = list;
+  if (stats) analytics.value = stats;
+  if (list || stats) lastUpdated.value = Date.now();
+}
+
 async function load() {
   loading.value = true;
   try {
     await featureFlags.load();
-
-    const [, workspaceHistory] = await Promise.all([
-      featureFlags.repoAnalysisEnabled ? loadRepoAnalyses() : Promise.resolve(),
-      request<WorkspaceRunSummaryDTO[]>("/workspace-history", { query: { limit: 50 } }).catch(() => []),
-    ]);
-
-    workspaceRuns.value = workspaceHistory;
+    await Promise.all([featureFlags.repoAnalysisEnabled ? loadRepoAnalyses() : Promise.resolve(), loadWorkspace()]);
+    lastRepoLoad = Date.now();
   } finally {
     loading.value = false;
   }
 }
 
-onMounted(load);
+// ---- Live refresh -------------------------------------------------------------------
+// The dashboard used to fetch once on load, so it went stale the moment a run finished
+// anywhere else (another tab, the workspace). It now re-fetches silently: every
+// 30 s while visible, whenever the tab regains focus, and on demand.
+const REFRESH_INTERVAL_MS = 30_000;
+const TICK_MS = 5_000;
+const REPO_REFRESH_MIN_MS = 60_000; // repo analyses cost one request per submission, so refresh them less eagerly
+
+const refreshing = ref(false);
+const lastUpdated = ref<number | null>(null);
+const now = ref(Date.now());
+let lastRepoLoad = 0;
+let tickTimer: ReturnType<typeof setInterval> | null = null;
+
+async function refresh(options: { includeRepo?: boolean } = {}) {
+  if (refreshing.value || loading.value) return;
+  refreshing.value = true;
+  try {
+    const repoDue = featureFlags.repoAnalysisEnabled && (options.includeRepo || Date.now() - lastRepoLoad > REPO_REFRESH_MIN_MS);
+    await Promise.all([loadWorkspace(), repoDue ? loadRepoAnalyses().then(() => (lastRepoLoad = Date.now())).catch(() => undefined) : Promise.resolve()]);
+  } finally {
+    refreshing.value = false;
+  }
+}
+
+function onTabVisible() {
+  if (document.visibilityState === "visible") refresh();
+}
+
+const updatedLabel = computed(() => {
+  if (lastUpdated.value === null) return "";
+  const seconds = Math.max(0, Math.round((now.value - lastUpdated.value) / 1000));
+  if (seconds < 10) return "Updated just now";
+  if (seconds < 60) return `Updated ${seconds}s ago`;
+  return `Updated ${Math.floor(seconds / 60)}m ago`;
+});
+
+onMounted(() => {
+  load();
+  document.addEventListener("visibilitychange", onTabVisible);
+  window.addEventListener("focus", onTabVisible);
+  tickTimer = setInterval(() => {
+    now.value = Date.now();
+    if (document.visibilityState === "visible" && lastUpdated.value !== null && now.value - lastUpdated.value >= REFRESH_INTERVAL_MS) refresh();
+  }, TICK_MS);
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", onTabVisible);
+  window.removeEventListener("focus", onTabVisible);
+  if (tickTimer) clearInterval(tickTimer);
+});
 
 // Toggled on from the Config menu after the initial load skipped it.
 watch(
@@ -185,6 +264,19 @@ watch(
     <div>
       <h1 class="font-display-lg text-display-lg text-on-surface mb-2">Enterprise Dashboard</h1>
       <p class="text-body-sm text-on-surface-variant">Real-time code quality metrics and analysis history.</p>
+    </div>
+    <div class="flex items-center gap-2 text-body-sm text-on-surface-variant">
+      <span v-if="updatedLabel" aria-live="polite">{{ updatedLabel }}</span>
+      <button
+        type="button"
+        class="flex items-center rounded-lg border border-outline-variant p-1.5 transition-colors hover:bg-surface-container-high disabled:opacity-60"
+        :disabled="refreshing"
+        title="Refresh now"
+        aria-label="Refresh dashboard"
+        @click="refresh({ includeRepo: true })"
+      >
+        <span class="material-symbols-outlined text-[18px]" :class="refreshing ? 'animate-spin' : ''">refresh</span>
+      </button>
     </div>
   </div>
 
@@ -235,6 +327,85 @@ watch(
       <p class="text-display-lg font-display-lg text-on-surface">{{ avgScore !== null ? avgScore.toFixed(1) : "—" }}</p>
     </div>
   </div>
+
+  <section class="mb-lg" aria-labelledby="workspace-analytics-heading">
+    <div class="mb-sm flex items-baseline justify-between">
+      <h2 id="workspace-analytics-heading" class="font-headline-md text-headline-md text-on-surface">Workspace Analytics</h2>
+      <NuxtLink to="/workspace/compare" class="text-label-caps font-label-caps text-primary hover:underline">Open Workspace →</NuxtLink>
+    </div>
+
+    <div class="grid grid-cols-2 gap-md mb-md lg:grid-cols-4">
+      <div class="bg-surface-container border border-outline-variant p-md rounded">
+        <h3 class="mb-sm text-label-caps font-label-caps uppercase tracking-wider text-on-surface-variant">Avg ECQS Score</h3>
+        <p class="text-display-lg font-display-lg text-on-surface">{{ analytics?.avgScore != null ? analytics.avgScore.toFixed(1) : "—" }}</p>
+        <p class="mt-1 text-body-sm text-on-surface-variant">across {{ analytics?.scored ?? 0 }} scored {{ analytics?.scored === 1 ? "run" : "runs" }}</p>
+      </div>
+      <div class="bg-surface-container border border-outline-variant p-md rounded">
+        <h3 class="mb-sm text-label-caps font-label-caps uppercase tracking-wider text-on-surface-variant">Latest Score</h3>
+        <p class="flex items-baseline gap-2 text-display-lg font-display-lg text-on-surface">
+          {{ analytics?.latestScore != null ? analytics.latestScore.toFixed(1) : "—" }}
+          <span
+            v-if="scoreDelta !== null && scoreDelta !== 0"
+            class="flex items-center text-body-sm font-medium"
+            :class="scoreDelta > 0 ? 'text-primary' : 'text-error'"
+            :title="`${scoreDelta > 0 ? 'Up' : 'Down'} ${Math.abs(scoreDelta).toFixed(1)} from the previous run`"
+          >
+            <span class="material-symbols-outlined text-[16px]">{{ scoreDelta > 0 ? "arrow_upward" : "arrow_downward" }}</span>
+            {{ Math.abs(scoreDelta).toFixed(1) }}
+          </span>
+        </p>
+        <p class="mt-1 text-body-sm text-on-surface-variant">{{ scoreDelta === null ? "most recent scored run" : "vs the previous scored run" }}</p>
+      </div>
+      <div class="bg-surface-container border border-outline-variant p-md rounded">
+        <h3 class="mb-sm text-label-caps font-label-caps uppercase tracking-wider text-on-surface-variant">Best Score</h3>
+        <p class="text-display-lg font-display-lg text-on-surface">{{ analytics?.bestScore != null ? analytics.bestScore.toFixed(1) : "—" }}</p>
+        <p class="mt-1 text-body-sm text-on-surface-variant">highest across all runs</p>
+      </div>
+      <div class="bg-surface-container border border-outline-variant p-md rounded">
+        <h3 class="mb-sm text-label-caps font-label-caps uppercase tracking-wider text-on-surface-variant">Runs · Last 14 Days</h3>
+        <p class="text-display-lg font-display-lg text-on-surface">{{ (analytics?.activity ?? []).reduce((sum, d) => sum + d.count, 0) }}</p>
+        <div class="mt-2 flex h-6 items-end gap-0.5" role="img" aria-label="Runs per day over the last 14 days">
+          <span
+            v-for="day in analytics?.activity ?? []"
+            :key="day.date"
+            class="flex-1 rounded-sm"
+            :class="day.count > 0 ? 'bg-primary' : 'bg-surface-container-highest'"
+            :style="{ height: `${day.count > 0 ? Math.max(12, (day.count / activityMax) * 100) : 8}%` }"
+            :title="`${day.date}: ${day.count} run${day.count === 1 ? '' : 's'}`"
+          />
+        </div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 gap-md lg:grid-cols-3">
+      <div class="bg-surface-container border border-outline-variant rounded p-md lg:col-span-2">
+        <h3 class="mb-1 font-headline-md text-headline-md text-on-surface">Score Trend</h3>
+        <p class="mb-4 text-label-caps font-label-caps uppercase tracking-widest text-on-surface-variant">
+          {{ workspaceTrendPoints.length > 0 ? `Last ${workspaceTrendPoints.length} scored runs` : "No data yet" }}
+        </p>
+        <div v-if="workspaceTrendPoints.length >= 2" class="h-32 w-full">
+          <ScoreTrendChart :points="workspaceTrendPoints" aria-label="ECQS score of recent workspace runs" />
+        </div>
+        <p v-else class="text-body-sm text-on-surface-variant">
+          {{ workspaceTrendPoints.length === 1 ? "One scored run so far - a trend needs at least two." : "Run a static analysis in the Workspace to start tracking a trend." }}
+        </p>
+      </div>
+      <div class="bg-surface-container border border-outline-variant rounded p-md">
+        <h3 class="mb-4 font-headline-md text-headline-md text-on-surface">Runs by Type</h3>
+        <ul class="space-y-3">
+          <li v-for="item in kindBreakdown" :key="item.kind">
+            <div class="mb-1 flex justify-between text-body-sm">
+              <span class="text-on-surface">{{ item.label }}</span>
+              <span class="font-code-sm text-code-sm text-on-surface-variant">{{ item.count }}</span>
+            </div>
+            <div class="h-2 overflow-hidden rounded-full bg-surface-container-highest">
+              <div class="h-full rounded-full transition-[width] duration-500" :class="KIND_BAR_CLASS[item.kind]" :style="{ width: `${item.percent}%` }" />
+            </div>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </section>
 
   <div class="grid grid-cols-1 gap-md mb-lg" :class="featureFlags.repoAnalysisEnabled ? 'lg:grid-cols-2' : ''">
     <div v-if="featureFlags.repoAnalysisEnabled" class="bg-surface-container border border-outline-variant rounded flex flex-col">
@@ -331,26 +502,13 @@ watch(
       </div>
     </div>
     <div v-if="scoreTrendPoints.length >= 2" class="h-32 w-full relative mb-4">
-      <svg class="w-full h-full overflow-visible" :viewBox="`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`">
-        <defs>
-          <linearGradient id="chartGradientDark" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stop-color="#c3c0ff" stop-opacity="0.15" />
-            <stop offset="100%" stop-color="#c3c0ff" stop-opacity="0" />
-          </linearGradient>
-        </defs>
-        <line v-for="y in [10, 50, 90, 130]" :key="y" stroke="#464555" stroke-dasharray="2 4" x1="0" :x2="CHART_WIDTH" :y1="y" :y2="y" />
-        <path :d="scoreTrendAreaPath" fill="url(#chartGradientDark)" />
-        <path :d="scoreTrendLinePath" fill="none" stroke="#c3c0ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" />
-        <circle v-for="p in scoreTrendPoints" :key="p.date" :cx="p.x" :cy="p.y" r="3" fill="#c3c0ff">
-          <title>{{ new Date(p.date).toLocaleDateString() }}: {{ p.score.toFixed(1) }}</title>
-        </circle>
-      </svg>
+      <ScoreTrendChart :points="scoreTrendPoints" aria-label="ECQS score of repo analyses" />
     </div>
     <p v-if="scoreTrendPoints.length === 0" class="text-body-sm text-on-surface-variant">
       No scored analyses yet. Submit and evaluate a repo to start tracking a trend.
     </p>
     <p v-else-if="scoreTrendPoints.length === 1" class="text-body-sm text-on-surface-variant">
-      Only one scored analysis so far ({{ scoreTrendPoints[0]!.score.toFixed(1) }}) - a trend needs at least two.
+      Only one scored analysis so far ({{ scoreTrendPoints[0]!.value.toFixed(1) }}) - a trend needs at least two.
     </p>
     <p v-else class="text-body-sm text-on-surface-variant">
       ECQS score across all completed, evaluated repo analyses - oldest to newest.

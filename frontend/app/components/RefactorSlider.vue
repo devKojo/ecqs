@@ -57,7 +57,7 @@ const SEVERITY_CLASSES: Record<string, string> = {
     @keydown.left.prevent="go(-1)"
     @keydown.right.prevent="go(1)"
   >
-    <div class="flex items-center justify-between gap-3 px-4 py-2 border-b border-outline-variant bg-surface-container-low">
+    <div data-pdf-hide class="flex items-center justify-between gap-3 px-4 py-2 border-b border-outline-variant bg-surface-container-low">
       <button
         class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high disabled:opacity-40 transition-colors flex items-center"
         :disabled="count < 2"
