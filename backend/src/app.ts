@@ -13,6 +13,7 @@ import { workspaceRouter } from "@modules/workspace/workspace.routes";
 import { workspaceHistoryRouter } from "@modules/workspace-history/workspace-history.routes";
 import { weightProfilesRouter } from "@modules/weight-profiles/weight-profiles.routes";
 import { configRouter } from "@modules/config/config.routes";
+import { clientErrorResponse, describeZodError } from "./shared/http-errors";
 
 export function createApp() {
   const app = express();
@@ -36,11 +37,16 @@ export function createApp() {
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ZodError) {
-      res.status(400).json({ error: "ValidationError", details: err.flatten() });
+      res.status(400).json({ error: describeZodError(err), code: "ValidationError", details: err.flatten() });
+      return;
+    }
+    const clientError = clientErrorResponse(err);
+    if (clientError) {
+      res.status(clientError.status).json({ error: clientError.error });
       return;
     }
     console.error(err);
-    res.status(500).json({ error: "InternalServerError" });
+    res.status(500).json({ error: "Something went wrong on our side. Please try again in a moment.", code: "InternalServerError" });
   });
 
   return app;

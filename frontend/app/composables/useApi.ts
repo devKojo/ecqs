@@ -12,7 +12,7 @@ export async function handleUnauthorized(): Promise<void> {
   const auth = useAuthStore();
   auth.logout();
   const route = useRoute();
-  await navigateTo({ path: "/login", query: { redirect: route.fullPath } });
+  await navigateTo({ path: "/login", query: { redirect: route.fullPath, reason: "expired" } });
 }
 
 export function useApi() {
@@ -30,10 +30,8 @@ export function useApi() {
         },
       });
     } catch (err: unknown) {
-      const fetchErr = err as { response?: { status?: number; _data?: { error?: string } }; message?: string };
-      const status = fetchErr.response?.status;
-      const message = fetchErr.response?._data?.error || fetchErr.message || "Request failed";
-      const apiError: ApiError = new Error(message);
+      const status = apiErrorStatus(err);
+      const apiError: ApiError = new Error(friendlyApiMessage(err));
       apiError.status = status;
 
       if (status === 401) {

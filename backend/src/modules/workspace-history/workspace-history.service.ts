@@ -43,6 +43,7 @@ export async function listWorkspaceRuns(options: {
   userId: string;
   kind?: WorkspaceRunKind;
   limit?: number;
+  offset?: number;
   deleted?: boolean;
 }): Promise<WorkspaceRunSummaryDTO[]> {
   const rows = await prisma.workspaceRun.findMany({
@@ -53,6 +54,7 @@ export async function listWorkspaceRuns(options: {
     },
     orderBy: options.deleted ? { deletedAt: "desc" } : { createdAt: "desc" },
     take: options.limit ?? 50,
+    skip: options.offset ?? 0,
   });
   return rows.map((row) => {
     const sourceA = row.sourceA as unknown as { filename: string } | null;

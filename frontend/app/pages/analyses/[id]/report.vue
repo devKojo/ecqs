@@ -75,7 +75,7 @@ onMounted(() => {
     </div>
 
     <div class="bg-surface-container border border-outline-variant rounded-xl p-6">
-      <div v-if="loading" class="text-body-sm text-on-surface-variant">Loading…</div>
+      <PageLoading v-if="loading" label="Loading analysis" />
 
       <div v-else-if="report" class="space-y-4">
         <div class="flex items-center gap-3">

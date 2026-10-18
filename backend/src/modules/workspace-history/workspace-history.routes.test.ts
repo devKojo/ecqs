@@ -52,6 +52,19 @@ describe("workspace-history routes", () => {
     expect(workspaceHistoryService.listWorkspaceRuns).toHaveBeenCalledWith({ kind: "compare", limit: 5, userId });
   });
 
+  it("GET / passes the paging offset through", async () => {
+    vi.mocked(workspaceHistoryService.listWorkspaceRuns).mockResolvedValue([]);
+
+    await request(buildApp()).get("/api/workspace-history?limit=50&offset=50").set("Authorization", auth);
+
+    expect(workspaceHistoryService.listWorkspaceRuns).toHaveBeenCalledWith({ limit: 50, offset: 50, userId });
+  });
+
+  it("GET / rejects a negative offset", async () => {
+    const res = await request(buildApp()).get("/api/workspace-history?offset=-1").set("Authorization", auth);
+    expect(res.status).toBe(400);
+  });
+
   it("GET / rejects an invalid kind", async () => {
     const res = await request(buildApp()).get("/api/workspace-history?kind=bogus").set("Authorization", auth);
     expect(res.status).toBe(400);

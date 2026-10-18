@@ -160,9 +160,9 @@ const BALANCED_DEFAULT_WEIGHTS: WeightMap = { ms: 0.25, ais: 0.2, ss: 0.2, ts: 0
 // the one marked default in Weight Profiles when none is chosen. An unknown
 // profile id is surfaced to the caller; any other lookup failure falls back to
 // the balanced defaults.
-export async function resolveWorkspaceWeights(weightProfileId?: string): Promise<WeightMap> {
+export async function resolveWorkspaceWeights(userId: string, weightProfileId?: string): Promise<WeightMap> {
   try {
-    return await resolveWeights(weightProfileId);
+    return await resolveWeights(userId, weightProfileId);
   } catch (err) {
     if (err instanceof WeightProfileNotFoundError && weightProfileId) throw err;
     console.error("Failed to resolve weight profile, using balanced defaults", err);

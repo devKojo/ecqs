@@ -43,6 +43,8 @@ export const listWorkspaceRunsQuerySchema = z.object({
     .transform((v) => v === "true")
     .optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
+  // How many runs to skip, for "load more" paging.
+  offset: z.coerce.number().int().min(0).optional(),
 });
 
 export interface WorkspaceAnalyticsDTO {

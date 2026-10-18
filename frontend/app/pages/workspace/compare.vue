@@ -10,6 +10,7 @@ definePageMeta({ middleware: "auth", layout: "app" });
 useHead({ title: "Code Comparison Workspace | ECQS" });
 
 const { request } = useApi();
+const toast = useToast();
 
 const supportedLanguages = ref<SupportedLanguagesInfo | null>(null);
 const showManifestDetails = ref(false);
@@ -54,11 +55,11 @@ onMounted(async () => {
   try {
     supportedLanguages.value = await request<SupportedLanguagesInfo>("/workspace/supported-languages");
   } catch {
-    // purely informational - a fetch failure just means the indicator stays hidden
+    // The workspace still works without it; just say why the language list is missing.
+    toast.push("Couldn't load the supported-languages list. You can still analyse code.", { tone: "error" });
   }
 });
 
-const toast = useToast();
 const confirmingClear = ref(false);
 
 function clearWorkspace() {
@@ -173,6 +174,15 @@ const runningRefactor = ref(false);
 const runningCompare = ref(false);
 const actionError = ref("");
 const loadingRun = ref(false);
+
+// The error terminal sits below the editors, so a failure would otherwise go unnoticed.
+watch(actionError, (message) => {
+  if (message) toast.push(message.split("\n")[0] ?? message, { tone: "error", duration: 8000 });
+});
+
+function scrollToResults(id: string) {
+  nextTick(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+}
 // Which of the refactor suggestions the slider is showing.
 const refactorIndex = ref(0);
 
@@ -198,7 +208,7 @@ async function loadWeightProfiles() {
       workspace.weightProfileId = null;
     }
   } catch {
-    // selector just stays on "Default" if profiles can't be loaded
+    toast.push("Couldn't load your weight profiles. Scoring will use the default profile.", { tone: "error" });
   }
 }
 
@@ -227,8 +237,8 @@ function editorFindings(side: "A" | "B"): EditorFinding[] {
 const findingsA = computed(() => editorFindings("A"));
 const findingsB = computed(() => editorFindings("B"));
 
-const bothLoaded = computed(() => sourceA.code.trim().length > 0 && sourceB.code.trim().length > 0);
-const anyLoaded = computed(() => sourceA.code.trim().length > 0 || sourceB.code.trim().length > 0);
+const bothLoaded = computed(() => hasCode("A") && hasCode("B"));
+const anyLoaded = computed(() => hasCode("A") || hasCode("B"));
 
 function setMode(mode: InputMode) {
   inputMode.value = mode;
@@ -308,8 +318,22 @@ async function confirmZipChoice(choice: { A: string | null; B: string | null }) 
 }
 
 async function fetchFromUrl(side: "A" | "B") {
-  const url = side === "A" ? urlA.value : urlB.value;
-  if (!url.trim()) return;
+  const url = (side === "A" ? urlA.value : urlB.value).trim();
+  if (fetchingUrl[side]) return;
+  if (!url) {
+    urlError[side] = `Enter a URL for Source ${side} first.`;
+    return;
+  }
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      urlError[side] = "Only http(s) URLs are allowed.";
+      return;
+    }
+  } catch {
+    urlError[side] = "That doesn't look like a valid URL. Include the full address, e.g. https://raw.githubusercontent.com/...";
+    return;
+  }
   urlError[side] = "";
   fetchingUrl[side] = true;
   try {
@@ -318,6 +342,7 @@ async function fetchFromUrl(side: "A" | "B") {
       body: { url },
     });
     replaceSource(side, result.filename, result.content);
+    toast.push(`Loaded ${result.filename} into Source ${side}`, { tone: "success", duration: 3000 });
   } catch (err) {
     urlError[side] = err instanceof Error ? err.message : "Failed to fetch source";
   } finally {
@@ -439,6 +464,13 @@ const COMPONENT_ROWS: { key: string; label: string }[] = [
   { key: "documentation", label: "Documentation" },
   { key: "performance", label: "Performance" },
 ];
+// Component scores for the radar overlay, one record per source.
+const radarValues = computed(() => {
+  const result = compareResult.value;
+  const pick = (side: "A" | "B") => Object.fromEntries(COMPONENT_ROWS.map((c) => [c.key, result?.refactorQuality[side].breakdown[c.key]?.value ?? 0]));
+  return { A: pick("A"), B: pick("B") };
+});
+
 const showRefactorBreakdown = reactive<{ A: boolean; B: boolean }>({ A: false, B: false });
 const compareSectionRef = ref<HTMLElement | null>(null);
 const exportingComparePdf = ref(false);
@@ -629,6 +661,12 @@ async function runAnalysisFor(kind: "static" | "dynamic", sides: ("A" | "B")[]) 
 
   actionError.value = errors.join("\n");
   running.value = false;
+
+  const succeeded = sides.filter((side) => (kind === "static" ? staticResults[side] : dynamicResults[side]));
+  if (succeeded.length) {
+    toast.push(`${label} analysis complete for Source ${succeeded.join(" & ")}`, { tone: "success", duration: 3000 });
+    scrollToResults(`${kind}-results`);
+  }
 }
 
 // Which source(s) the Static / Dynamic buttons run on, chosen with the dropdown
@@ -637,11 +675,34 @@ type RunTarget = "both" | "A" | "B";
 const staticTarget = ref<RunTarget>("both");
 const dynamicTarget = ref<RunTarget>("both");
 const targetSides = (target: RunTarget): ("A" | "B")[] => (target === "both" ? ALL_SIDES : [target]);
-const hasCode = (side: "A" | "B") => (side === "A" ? sourceA : sourceB).code.trim().length > 0;
+const MAX_SOURCE_CHARS = 200_000;
+const overLimit = (side: "A" | "B") => (side === "A" ? sourceA : sourceB).code.length > MAX_SOURCE_CHARS;
+// A side is runnable if it has code and fits the server's limit.
+const hasCode = (side: "A" | "B") => (side === "A" ? sourceA : sourceB).code.trim().length > 0 && !overLimit(side);
 const canRun = (target: RunTarget) => targetSides(target).some(hasCode);
+const limitHint = (side: "A" | "B") => `Source ${side} is over the ${MAX_SOURCE_CHARS.toLocaleString()}-character limit - shorten it first`;
 
-const runStaticAnalysis = (sides: ("A" | "B")[] = ALL_SIDES) => runAnalysisFor("static", sides.filter((s) => (s === "A" ? sourceA : sourceB).code.trim()));
-const runDynamicAnalysis = (sides: ("A" | "B")[] = ALL_SIDES) => runAnalysisFor("dynamic", sides.filter((s) => (s === "A" ? sourceA : sourceB).code.trim()));
+// Only sides that actually have code are sent: an empty source never produces a request.
+const runStaticAnalysis = (sides: ("A" | "B")[] = ALL_SIDES) => runAnalysisFor("static", sides.filter(hasCode));
+const runDynamicAnalysis = (sides: ("A" | "B")[] = ALL_SIDES) => runAnalysisFor("dynamic", sides.filter(hasCode));
+
+// Why a button is disabled, so it never just looks broken.
+function runHint(target: RunTarget): string {
+  if (canRun(target)) return "";
+  const tooLong = targetSides(target).find(overLimit);
+  if (tooLong) return limitHint(tooLong);
+  return target === "both" ? "Add code to Source A or B first" : `Source ${target} is empty - add code first`;
+}
+const refactorHint = computed(() =>
+  hasCode(refactorSide.value) ? "" : overLimit(refactorSide.value) ? limitHint(refactorSide.value) : `Source ${refactorSide.value} is empty - add code first`
+);
+const compareHint = computed(() => {
+  if (bothLoaded.value) return "";
+  const tooLong = ALL_SIDES.find(overLimit);
+  if (tooLong) return limitHint(tooLong);
+  if (!anyLoaded.value) return "Add code to both sources to compare";
+  return `Source ${hasCode("A") ? "B" : "A"} is empty - add code to compare`;
+});
 
 async function runRefactor() {
   const side = refactorSide.value;
@@ -659,6 +720,10 @@ async function runRefactor() {
     );
     refactorIndex.value = 0;
     drawerOpen.value = true;
+    toast.push(
+      refactorResult.value?.suggestions.length ? "Refactor suggestions ready" : "No refactor suggestions - this code looks clean",
+      { tone: "success", duration: 3000 }
+    );
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : "Refactor generation failed";
   } finally {
@@ -681,6 +746,7 @@ async function runCompare() {
       },
     });
     drawerOpen.value = true;
+    toast.push("Comparison complete", { tone: "success", duration: 3000 });
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : "Comparison failed";
   } finally {
@@ -691,7 +757,7 @@ async function runCompare() {
 
 <template>
   <div class="flex flex-col gap-4 -m-margin p-margin pb-24 min-h-[calc(100vh-64px)]">
-    <div class="flex items-start justify-between gap-4">
+    <div class="flex flex-wrap items-start justify-between gap-4">
       <div>
         <h1 class="font-display-lg text-display-lg text-on-surface mb-1">Code Comparison Workspace</h1>
         <p class="text-body-sm text-on-surface-variant">Paste, upload, or link two code sources for pairwise AI comparison and per-side analysis.</p>
@@ -809,7 +875,7 @@ async function runCompare() {
       <span class="ml-auto text-body-sm text-on-surface-variant italic">Pairwise Comparison Mode Active</span>
     </section>
 
-    <section v-if="inputMode === 'file'" class="flex gap-4">
+    <section v-if="inputMode === 'file'" class="flex flex-col sm:flex-row gap-4">
       <FileDropZone
         label="Upload or drop a file for Source A"
         hint="Saved to S3 · up to 200 KB"
@@ -839,17 +905,17 @@ async function runCompare() {
       />
     </section>
 
-    <section v-else-if="inputMode === 'url'" class="flex gap-4">
+    <section v-else-if="inputMode === 'url'" class="flex flex-col sm:flex-row gap-4">
       <div class="flex-1 flex gap-2">
-        <input v-model="urlA" type="url" placeholder="Raw file URL for Source A" class="flex-1 bg-surface border border-outline-variant rounded px-3 py-2 text-body-sm input-field outline-none text-on-surface">
-        <button :disabled="fetchingUrl.A" class="bg-primary text-on-primary px-4 py-2 rounded text-body-sm font-medium disabled:opacity-60" @click="fetchFromUrl('A')">
-          {{ fetchingUrl.A ? "Fetching…" : "Fetch" }}
+        <input v-model="urlA" type="text" inputmode="url" aria-label="URL for Source A" placeholder="Raw file URL for Source A" class="flex-1 bg-surface border rounded px-3 py-2 text-body-sm input-field outline-none text-on-surface" :class="urlError.A ? 'border-error' : 'border-outline-variant'" @input="urlError.A = ''" @keydown.enter.prevent="fetchFromUrl('A')">
+        <button :disabled="fetchingUrl.A" class="bg-primary text-on-primary px-4 py-2 rounded text-body-sm font-medium disabled:opacity-60 flex items-center gap-2" @click="fetchFromUrl('A')">
+          <span v-if="fetchingUrl.A" class="material-symbols-outlined animate-spin text-[16px]">progress_activity</span>{{ fetchingUrl.A ? "Fetching…" : "Fetch" }}
         </button>
       </div>
       <div class="flex-1 flex gap-2">
-        <input v-model="urlB" type="url" placeholder="Raw file URL for Source B" class="flex-1 bg-surface border border-outline-variant rounded px-3 py-2 text-body-sm input-field outline-none text-on-surface">
-        <button :disabled="fetchingUrl.B" class="bg-primary text-on-primary px-4 py-2 rounded text-body-sm font-medium disabled:opacity-60" @click="fetchFromUrl('B')">
-          {{ fetchingUrl.B ? "Fetching…" : "Fetch" }}
+        <input v-model="urlB" type="text" inputmode="url" aria-label="URL for Source B" placeholder="Raw file URL for Source B" class="flex-1 bg-surface border rounded px-3 py-2 text-body-sm input-field outline-none text-on-surface" :class="urlError.B ? 'border-error' : 'border-outline-variant'" @input="urlError.B = ''" @keydown.enter.prevent="fetchFromUrl('B')">
+        <button :disabled="fetchingUrl.B" class="bg-primary text-on-primary px-4 py-2 rounded text-body-sm font-medium disabled:opacity-60 flex items-center gap-2" @click="fetchFromUrl('B')">
+          <span v-if="fetchingUrl.B" class="material-symbols-outlined animate-spin text-[16px]">progress_activity</span>{{ fetchingUrl.B ? "Fetching…" : "Fetch" }}
         </button>
       </div>
     </section>
@@ -859,8 +925,8 @@ async function runCompare() {
     </section>
 
     <section class="flex flex-col">
-     <div ref="editorRow" class="flex items-start">
-      <div class="flex flex-col gap-2 min-w-0 shrink-0 grow-0" :style="{ flexBasis: `calc(${splitPercent}% - 8px)` }">
+     <div ref="editorRow" class="flex flex-col md:flex-row items-stretch md:items-start gap-4 md:gap-0" :style="{ '--split': `calc(${splitPercent}% - 8px)` }">
+      <div class="flex flex-col gap-2 min-w-0 md:shrink-0 md:grow-0 md:[flex-basis:var(--split)]">
         <div v-if="editorHasConflict.A || canUndo.A || canRedo.A" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-container border border-outline-variant text-body-sm">
           <span class="material-symbols-outlined text-[16px] text-secondary">merge</span>
           <span class="text-on-surface-variant">{{ editorHasConflict.A ? "Unresolved refactor suggestion in Source A" : "Refactor resolved in Source A" }}</span>
@@ -887,6 +953,7 @@ async function runCompare() {
           :language-options="supportedLanguages?.staticAnalysisLanguages ?? []"
           :height="editorHeight"
           :findings="findingsA"
+          :max-chars="MAX_SOURCE_CHARS"
           @update:code="sourceA.code = $event"
           @update:filename="sourceA.filename = $event"
           @update:manual-language="sourceA.manualLanguage = $event"
@@ -905,7 +972,7 @@ async function runCompare() {
         :aria-valuemax="SPLIT.max"
         tabindex="0"
         title="Drag to resize · double-click to reset"
-        class="group relative flex w-4 shrink-0 cursor-col-resize touch-none items-center justify-center self-stretch outline-none"
+        class="group relative hidden md:flex w-4 shrink-0 cursor-col-resize touch-none items-center justify-center self-stretch outline-none"
         @pointerdown="splitDrag.start"
         @keydown="onSplitKey"
         @dblclick="resetLayout"
@@ -941,6 +1008,7 @@ async function runCompare() {
           :language-options="supportedLanguages?.staticAnalysisLanguages ?? []"
           :height="editorHeight"
           :findings="findingsB"
+          :max-chars="MAX_SOURCE_CHARS"
           @update:code="sourceB.code = $event"
           @update:filename="sourceB.filename = $event"
           @update:manual-language="sourceB.manualLanguage = $event"
@@ -970,7 +1038,7 @@ async function runCompare() {
     </section>
 
     <section
-      class="fixed bottom-0 left-64 z-20 px-margin py-4 flex flex-wrap items-center gap-4 bg-surface-container border-t border-outline-variant shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
+      class="rounded-lg border md:rounded-none md:border-x-0 md:border-b-0 px-3 md:px-margin md:fixed md:bottom-0 md:left-64 md:z-20 py-3 md:py-4 flex flex-wrap items-center gap-4 bg-surface-container border-t border-outline-variant shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
       :class="isResizingDrawer ? '' : 'transition-[right] duration-300'"
       :style="{ right: drawerOpen && hasDrawerContent ? `${drawerWidth}px` : '0px' }"
     >
@@ -978,10 +1046,12 @@ async function runCompare() {
         <AppSelect v-model="staticTarget" :options="TARGET_OPTIONS" aria-label="Source for static analysis" placement="top" button-class="rounded-md px-2 py-2 hover:bg-surface-container-high" />
         <button
           :disabled="!canRun(staticTarget) || runningStatic"
+          :title="runHint(staticTarget)"
+          :aria-busy="runningStatic"
           class="bg-primary text-on-primary px-4 py-2 rounded-lg flex items-center gap-2 font-bold hover:shadow-lg transition-all active:scale-[0.98] disabled:opacity-50"
           @click="runStaticAnalysis(targetSides(staticTarget))"
         >
-          <span class="material-symbols-outlined">analytics</span>
+          <span class="material-symbols-outlined" :class="runningStatic ? 'animate-spin' : ''">{{ runningStatic ? "progress_activity" : "analytics" }}</span>
           {{ runningStatic ? "Analyzing…" : "Run Static Analysis" }}
         </button>
       </div>
@@ -989,30 +1059,37 @@ async function runCompare() {
         <AppSelect v-model="dynamicTarget" :options="TARGET_OPTIONS" aria-label="Source for dynamic analysis" placement="top" button-class="rounded-md px-2 py-2 hover:bg-surface-container-high" />
         <button
           :disabled="!canRun(dynamicTarget) || runningDynamic"
+          :title="runHint(dynamicTarget)"
+          :aria-busy="runningDynamic"
           class="bg-secondary text-on-secondary px-4 py-2 rounded-lg flex items-center gap-2 font-bold hover:shadow-lg transition-all active:scale-[0.98] disabled:opacity-50"
           @click="runDynamicAnalysis(targetSides(dynamicTarget))"
         >
-          <span class="material-symbols-outlined">query_stats</span>
+          <span class="material-symbols-outlined" :class="runningDynamic ? 'animate-spin' : ''">{{ runningDynamic ? "progress_activity" : "query_stats" }}</span>
           {{ runningDynamic ? "Running…" : "Run Dynamic Analysis" }}
         </button>
       </div>
       <div class="flex items-center gap-2 border border-outline-variant rounded-lg px-2 py-1">
         <AppSelect v-model="refactorSide" :options="SIDE_OPTIONS" aria-label="Source to refactor" placement="top" button-class="rounded-md px-2 py-2 hover:bg-surface-container-high" />
         <button
-          :disabled="!anyLoaded || runningRefactor"
+          :disabled="!hasCode(refactorSide) || runningRefactor"
+          :title="refactorHint"
+          :aria-busy="runningRefactor"
           class="bg-tertiary text-on-tertiary px-4 py-2 rounded-lg flex items-center gap-2 font-bold hover:shadow-lg transition-all active:scale-[0.98] disabled:opacity-50"
           @click="runRefactor"
         >
-          <span class="material-symbols-outlined">auto_fix_high</span>
+          <span class="material-symbols-outlined" :class="runningRefactor ? 'animate-spin' : ''">{{ runningRefactor ? "progress_activity" : "auto_fix_high" }}</span>
           {{ runningRefactor ? "Generating…" : "Generate Refactor" }}
         </button>
       </div>
+      <span v-if="compareHint && !runningCompare" class="ml-auto text-body-sm text-on-surface-variant" role="status">{{ compareHint }}</span>
       <button
         :disabled="!bothLoaded || runningCompare"
-        class="ml-auto bg-surface-container-highest border border-outline-variant text-on-surface px-6 py-2.5 rounded-lg flex items-center gap-2 font-bold hover:bg-surface-container-high transition-all active:scale-[0.98] disabled:opacity-50"
+        :title="compareHint"
+        :aria-busy="runningCompare"
+        class="bg-surface-container-highest border border-outline-variant text-on-surface px-6 py-2.5 rounded-lg flex items-center gap-2 font-bold hover:bg-surface-container-high transition-all active:scale-[0.98] disabled:opacity-50"
         @click="runCompare"
       >
-        <span class="material-symbols-outlined">compare_arrows</span>
+        <span class="material-symbols-outlined" :class="runningCompare ? 'animate-spin' : ''">{{ runningCompare ? "progress_activity" : "compare_arrows" }}</span>
         {{ runningCompare ? "Comparing…" : "Compare Sources" }}
       </button>
       <button
@@ -1025,9 +1102,14 @@ async function runCompare() {
       </button>
     </section>
 
+    <div v-if="runningStatic || runningDynamic || runningCompare || runningRefactor || loadingRun" class="flex items-center gap-3 rounded-lg border border-outline-variant bg-surface-container px-4 py-3 text-body-sm text-on-surface-variant" role="status" aria-live="polite">
+      <span class="material-symbols-outlined animate-spin text-primary text-[20px]">progress_activity</span>
+      {{ loadingRun ? "Loading saved run…" : runningCompare ? "Comparing both sources — this can take up to a minute…" : runningRefactor ? "Generating refactor suggestions — this can take up to a minute…" : runningDynamic ? "Running code in the sandbox…" : "Analysing…" }}
+    </div>
+
     <ErrorTerminal v-if="actionError" :message="actionError" />
 
-    <section v-if="staticResults.A || staticResults.B" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <section v-if="staticResults.A || staticResults.B" id="static-results" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div v-for="side in (['A', 'B'] as const)" :key="side">
         <div v-if="staticResults[side]" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden flex flex-col">
           <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between gap-3 shrink-0">
@@ -1082,14 +1164,14 @@ async function runCompare() {
       </AppModal>
     </template>
 
-    <section v-if="dynamicResults.A || dynamicResults.B" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <section v-if="dynamicResults.A || dynamicResults.B" id="dynamic-results" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div v-for="side in (['A', 'B'] as const)" :key="side">
         <div v-if="dynamicResults[side]" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
           <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between gap-3">
             <span class="font-headline-md text-headline-md text-on-surface">Dynamic Analysis — Source {{ side }}</span>
             <div class="flex items-center gap-2">
               <span v-if="dynamicResults[side]!.supported" class="text-code-xs font-code-xs text-on-surface-variant">
-                exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms
+                exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms<template v-if="dynamicResults[side]!.timedOut"> · <span class="text-error font-bold">timed out</span></template>
               </span>
               <button
                 class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center"
@@ -1114,7 +1196,7 @@ async function runCompare() {
       <AppModal v-model="maximized.dynamic[side]" :title="`Dynamic Analysis — Source ${side}`" size="xl" tall body-class="flex flex-col">
         <template #header>
           <span v-if="dynamicResults[side]?.supported" class="text-code-xs font-code-xs text-on-surface-variant">
-            exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms
+            exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms<template v-if="dynamicResults[side]!.timedOut"> · <span class="text-error font-bold">timed out</span></template>
           </span>
         </template>
         <template v-if="dynamicResults[side]">
@@ -1175,6 +1257,16 @@ async function runCompare() {
                 <span class="material-symbols-outlined text-[16px] text-primary">arrow_right</span>{{ d }}
               </li>
             </ul>
+
+            <div class="border-t border-outline-variant pt-3 mb-4">
+              <h4 class="text-label-caps font-label-caps text-secondary uppercase tracking-wider mb-2">Component Comparison</h4>
+              <CompareRadarChart
+                :a="radarValues.A"
+                :b="radarValues.B"
+                label-a="Source A"
+                label-b="Source B"
+              />
+            </div>
 
             <div class="border-t border-outline-variant pt-3">
               <h4 class="text-label-caps font-label-caps text-secondary uppercase tracking-wider mb-2">

@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { UnsafeUrlError, FetchFailedError } from "@infra/net/safe-fetch";
+import { SandboxUnavailableError } from "@infra/sandbox/docker-sandbox";
 import { saveWorkspaceRun } from "@modules/workspace-history/workspace-history.service";
 import type { WorkspaceRunKind, WorkspaceRunSource } from "@modules/workspace-history/workspace-history.types";
 import {
@@ -74,7 +75,7 @@ export async function fetchSourceHandler(req: Request, res: Response, next: Next
 export async function staticAnalysisHandler(req: Request, res: Response, next: NextFunction) {
   try {
     const input = staticAnalysisSchema.parse(req.body);
-    const weights = await resolveWorkspaceWeights(input.weightProfileId);
+    const weights = await resolveWorkspaceWeights(req.user!.sub, input.weightProfileId);
     const result = await analyzeStatic(input.code, input.language, input.filename, weights);
     const source: WorkspaceRunSource = { filename: input.filename ?? `snippet.${input.language}`, language: input.language, code: input.code };
     const runId = await saveRunSafely("static", req.user!.sub, source, null, result);
@@ -92,6 +93,10 @@ export async function dynamicAnalysisHandler(req: Request, res: Response, next: 
     const runId = await saveRunSafely("dynamic", req.user!.sub, source, null, result);
     res.json({ ...result, runId });
   } catch (err) {
+    if (err instanceof SandboxUnavailableError) {
+      res.status(503).json({ error: err.message });
+      return;
+    }
     next(err);
   }
 }
@@ -111,7 +116,7 @@ export async function refactorSnippetHandler(req: Request, res: Response, next: 
 export async function compareSnippetsHandler(req: Request, res: Response, next: NextFunction) {
   try {
     const input = compareSnippetsSchema.parse(req.body);
-    const weights = await resolveWorkspaceWeights(input.weightProfileId);
+    const weights = await resolveWorkspaceWeights(req.user!.sub, input.weightProfileId);
     const { fullStaticResult, ...comparison } = await compareSources(input, weights);
 
     const [staticRunIdA, staticRunIdB] = await Promise.all([

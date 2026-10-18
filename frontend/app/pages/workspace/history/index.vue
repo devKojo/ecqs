@@ -17,6 +17,8 @@ const { request } = useApi();
 
 const runs = ref<RunSummary[]>([]);
 const loading = ref(true);
+const loadingMore = ref(false);
+const hasMore = ref(false);
 const error = ref("");
 const kindFilter = ref<"" | RunSummary["kind"]>("");
 const showDeleted = ref(false);
@@ -49,20 +51,51 @@ const KIND_ICONS: Record<RunSummary["kind"], string> = {
   refactor: "auto_fix_high",
 };
 
+const PAGE_SIZE = 50;
+// Bumped on every (re)load so a slow response for an old filter can't overwrite a newer one.
+let loadSeq = 0;
+
+async function fetchPage(offset: number) {
+  return request<RunSummary[]>("/workspace-history", {
+    query: {
+      limit: PAGE_SIZE,
+      ...(offset ? { offset } : {}),
+      ...(kindFilter.value ? { kind: kindFilter.value } : {}),
+      ...(showDeleted.value ? { deleted: "true" } : {}),
+    },
+  });
+}
+
 async function load() {
+  const seq = ++loadSeq;
   loading.value = true;
   error.value = "";
   try {
-    runs.value = await request<RunSummary[]>("/workspace-history", {
-      query: {
-        ...(kindFilter.value ? { kind: kindFilter.value } : {}),
-        ...(showDeleted.value ? { deleted: "true" } : {}),
-      },
-    });
+    const page = await fetchPage(0);
+    if (seq !== loadSeq) return;
+    runs.value = page;
+    hasMore.value = page.length === PAGE_SIZE;
   } catch (err) {
+    if (seq !== loadSeq) return;
     error.value = err instanceof Error ? err.message : "Failed to load workspace history";
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
+  }
+}
+
+async function loadMore() {
+  const seq = loadSeq;
+  loadingMore.value = true;
+  try {
+    const page = await fetchPage(runs.value.length);
+    if (seq !== loadSeq) return;
+    const known = new Set(runs.value.map((r) => r.id));
+    runs.value = [...runs.value, ...page.filter((r) => !known.has(r.id))];
+    hasMore.value = page.length === PAGE_SIZE;
+  } catch (err) {
+    toast.push(err instanceof Error ? err.message : "Couldn't load more runs", { tone: "error" });
+  } finally {
+    loadingMore.value = false;
   }
 }
 
@@ -87,7 +120,7 @@ async function deleteRun(run: RunSummary) {
       duration: UNDO_WINDOW_MS,
     });
   } catch (err) {
-    error.value = err instanceof Error ? err.message : "Failed to delete workspace run";
+    toast.push(err instanceof Error ? err.message : "Failed to delete workspace run", { tone: "error" });
   } finally {
     busyId.value = null;
   }
@@ -102,7 +135,7 @@ async function restoreRun(id: string) {
     // Restored from the toast while viewing live runs: bring it back into the list.
     if (!showDeleted.value) await load();
   } catch (err) {
-    error.value = err instanceof Error ? err.message : "Failed to restore workspace run";
+    toast.push(err instanceof Error ? err.message : "Failed to restore workspace run", { tone: "error" });
   } finally {
     busyId.value = null;
   }
@@ -117,7 +150,7 @@ async function purgeRun() {
     runs.value = runs.value.filter((r) => r.id !== target.id);
     toast.push("Run permanently deleted", { tone: "success", duration: 3000 });
   } catch (err) {
-    error.value = err instanceof Error ? err.message : "Failed to permanently delete workspace run";
+    toast.push(err instanceof Error ? err.message : "Failed to permanently delete workspace run", { tone: "error" });
   } finally {
     busyId.value = null;
     purgeTarget.value = null;
@@ -172,17 +205,28 @@ async function purgeRun() {
       </div>
     </div>
 
-    <ErrorTerminal v-if="error" :message="error" />
+    <div v-if="error" class="flex items-center gap-3" role="alert">
+      <ErrorTerminal class="flex-1" :message="error" />
+      <button class="shrink-0 px-3 py-2 rounded-lg border border-outline-variant text-body-sm font-medium text-on-surface hover:bg-surface-container-high" @click="load">
+        Try again
+      </button>
+    </div>
 
-    <div v-if="loading" class="text-body-sm text-on-surface-variant">Loading…</div>
+    <div v-if="loading" class="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden" role="status" aria-label="Loading workspace history">
+      <div v-for="n in 5" :key="n" class="flex items-center gap-4 p-4 border-b border-outline-variant last:border-b-0 animate-pulse">
+        <div class="h-4 w-36 rounded bg-surface-container-highest" />
+        <div class="h-4 w-24 rounded bg-surface-container-highest" />
+        <div class="h-4 w-40 rounded bg-surface-container-highest ml-auto" />
+      </div>
+    </div>
 
-    <div v-else-if="runs.length === 0" class="bg-surface-container border border-outline-variant rounded-xl p-8 text-center">
+    <div v-else-if="runs.length === 0 && !error" class="bg-surface-container border border-outline-variant rounded-xl p-8 text-center">
       <p class="text-body-sm text-on-surface-variant">
         {{ showDeleted ? "No deleted runs." : "No workspace runs yet. Run a static/dynamic analysis, comparison, or refactor from the Workspace to see it here." }}
       </p>
     </div>
 
-    <div v-else class="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden">
+    <div v-else-if="runs.length" class="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden">
       <table class="w-full text-left">
         <thead>
           <tr class="bg-surface-container text-secondary font-label-caps text-label-caps uppercase tracking-wider">
@@ -218,7 +262,7 @@ async function purgeRun() {
                     class="text-primary hover:underline text-label-caps font-label-caps disabled:opacity-60"
                     @click="restoreRun(run.id)"
                   >
-                    Restore
+                    {{ busyId === run.id ? "Restoring…" : "Restore" }}
                   </button>
                   <button class="text-label-caps font-label-caps text-error hover:underline" @click="purgeTarget = run">Delete forever</button>
                 </template>
@@ -229,7 +273,7 @@ async function purgeRun() {
                     class="text-label-caps font-label-caps text-error hover:underline disabled:opacity-60"
                     @click="deleteRun(run)"
                   >
-                    Delete
+                    {{ busyId === run.id ? "Deleting…" : "Delete" }}
                   </button>
                 </template>
               </div>
@@ -237,6 +281,12 @@ async function purgeRun() {
           </tr>
         </tbody>
       </table>
+      <div v-if="hasMore" class="flex justify-center p-3 border-t border-outline-variant">
+        <button :disabled="loadingMore" class="px-4 py-1.5 rounded-lg border border-outline-variant text-body-sm font-medium text-on-surface hover:bg-surface-container-high disabled:opacity-60 flex items-center gap-2" @click="loadMore">
+          <span v-if="loadingMore" class="material-symbols-outlined animate-spin text-[16px]">progress_activity</span>
+          {{ loadingMore ? "Loading…" : "Load more" }}
+        </button>
+      </div>
     </div>
 
     <ConfirmDialog

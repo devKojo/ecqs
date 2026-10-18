@@ -175,14 +175,27 @@ async function loadRepoAnalyses() {
 
 // Fetches the recent-runs table and the aggregate analytics together. Failures
 // keep whatever is already on screen rather than blanking the dashboard.
+const loadError = ref("");
+const toast = useToast();
+
 async function loadWorkspace() {
+  let failure: unknown = null;
   const [list, stats] = await Promise.all([
-    request<WorkspaceRunSummaryDTO[]>("/workspace-history", { query: { limit: 50 } }).catch(() => null),
-    request<WorkspaceAnalyticsDTO>("/workspace-history/analytics").catch(() => null),
+    request<WorkspaceRunSummaryDTO[]>("/workspace-history", { query: { limit: 50 } }).catch((err) => ((failure = err), null)),
+    request<WorkspaceAnalyticsDTO>("/workspace-history/analytics").catch((err) => ((failure = err), null)),
   ]);
   if (list) workspaceRuns.value = list;
   if (stats) analytics.value = stats;
   if (list || stats) lastUpdated.value = Date.now();
+  if (failure) {
+    const message = failure instanceof Error ? failure.message : "Couldn't load the dashboard.";
+    // First load with nothing to show: say so instead of presenting zeros. Later refreshes keep the
+    // data on screen and just flag that it may be stale.
+    if (!list && !stats && lastUpdated.value === null) loadError.value = message;
+    else toast.push(`Couldn't refresh the dashboard: ${message}`, { tone: "error" });
+  } else {
+    loadError.value = "";
+  }
 }
 
 async function load() {
@@ -278,6 +291,12 @@ watch(
         <span class="material-symbols-outlined text-[18px]" :class="refreshing ? 'animate-spin' : ''">refresh</span>
       </button>
     </div>
+  </div>
+
+  <div v-if="loadError" class="mb-lg flex items-center gap-3 rounded-lg border border-error bg-error-container/20 px-4 py-3 text-body-sm text-error" role="alert">
+    <span class="material-symbols-outlined text-[20px]">error</span>
+    <span class="flex-1">{{ loadError }}</span>
+    <button type="button" class="shrink-0 rounded-lg border border-error px-3 py-1 font-medium hover:bg-error/10" @click="load">Try again</button>
   </div>
 
   <div

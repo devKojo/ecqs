@@ -53,21 +53,34 @@ export const useAuthStore = defineStore("auth", {
     async login(email: string, password: string) {
       const config = useRuntimeConfig();
       const cookie = useAuthCookie();
-      const result = await $fetch<AuthResult>("/auth/login", {
-        baseURL: config.public.apiBase,
-        method: "POST",
-        body: { email, password },
-      });
+      let result: AuthResult;
+      try {
+        result = await $fetch<AuthResult>("/auth/login", {
+          baseURL: config.public.apiBase,
+          method: "POST",
+          body: { email, password },
+        });
+      } catch (err) {
+        // 400 (malformed body) and 401 are both "those credentials didn't work" - never hint which
+        // field was wrong.
+        const status = apiErrorStatus(err);
+        throw new Error(status === 400 || status === 401 ? "Invalid email or password." : friendlyApiMessage(err, "Sign in failed. Please try again."));
+      }
       this.persist(result, cookie);
     },
     async register(fullName: string, email: string, password: string) {
       const config = useRuntimeConfig();
       const cookie = useAuthCookie();
-      const result = await $fetch<AuthResult>("/auth/register", {
-        baseURL: config.public.apiBase,
-        method: "POST",
-        body: { fullName, email, password },
-      });
+      let result: AuthResult;
+      try {
+        result = await $fetch<AuthResult>("/auth/register", {
+          baseURL: config.public.apiBase,
+          method: "POST",
+          body: { fullName, email, password },
+        });
+      } catch (err) {
+        throw new Error(friendlyApiMessage(err, "Account creation failed. Please try again."));
+      }
       this.persist(result, cookie);
     },
     logout() {

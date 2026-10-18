@@ -52,6 +52,8 @@ const props = defineProps<{
   height?: number;
   // Findings from the latest static analysis, drawn as squiggles/gutter markers.
   findings?: EditorFinding[];
+  // Server-side cap on source length; the footer turns red once the code is over it.
+  maxChars?: number;
 }>();
 
 const emit = defineEmits<{
@@ -362,7 +364,13 @@ const SHORTCUTS: [string, string][] = [
         <span v-if="status.cursors > 1" class="text-primary font-medium">{{ status.cursors }} cursors</span>
       </div>
       <div class="flex items-center gap-3 shrink-0">
-        <span>{{ status.lines }} {{ status.lines === 1 ? "line" : "lines" }} · {{ status.chars.toLocaleString() }} chars</span>
+        <span
+          :class="maxChars && status.chars > maxChars ? 'text-error font-bold' : ''"
+          :title="maxChars && status.chars > maxChars ? `Over the ${maxChars.toLocaleString()}-character limit by ${(status.chars - maxChars).toLocaleString()}` : undefined"
+          :role="maxChars && status.chars > maxChars ? 'alert' : undefined"
+        >
+          {{ status.lines }} {{ status.lines === 1 ? "line" : "lines" }} · {{ status.chars.toLocaleString() }}<template v-if="maxChars"> / {{ maxChars.toLocaleString() }}</template> chars<template v-if="maxChars && status.chars > maxChars"> · too long</template>
+        </span>
         <span class="hidden sm:inline">Spaces: 2</span>
         <button type="button" class="hover:text-on-surface hover:underline" :aria-pressed="wordWrap" title="Toggle word wrap (Alt+Z)" @click="toggleWrap">
           Wrap: {{ wordWrap ? "on" : "off" }}

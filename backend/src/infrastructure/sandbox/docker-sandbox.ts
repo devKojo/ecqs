@@ -9,6 +9,25 @@ const SANDBOX_BUILD_CONTEXT = path.resolve(__dirname, "../../../sandbox");
 const TIMEOUT_SECONDS = Number(process.env.SANDBOX_TIMEOUT_SECONDS) || 120;
 const MEMORY_MB = Number(process.env.SANDBOX_MEMORY_MB) || 512;
 const HANG_GRACE_MS = 15_000;
+// A pasted snippet should finish quickly; repo-level stages (clone, install, test) get the full limit.
+const SNIPPET_TIMEOUT_SECONDS = Number(process.env.SANDBOX_SNIPPET_TIMEOUT_SECONDS) || 30;
+// `timeout` exits 124 when it had to stop the command, 137 when it was SIGKILLed.
+const TIMEOUT_EXIT_CODES = new Set([124, 137]);
+
+// Docker itself can't be reached (daemon stopped, socket missing, image can't be built).
+export class SandboxUnavailableError extends Error {
+  constructor() {
+    super("The code sandbox is unavailable right now. Please try again in a few minutes.");
+  }
+}
+
+function isDockerUnreachable(err: unknown): boolean {
+  const e = err as { code?: string; errno?: string; message?: string };
+  return (
+    ["ECONNREFUSED", "ENOENT", "EPIPE", "ECONNRESET", "ETIMEDOUT", "EACCES"].includes(e?.code ?? e?.errno ?? "") ||
+    /connect|docker daemon|socket hang up|no such image/i.test(e?.message ?? "")
+  );
+}
 
 export interface SandboxRunResult {
   exitCode: number | null;
@@ -62,14 +81,17 @@ interface RunOptions {
   network?: boolean;
   /** Host directories to bind-mount into the container, e.g. a shared acquired-repo workspace. */
   mounts?: BindMount[];
+  /** Defaults to SANDBOX_TIMEOUT_SECONDS. */
+  timeoutSeconds?: number;
 }
 
-async function runInSandbox({ env, script, outputLimit, network = true, mounts = [] }: RunOptions): Promise<SandboxRunResult> {
-  await ensureImage();
-
-  const container = await docker.createContainer({
+async function runInSandbox({ env, script, outputLimit, network = true, mounts = [], timeoutSeconds = TIMEOUT_SECONDS }: RunOptions): Promise<SandboxRunResult> {
+  let container: Docker.Container;
+  try {
+    await ensureImage();
+    container = await docker.createContainer({
     Image: SANDBOX_IMAGE,
-    Cmd: ["timeout", `${TIMEOUT_SECONDS}s`, "sh", "-c", script],
+    Cmd: ["timeout", `${timeoutSeconds}s`, "sh", "-c", script],
     // GIT_TERMINAL_PROMPT=0 makes git fail fast instead of hanging on a
     // credential prompt for private/nonexistent repos (belt-and-braces
     // alongside Tty: false below, which already denies it a real terminal).
@@ -84,7 +106,11 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
       AutoRemove: false,
       Binds: mounts.map((m) => `${m.hostPath}:${m.containerPath}${m.readOnly ? ":ro" : ""}`),
     },
-  });
+    });
+  } catch (err) {
+    if (isDockerUnreachable(err)) throw new SandboxUnavailableError();
+    throw err;
+  }
 
   const startedAt = Date.now();
   let timedOut = false;
@@ -105,7 +131,7 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
     const waitResult = await Promise.race([
       container.wait(),
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error("SANDBOX_HANG_TIMEOUT")), TIMEOUT_SECONDS * 1000 + HANG_GRACE_MS)
+        setTimeout(() => reject(new Error("SANDBOX_HANG_TIMEOUT")), timeoutSeconds * 1000 + HANG_GRACE_MS)
       ),
     ]).catch(async () => {
       timedOut = true;
@@ -113,7 +139,9 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
       return { StatusCode: null as number | null };
     });
 
-    const output = truncate(Buffer.concat(chunks).toString("utf8"), outputLimit);
+    if (waitResult.StatusCode !== null && TIMEOUT_EXIT_CODES.has(waitResult.StatusCode)) timedOut = true;
+    let output = truncate(Buffer.concat(chunks).toString("utf8"), outputLimit);
+    if (timedOut) output += `${output && !output.endsWith("\n") ? "\n" : ""}[Execution timed out after ${timeoutSeconds}s and was stopped]\n`;
 
     return {
       exitCode: waitResult.StatusCode,
@@ -279,5 +307,6 @@ export async function runSnippet(code: string, language: string): Promise<Sandbo
     script: SNIPPET_SCRIPT,
     outputLimit: 10_000,
     network: false,
+    timeoutSeconds: SNIPPET_TIMEOUT_SECONDS,
   });
 }

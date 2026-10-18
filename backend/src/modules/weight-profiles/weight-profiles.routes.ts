@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { requireAuth } from "@modules/auth/auth.middleware";
 import {
   createWeightProfileHandler,
   deleteWeightProfileHandler,
@@ -8,6 +9,8 @@ import {
 } from "./weight-profiles.controller";
 
 export const weightProfilesRouter = Router();
+
+weightProfilesRouter.use(requireAuth);
 
 weightProfilesRouter.get("/", listWeightProfilesHandler);
 weightProfilesRouter.post("/", createWeightProfileHandler);

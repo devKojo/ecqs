@@ -10,7 +10,7 @@ export const registerSchema = z.object({
     .min(1, "Full name is required")
     .max(100)
     .regex(FULL_NAME_PATTERN, "Full name may contain alphabetic characters only"),
-  email: z.string().email(),
+  email: z.string().trim().toLowerCase().email("Enter a valid email address"),
   password: z
     .string()
     .min(8, "Password must be at least 8 characters")
@@ -20,8 +20,8 @@ export const registerSchema = z.object({
 });
 
 export const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
+  email: z.string().trim().toLowerCase().email("Enter a valid email address"),
+  password: z.string().min(1, "Password is required"),
 });
 
 export type RegisterInput = z.infer<typeof registerSchema>;

@@ -22,12 +22,18 @@ const COMPONENT_LABELS: Record<(typeof COMPONENT_KEYS)[number], string> = {
 };
 
 const { request } = useApi();
+const toast = useToast();
+
+const NAME_MAX = 100;
+const DESCRIPTION_MAX = 500;
 
 const profiles = ref<WeightProfileDTO[]>([]);
 const loading = ref(true);
 const error = ref("");
 const saving = ref(false);
 const editingId = ref<string | null>(null);
+const busyId = ref<string | null>(null);
+const deleteTarget = ref<WeightProfileDTO | null>(null);
 
 function emptyForm() {
   return {
@@ -42,6 +48,17 @@ const showForm = ref(false);
 
 const weightTotal = computed(() => COMPONENT_KEYS.reduce((sum, k) => sum + (Number(form.weights[k]) || 0), 0));
 const totalValid = computed(() => Math.abs(weightTotal.value - 100) < 0.5);
+// Each weight has to be a percentage on its own: -10 + 110 also "sums to 100".
+const weightsInRange = computed(() => COMPONENT_KEYS.every((k) => Number.isFinite(Number(form.weights[k])) && form.weights[k] >= 0 && form.weights[k] <= 100));
+const nameError = computed(() => (form.name.length > NAME_MAX ? `Name can be at most ${NAME_MAX} characters` : ""));
+const descriptionError = computed(() => (form.description.length > DESCRIPTION_MAX ? `Description can be at most ${DESCRIPTION_MAX} characters` : ""));
+const canSave = computed(() => totalValid.value && weightsInRange.value && Boolean(form.name.trim()) && !nameError.value && !descriptionError.value);
+const saveHint = computed(() => {
+  if (!form.name.trim()) return "Enter a name to save";
+  if (!weightsInRange.value) return "Each weight must be between 0 and 100";
+  if (!totalValid.value) return "Weights must sum to 100% to save";
+  return "";
+});
 
 async function load() {
   loading.value = true;
@@ -75,7 +92,7 @@ function cancelForm() {
 }
 
 async function save() {
-  if (!totalValid.value || !form.name.trim()) return;
+  if (!canSave.value || saving.value) return;
   saving.value = true;
   error.value = "";
   try {
@@ -87,6 +104,7 @@ async function save() {
       await request("/weight-profiles", { method: "POST", body });
     }
     showForm.value = false;
+    toast.push(editingId.value ? "Profile updated" : "Profile created", { tone: "success", duration: 3000 });
     await load();
   } catch (err) {
     error.value = err instanceof Error ? err.message : "Failed to save weight profile";
@@ -97,21 +115,33 @@ async function save() {
 
 async function makeDefault(id: string) {
   error.value = "";
+  busyId.value = id;
   try {
     await request(`/weight-profiles/${id}/default`, { method: "PUT" });
     await load();
+    toast.push("Default profile updated", { tone: "success", duration: 3000 });
   } catch (err) {
     error.value = err instanceof Error ? err.message : "Failed to set the default weight profile";
+  } finally {
+    busyId.value = null;
   }
 }
 
-async function remove(id: string) {
+async function remove() {
+  const target = deleteTarget.value;
+  if (!target) return;
   error.value = "";
+  busyId.value = target.id;
   try {
-    await request(`/weight-profiles/${id}`, { method: "DELETE" });
+    await request(`/weight-profiles/${target.id}`, { method: "DELETE" });
+    deleteTarget.value = null;
     await load();
+    toast.push(`Deleted "${target.name}"`, { tone: "success", duration: 3000 });
   } catch (err) {
+    deleteTarget.value = null;
     error.value = err instanceof Error ? err.message : "Failed to delete weight profile";
+  } finally {
+    busyId.value = null;
   }
 }
 
@@ -134,35 +164,45 @@ onMounted(load);
       </button>
     </div>
 
-    <ErrorTerminal v-if="error" :message="error" />
+    <div v-if="error" class="flex items-center gap-3" role="alert">
+      <ErrorTerminal class="flex-1" :message="error" />
+      <button v-if="!profiles.length" class="shrink-0 px-3 py-2 rounded-lg border border-outline-variant text-body-sm font-medium hover:bg-surface-container-high" @click="load">Try again</button>
+    </div>
 
     <div v-if="showForm" class="bg-surface-container-lowest border border-outline-variant rounded-xl p-6 space-y-4">
       <h2 class="font-headline-md text-headline-md text-on-surface">{{ editingId ? "Edit Profile" : "New Profile" }}</h2>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <label class="space-y-1">
           <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">Name</span>
-          <input v-model="form.name" type="text" class="w-full bg-surface border border-outline-variant rounded px-3 py-2 text-body-sm outline-none">
+          <input v-model="form.name" type="text" :maxlength="NAME_MAX + 20" class="w-full bg-surface border rounded px-3 py-2 text-body-sm outline-none" :class="nameError ? 'border-error' : 'border-outline-variant'">
+          <span class="flex justify-between text-[11px]" :class="nameError ? 'text-error' : 'text-on-surface-variant'">
+            <span>{{ nameError }}</span><span>{{ form.name.length }}/{{ NAME_MAX }}</span>
+          </span>
         </label>
         <label class="space-y-1">
           <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">Description</span>
-          <input v-model="form.description" type="text" class="w-full bg-surface border border-outline-variant rounded px-3 py-2 text-body-sm outline-none">
+          <input v-model="form.description" type="text" :maxlength="DESCRIPTION_MAX + 20" class="w-full bg-surface border rounded px-3 py-2 text-body-sm outline-none" :class="descriptionError ? 'border-error' : 'border-outline-variant'">
+          <span class="flex justify-between text-[11px]" :class="descriptionError ? 'text-error' : 'text-on-surface-variant'">
+            <span>{{ descriptionError }}</span><span>{{ form.description.length }}/{{ DESCRIPTION_MAX }}</span>
+          </span>
         </label>
       </div>
 
       <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
         <label v-for="k in COMPONENT_KEYS" :key="k" class="space-y-1">
           <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">{{ COMPONENT_LABELS[k] }} %</span>
-          <input v-model.number="form.weights[k]" type="number" min="0" max="100" class="w-full bg-surface border border-outline-variant rounded px-3 py-2 text-body-sm outline-none">
+          <input v-model.number="form.weights[k]" type="number" min="0" max="100" step="1" class="w-full bg-surface border rounded px-3 py-2 text-body-sm outline-none" :class="form.weights[k] < 0 || form.weights[k] > 100 ? 'border-error' : 'border-outline-variant'">
         </label>
       </div>
 
-      <p class="text-body-sm" :class="totalValid ? 'text-primary' : 'text-error'">
-        Total: {{ weightTotal }}% {{ totalValid ? "" : "— weights must sum to 100%" }}
+      <p class="text-body-sm" :class="totalValid && weightsInRange ? 'text-primary' : 'text-error'" role="status">
+        Total: {{ weightTotal }}% {{ !weightsInRange ? "— each weight must be between 0 and 100" : totalValid ? "" : "— weights must sum to 100%" }}
       </p>
 
       <div class="flex gap-3">
         <button
-          :disabled="saving || !totalValid || !form.name.trim()"
+          :disabled="saving || !canSave"
+          :title="saveHint"
           class="bg-primary text-on-primary px-4 py-2 rounded font-label-caps text-label-caps uppercase tracking-wider hover:bg-primary-container transition-all disabled:opacity-60"
           @click="save"
         >
@@ -175,7 +215,13 @@ onMounted(load);
     </div>
 
     <div class="bg-surface-container border border-outline-variant rounded overflow-hidden">
-      <div v-if="loading" class="p-md text-center text-body-sm text-on-surface-variant">Loading…</div>
+      <div v-if="loading" class="divide-y divide-outline-variant" role="status" aria-label="Loading weight profiles">
+        <div v-for="n in 3" :key="n" class="flex items-center gap-4 px-4 py-4 animate-pulse">
+          <div class="h-4 w-40 rounded bg-surface-container-highest" />
+          <div class="h-4 w-56 rounded bg-surface-container-highest" />
+          <div class="h-4 w-32 rounded bg-surface-container-highest ml-auto" />
+        </div>
+      </div>
       <div v-else-if="profiles.length === 0" class="p-md text-center text-body-sm text-on-surface-variant">No weight profiles yet.</div>
       <table v-else class="w-full text-left border-collapse">
         <thead>
@@ -200,12 +246,13 @@ onMounted(load);
             </td>
             <td class="px-md py-3 text-right">
               <div class="flex gap-3 justify-end">
-                <button v-if="!p.isDefault" class="text-primary hover:text-primary-fixed text-label-caps font-label-caps" @click="makeDefault(p.id)">Set as default</button>
+                <button v-if="!p.isDefault" :disabled="busyId === p.id" class="text-primary hover:text-primary-fixed text-label-caps font-label-caps disabled:opacity-60" @click="makeDefault(p.id)">{{ busyId === p.id ? "Saving…" : "Set as default" }}</button>
                 <button class="text-primary hover:text-primary-fixed text-label-caps font-label-caps" @click="startEdit(p)">Edit</button>
                 <button
                   v-if="!p.isDefault"
-                  class="text-error hover:text-error text-label-caps font-label-caps"
-                  @click="remove(p.id)"
+                  :disabled="busyId === p.id"
+                  class="text-error hover:text-error text-label-caps font-label-caps disabled:opacity-60"
+                  @click="deleteTarget = p"
                 >
                   Delete
                 </button>
@@ -215,5 +262,16 @@ onMounted(load);
         </tbody>
       </table>
     </div>
+
+    <ConfirmDialog
+      :model-value="deleteTarget !== null"
+      title="Delete this profile?"
+      :message="deleteTarget ? `“${deleteTarget.name}” will be removed. Analyses that used it keep their scores.` : ''"
+      confirm-label="Delete"
+      tone="danger"
+      :loading="busyId !== null && busyId === deleteTarget?.id"
+      @update:model-value="!$event && (deleteTarget = null)"
+      @confirm="remove"
+    />
   </div>
 </template>

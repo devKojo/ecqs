@@ -49,7 +49,7 @@ onUnmounted(() => {
 
 <template>
   <div class="max-w-[700px] mx-auto space-y-6">
-    <div v-if="notFound" class="text-body-sm text-error">Analysis not found.</div>
+    <PageNotFound v-if="notFound" title="Analysis not found" message="It may have been deleted, or it may belong to a different account." back-to="/workspace/history" back-label="Back to history" />
     <template v-else-if="analysis">
       <AppBreadcrumbs :items="[{ label: 'Dashboard', to: '/dashboard' }, { label: 'Analysis Pipeline' }]" />
       <div>
