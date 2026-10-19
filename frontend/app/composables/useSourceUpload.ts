@@ -83,7 +83,9 @@ export function useSourceUpload() {
           return;
         }
         if (xhr.status === 401) handleUnauthorized();
-        reject(new UploadFailedError(body?.error ?? `The upload failed (HTTP ${xhr.status}). Please try again.`));
+        // Only a real sentence from our API is shown; anything else (e.g. `error: true` from the web server) gets the generic text.
+        const apiMessage = typeof body?.error === "string" && body.error.trim() ? body.error : null;
+        reject(new UploadFailedError(apiMessage ?? `The upload failed (HTTP ${xhr.status}). Please try again.`));
       };
       xhr.onerror = () => reject(new UploadFailedError("Couldn't reach the server. Check your connection and try again."));
       xhr.ontimeout = () => reject(new UploadFailedError("The upload timed out. Please try again."));
