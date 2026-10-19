@@ -124,7 +124,7 @@ async function onSubmit() {
 
     <div class="text-center space-y-4 mt-4">
       <div class="flex justify-center items-center gap-4 text-on-surface-variant">
-        <a class="font-body-sm text-body-sm hover:text-primary transition-colors" href="#">Documentation</a>
+        <NuxtLink class="font-body-sm text-body-sm hover:text-primary transition-colors" to="/docs">Documentation</NuxtLink>
         <span class="w-1 h-1 bg-outline-variant rounded-full" />
         <a class="font-body-sm text-body-sm hover:text-primary transition-colors" href="#">System Status</a>
         <span class="w-1 h-1 bg-outline-variant rounded-full" />

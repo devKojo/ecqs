@@ -44,6 +44,7 @@ function logout() {
           <NuxtLink v-if="featureFlags.repoAnalysisEnabled" class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/projects">Projects</NuxtLink>
           <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/workspace/compare">Workspace</NuxtLink>
           <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/settings/weight-profiles">Weight Profiles</NuxtLink>
+          <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors pb-1" active-class="text-primary font-bold border-b-2 border-primary" to="/docs">Docs</NuxtLink>
         </nav>
       </div>
       <div class="flex items-center gap-4">
@@ -76,7 +77,7 @@ function logout() {
       </NuxtLink>
       <nav class="flex flex-col gap-1 md:hidden border-b border-outline-variant pb-2 mb-2" aria-label="Main">
         <NuxtLink
-          v-for="item in [{ to: '/dashboard', icon: 'dashboard', label: 'Dashboard' }, { to: '/workspace/compare', icon: 'compare_arrows', label: 'Workspace' }, { to: '/settings/weight-profiles', icon: 'tune', label: 'Weight Profiles' }]"
+          v-for="item in [{ to: '/dashboard', icon: 'dashboard', label: 'Dashboard' }, { to: '/workspace/compare', icon: 'compare_arrows', label: 'Workspace' }, { to: '/settings/weight-profiles', icon: 'tune', label: 'Weight Profiles' }, { to: '/docs', icon: 'menu_book', label: 'Documentation' }]"
           :key="item.to"
           :to="item.to"
           class="text-on-surface-variant hover:bg-surface-container-high px-3 py-2 flex items-center gap-3 rounded transition-all"

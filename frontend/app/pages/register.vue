@@ -221,7 +221,7 @@ async function onSubmit() {
     <footer class="w-full py-4 px-container-padding flex flex-col md:flex-row justify-between items-center bg-surface-container-lowest border-t border-outline-variant">
       <span class="font-body-sm text-body-sm text-on-surface-variant mb-2 md:mb-0">© 2026 ECQS Enterprise. All rights reserved.</span>
       <div class="flex gap-6">
-        <a class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors" href="#">Documentation</a>
+        <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors" to="/docs">Documentation</NuxtLink>
         <a class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors" href="#">Privacy Policy</a>
         <a class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors" href="#">Terms of Service</a>
       </div>
