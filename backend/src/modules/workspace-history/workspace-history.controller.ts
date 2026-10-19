@@ -4,15 +4,25 @@ import {
   getWorkspaceAnalytics,
   getWorkspaceRun,
   listWorkspaceRuns,
+  listWorkspaceRunsPage,
   purgeWorkspaceRun,
   restoreWorkspaceRun,
 } from "./workspace-history.service";
-import { listWorkspaceRunsQuerySchema } from "./workspace-history.types";
+import { listWorkspaceRunsPageQuerySchema, listWorkspaceRunsQuerySchema } from "./workspace-history.types";
 
 export async function listWorkspaceRunsHandler(req: Request, res: Response, next: NextFunction) {
   try {
     const query = listWorkspaceRunsQuerySchema.parse(req.query);
     res.json(await listWorkspaceRuns({ ...query, userId: req.user!.sub }));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listWorkspaceRunsPageHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const query = listWorkspaceRunsPageQuerySchema.parse(req.query);
+    res.json(await listWorkspaceRunsPage({ ...query, userId: req.user!.sub }));
   } catch (err) {
     next(err);
   }

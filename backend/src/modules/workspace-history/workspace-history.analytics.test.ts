@@ -7,7 +7,18 @@ const run = (id: string, kind: string, iso: string, score: number | null = null)
 describe("summarizeWorkspaceRuns", () => {
   it("returns an empty, zero-filled summary when there are no runs", () => {
     const summary = summarizeWorkspaceRuns([], NOW);
-    expect(summary).toMatchObject({ totalRuns: 0, scored: 0, avgScore: null, bestScore: null, latestScore: null, previousScore: null, trend: [] });
+    expect(summary).toMatchObject({
+      totalRuns: 0,
+      scored: 0,
+      avgScore: null,
+      bestScore: null,
+      latestScore: null,
+      previousScore: null,
+      bestRunId: null,
+      latestRunId: null,
+      previousRunId: null,
+      trend: [],
+    });
     expect(summary.byKind).toEqual({ static: 0, dynamic: 0, compare: 0, refactor: 0 });
     expect(summary.activity).toHaveLength(14);
     expect(summary.activity.at(-1)).toEqual({ date: "2026-10-07", count: 0 });
@@ -38,6 +49,35 @@ describe("summarizeWorkspaceRuns", () => {
     expect(summary.latestScore).toBe(90);
     expect(summary.previousScore).toBe(75);
     expect(summary.trend.map((p) => p.id)).toEqual(["old", "mid", "new"]);
+  });
+
+  it("reports which runs produced the best, latest and previous scores", () => {
+    const summary = summarizeWorkspaceRuns(
+      [
+        run("first", "static", "2026-10-04T10:00:00.000Z", 95),
+        run("middle", "static", "2026-10-05T10:00:00.000Z", 60),
+        run("last", "static", "2026-10-06T10:00:00.000Z", 70),
+        run("unscored", "dynamic", "2026-10-07T10:00:00.000Z"),
+      ],
+      NOW
+    );
+    expect(summary.bestRunId).toBe("first");
+    expect(summary.latestRunId).toBe("last"); // the newest *scored* run, not the newest run
+    expect(summary.previousRunId).toBe("middle");
+  });
+
+  it("links the most recent run when several share the best score", () => {
+    const summary = summarizeWorkspaceRuns(
+      [run("a", "static", "2026-10-04T10:00:00.000Z", 88), run("b", "static", "2026-10-05T10:00:00.000Z", 88), run("c", "static", "2026-10-06T10:00:00.000Z", 70)],
+      NOW
+    );
+    expect(summary.bestScore).toBe(88);
+    expect(summary.bestRunId).toBe("b");
+  });
+
+  it("has a latest run but no previous run when only one run is scored", () => {
+    const summary = summarizeWorkspaceRuns([run("only", "static", "2026-10-06T10:00:00.000Z", 80)], NOW);
+    expect(summary).toMatchObject({ bestRunId: "only", latestRunId: "only", previousRunId: null });
   });
 
   it("keeps only the 30 most recent scored runs in the trend", () => {
