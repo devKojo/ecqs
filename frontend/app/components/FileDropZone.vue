@@ -22,19 +22,25 @@ const busy = computed(() => props.progress !== null);
 
 const STAGE_LABEL = { uploading: "Uploading", processing: "Saving to S3…" } as const;
 
-function pick(file: File | undefined) {
-  if (file && !busy.value) emit("select", file);
+const toast = useToast();
+
+// One file per drop zone: say so when more were offered, instead of silently ignoring the rest.
+function pick(files: FileList | File[] | null | undefined) {
+  const file = files?.[0];
+  if (!file || busy.value) return;
+  if ((files?.length ?? 0) > 1) toast.push(`Only one file can be loaded here - using ${file.name} and ignoring ${(files?.length ?? 1) - 1} other${(files?.length ?? 0) - 1 === 1 ? "" : "s"}.`, { tone: "info" });
+  emit("select", file);
 }
 
 function onChange(event: Event) {
   const el = event.target as HTMLInputElement;
-  pick(el.files?.[0]);
+  pick(el.files);
   el.value = ""; // allow re-selecting the same file
 }
 
 function onDrop(event: DragEvent) {
   dragging.value = false;
-  pick(event.dataTransfer?.files?.[0]);
+  pick(event.dataTransfer?.files);
 }
 </script>
 

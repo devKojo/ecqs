@@ -614,6 +614,17 @@ async function exportStaticAnalysisPdf(side: "A" | "B") {
 
 const ALL_SIDES: ("A" | "B")[] = ["A", "B"];
 
+// The code each side's latest static/dynamic result was produced from, so a result can be flagged
+// once the editor has changed since (null = unknown, e.g. restored from a saved run: never flagged).
+const analysedWith = reactive<Record<"static" | "dynamic", Record<"A" | "B", string | null>>>({
+  static: { A: null, B: null },
+  dynamic: { A: null, B: null },
+});
+function isStale(kind: "static" | "dynamic", side: "A" | "B"): boolean {
+  const analysed = analysedWith[kind][side];
+  return analysed !== null && analysed !== (side === "A" ? sourceA : sourceB).code;
+}
+
 // Runs one analysis kind for the given sides (both by default, or just one from
 // a per-source Run button). Each side is independent: one failing doesn't hide
 // the other's result, and each failure is reported against its own source.
@@ -647,11 +658,13 @@ async function runAnalysisFor(kind: "static" | "dynamic", sides: ("A" | "B")[]) 
             method: "POST",
             body: { code: source.code, language, filename: source.filename, weightProfileId: workspace.weightProfileId ?? undefined },
           });
+          analysedWith.static[side] = source.code;
         } else {
           dynamicResults[side] = await request<DynamicResult>("/workspace/dynamic-analysis", {
             method: "POST",
             body: { code: source.code, language, filename: source.filename },
           });
+          analysedWith.dynamic[side] = source.code;
         }
       } catch (err) {
         errors.push(`${label} analysis failed for Source ${side}: ${err instanceof Error ? err.message : "unknown error"}`);
@@ -1114,6 +1127,11 @@ async function runCompare() {
         <div v-if="staticResults[side]" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden flex flex-col">
           <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between gap-3 shrink-0">
             <span class="font-headline-md text-headline-md text-on-surface">Static Analysis — Source {{ side }}</span>
+            <span
+              v-if="isStale('static', side)"
+              class="rounded-full border border-tertiary px-2 py-0.5 text-[11px] font-medium text-tertiary"
+              title="The code changed after this analysis ran. Run Static Analysis again to refresh it."
+            >Out of date — re-run</span>
             <div class="flex items-center gap-2">
               <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">ECQS</span>
               <span class="font-code-md text-code-md font-bold" :class="interpretationColor(staticResults[side]!.ecqs.interpretation)">
@@ -1169,6 +1187,11 @@ async function runCompare() {
         <div v-if="dynamicResults[side]" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
           <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between gap-3">
             <span class="font-headline-md text-headline-md text-on-surface">Dynamic Analysis — Source {{ side }}</span>
+            <span
+              v-if="isStale('dynamic', side)"
+              class="rounded-full border border-tertiary px-2 py-0.5 text-[11px] font-medium text-tertiary"
+              title="The code changed after this run. Run Dynamic Analysis again to refresh it."
+            >Out of date — re-run</span>
             <div class="flex items-center gap-2">
               <span v-if="dynamicResults[side]!.supported" class="text-code-xs font-code-xs text-on-surface-variant">
                 exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms<template v-if="dynamicResults[side]!.timedOut"> · <span class="text-error font-bold">timed out</span></template>

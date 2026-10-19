@@ -147,7 +147,7 @@ function pageEnd(start: number, capacity: number, blocks: Block[]): number {
   return heading ? heading.top : end;
 }
 
-export async function exportElementToPdf({ el, filename, title, subtitleLines = [] }: PdfExportOptions): Promise<void> {
+async function buildAndSavePdf({ el, filename, title, subtitleLines = [] }: PdfExportOptions): Promise<void> {
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
   await document.fonts?.ready;
 
@@ -233,4 +233,17 @@ export async function exportElementToPdf({ el, filename, title, subtitleLines = 
   }
 
   pdf.save(filename);
+}
+
+// Never fails silently: a rendering/library error becomes a toast instead of an unhandled rejection
+// behind a button that just stops spinning.
+export async function exportElementToPdf(options: PdfExportOptions): Promise<void> {
+  const toast = useToast();
+  try {
+    await buildAndSavePdf(options);
+    toast.push(`Saved ${options.filename}`, { tone: "success", duration: 3000 });
+  } catch (err) {
+    console.error("PDF export failed", err);
+    toast.push("Couldn't create the PDF. Please try again.", { tone: "error" });
+  }
 }

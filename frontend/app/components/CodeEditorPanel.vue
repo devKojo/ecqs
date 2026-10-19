@@ -56,6 +56,8 @@ const props = defineProps<{
   maxChars?: number;
 }>();
 
+const { copied, copy } = useClipboardCopy();
+
 const emit = defineEmits<{
   "update:code": [string];
   "update:filename": [string];
@@ -372,6 +374,16 @@ const SHORTCUTS: [string, string][] = [
           {{ status.lines }} {{ status.lines === 1 ? "line" : "lines" }} · {{ status.chars.toLocaleString() }}<template v-if="maxChars"> / {{ maxChars.toLocaleString() }}</template> chars<template v-if="maxChars && status.chars > maxChars"> · too long</template>
         </span>
         <span class="hidden sm:inline">Spaces: 2</span>
+        <button
+          type="button"
+          class="flex items-center gap-1 hover:text-on-surface hover:underline disabled:opacity-40 disabled:no-underline"
+          :disabled="!code"
+          :title="code ? `Copy all of ${label} to the clipboard` : 'Nothing to copy yet'"
+          @click="copy(code)"
+        >
+          <span class="material-symbols-outlined text-[14px]" :class="copied ? 'text-primary' : ''">{{ copied ? "check" : "content_copy" }}</span>
+          {{ copied ? "Copied" : "Copy" }}
+        </button>
         <button type="button" class="hover:text-on-surface hover:underline" :aria-pressed="wordWrap" title="Toggle word wrap (Alt+Z)" @click="toggleWrap">
           Wrap: {{ wordWrap ? "on" : "off" }}
         </button>
