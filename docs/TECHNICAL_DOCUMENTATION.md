@@ -186,9 +186,10 @@ backend/src
 ### 2.7 Version stamps
 
 `shared/pipeline-versions.ts` defines `ANALYSIS_VERSION`, `SAMPLING_VERSION`, `METRIC_VERSION`,
-`WEIGHT_VERSION` (all `1.0.0`). They are written onto `Analysis`, `Evaluation` and `ECQSScore` rows so that
+`WEIGHT_VERSION` (`1.0.0` each, except `METRIC_VERSION`, which is **`1.1.0`**). They are written onto `Analysis`, `Evaluation` and `ECQSScore` rows so that
 "same commit + same versions ⇒ same sample and score" is auditable. Bump `METRIC_VERSION` whenever
-`signal-category-map.ts` changes a formula.
+`signal-category-map.ts` changes a formula. `1.1.0` added the `apiHazardPenalty` security metric (§5.2.7, §6.3); because it
+joins the Security average, scores computed under `1.0.0` are not directly comparable with `1.1.0` scores.
 
 ---
 
@@ -267,8 +268,15 @@ resets to *Auto-detect*; replacing a side's code via upload/URL clears the previ
 
 `stores/workspace.ts` holds sources, results, input mode, URLs, refactor side and selected profile. It is mirrored to
 `sessionStorage` (debounced 400 ms), so state survives navigation and refresh, and is cleared on logout and by
-**Clear workspace** (which keeps the selected profile). Results are flagged **"Out of date — re-run"** when the
-code of their side changes after the run (`analysedWith` tracking in `compare.vue`).
+**Clear workspace** (which keeps the selected profile).
+
+**Results are cleared when the code changes.** A result describes the exact code it was produced from, so as soon as a
+side's code (or its pinned language) changes — typing, paste, file/ZIP/URL load, undo/redo, accepting a refactor — that
+side's static and dynamic results and its editor markers are removed. A comparison covers both sides, so a change to
+either clears it (and closes the results drawer if nothing else is in it); a refactor suggestion is cleared only by an
+edit to its own side, never by the edits the refactor workflow itself makes. Opening a saved run and restoring the
+session after a refresh set code and result together, so they do not clear themselves (`invalidateSide` and the
+`restoringState` guard in `compare.vue`). Cleared results remain in History.
 
 ### 4.4 Actions and target selection
 
@@ -376,6 +384,7 @@ Java/Go imports are package paths that do not map to files, so those languages r
 |---|---|---|
 | **Secrets** | `signals/security-signals.ts` | Three named formats (AWS access key `AKIA…`, JWT, PEM private key) + credential-named assignments (`apiKey`, `secret`, `token`, `password`) + **high-entropy string literals**. Scoped to AST string-literal nodes (not comments). |
 | **OWASP patterns** | `security/owasp-patterns.ts` | AST-anchored pattern checks, each tagged with an OWASP Top 10 (2021) category and CWE: SQL injection (CWE-89, two detectors), XSS via `innerHTML` (CWE-79), path traversal (CWE-22), insecure deserialisation (CWE-502), SSRF (CWE-918), hard-coded credential comparison (CWE-798), command injection for Python/Java/Go (CWE-78). |
+| **Deprecated & insecure APIs** | `security/api-hazards.ts`, rules in `security/api-hazard-rules.ts` | A **data-driven catalogue of 59 rules** (provisional, pending security-owner review) matched against the Tree-sitter AST: calls, `new` expressions, imports (including `require()`), object/keyword/keyed properties and named nodes. Each rule carries a category (`deprecated`, `insecure-api`, `weak-crypto`, `unsafe-memory`, `insecure-config`), severity, CWE, remediation, the replacement to use, and the version it was deprecated or removed in. |
 | **Dependency CVEs** | `security/osv-client.ts` | Detects a manifest (`package.json`, `requirements.txt`, `pom.xml`, `go.mod`, `*.csproj`) by filename or content, queries **OSV.dev** per package/version, buckets findings into critical/high/medium. |
 | **ESLint** | `static-analysis/eslint-analyzer.ts` | 12 core rules: `no-undef`, `no-unused-vars`, `no-redeclare`, `no-dupe-keys`, `no-dupe-args`, `no-unreachable`, `no-const-assign`, `no-cond-assign`, `no-debugger`, `no-eval`, `eqeqeq`, `no-var`. Severity 2 → error, 1 → warning. |
 
@@ -387,6 +396,27 @@ A literal is flagged when its inner text has length ≥ 20 and $H \ge 4.0$ bits/
 
 The OWASP scanner is **pattern-based, not taint analysis**: it flags syntactic shapes that commonly indicate a
 vulnerability; it does not follow data flow across functions or files, so it has both false positives and false negatives.
+
+**API-hazard rules.** The catalogue covers JavaScript/TypeScript (13 rules, applied to `.js/.jsx/.ts/.tsx`), Python (13), Java (8),
+Go (8), C and C++ (8 shared, plus 2 C++-only) and C# (7). Examples: `new Buffer()`, `crypto.createCipher` (removed in Node.js 22),
+`datetime.utcnow()` and the removed `imp`/`distutils` modules (Python 3.12), `Thread.stop`, `SecurityManager` and the boxed-primitive
+constructors (Java), `io/ioutil` and `InsecureSkipVerify: true` (Go), `gets`/`strcpy`/`sprintf` (C), `std::auto_ptr` (C++17), and
+`BinaryFormatter`/`Thread.Abort` (.NET). Design points:
+
+- *Precision over recall.* A rule that would fire on common, legitimate code is scoped or omitted. "Weak random" rules
+  (`Math.random`, Python `random`, Java `Random`, Go `math/rand`, C `rand`, C# `Random`) report only when the value is bound to a
+  secret-looking name (`token`, `password`, `key`, `nonce`, `salt`, `session`, …) or returned from a function with such a name; Go
+  `math/rand` rules additionally require the file to import `math/rand` (not `crypto/rand`); `eval`/`exec`/`system` ignore
+  constant string arguments; `hashlib.md5(usedforsecurity=False)` is accepted.
+- *No double counting.* Patterns the OWASP scanner already reports (`yaml.load`, `subprocess(shell=True)`, `Runtime.exec`,
+  `exec.Command`, `innerHTML`) are deliberately not in this catalogue.
+- *Findings* have the shape `{ ruleId, category, severity, cweId, file, line, column, snippet, title, message, remediation,
+  replacement?, deprecatedSince?, removedIn?, confidence }` and are returned as `security.apiHazards`.
+- *Score impact.* Findings add up as `apiHazardPenalty = min(100, Σ w(severity))` with $w$ = critical 25, high 15, medium 8, low 3
+  (§6.3). The same scanner runs on the repo-analysis sample, and hazard findings also raise a file's hotspot rank for AI review.
+- *Limits.* Matching is syntactic: no type resolution (so `thread.stop()` is recognised by the receiver's name, and an unrelated
+  object named like a thread could match), no data-flow, and the version metadata is maintained by hand. Treat findings as review
+  prompts; the `confidence` field marks the rules most likely to be noisy (`medium`).
 
 ### 5.3 Dynamic analysis
 
@@ -520,6 +550,7 @@ $\text{clamp}(x) = \min(100, \max(0, x))$ (`modules/scoring/signal-category-map.
 | MS | `aiQualityScore` (0–100, repo only) | $\text{clamp}(v)$ | — |
 | SS | `secretsFound` (count) | $0$ if $v>0$ else $100$ | any |
 | SS | `owaspFindingsCount` | $\text{clamp}(100 - 20v)$ | 5 findings |
+| SS | `apiHazardPenalty` (severity points, 0–100) | $\text{clamp}(100 - v)$ | 100 points |
 | SS | `dependencyVulnCriticalCount` | $\text{clamp}(100 - 50v)$ | 2 |
 | SS | `dependencyVulnHighCount` | $\text{clamp}(100 - 20v)$ | 5 |
 | SS | `dependencyVulnMediumCount` | $\text{clamp}(100 - 5v)$ | 20 |
@@ -530,6 +561,11 @@ $\text{clamp}(x) = \min(100, \max(0, x))$ (`modules/scoring/signal-category-map.
 
 The "grace" terms (25 lines, $C_a/C_e = 8$, $CC = 10$) encode the specification's "enterprise benchmark"
 thresholds; below them a signal scores 100.
+
+`apiHazardPenalty` is already a 0–100 penalty (§5.2.7): $v = \min\!\big(100,\ 25\,n_{crit} + 15\,n_{high} + 8\,n_{med} + 3\,n_{low}\big)$.
+Like every signal it enters the Security *average*, so its effect is diluted by the other Security signals: one high-severity API
+finding lowers $\sigma$ to 85 and the Security score by 2.5 points when six signals are averaged, whereas a hard-coded secret
+(σ = 0) lowers it by about 17. The penalty therefore ranks risky code below clean code without dominating the component.
 
 **Step 2 — aggregate** each component except AIS as the **arithmetic mean of its available normalised signals**:
 
@@ -554,7 +590,7 @@ map the app does not collect, so that term is **always 0** (documented in the co
 |---|---|---|
 | MS | ESLint error/warning density, duplication, function length | + afferent/efferent coupling, `aiQualityScore` |
 | AIS | **always 100** — the cycle/god-class counts are computed but not passed into the score metrics | cycles, god classes, `aiAntiPatternCount` |
-| SS | secrets, OWASP findings, dependency CVEs | same |
+| SS | secrets, OWASP findings, deprecated/insecure APIs, dependency CVEs | same |
 | TS | **70** (no tests in a snippet) | `testToCodeRatio`, `dynamicAnalysisSuccess` |
 | DS | doc coverage | same |
 | PS | average cyclomatic complexity | same |
@@ -606,7 +642,7 @@ Metrics for a mid-quality repository (values chosen for illustration; results pr
 | avgEfferentCoupling | 10 | 80.00 |
 | avgAfferentCoupling | 4 | 100.00 |
 | **MS** = mean(90, 80, 40, 70, 80, 100) | | **76.67** |
-| secretsFound / owasp / crit / high / medium | 0 / 1 / 0 / 1 / 2 | 100, 80, 100, 80, 90 → **SS = 90.00** |
+| secretsFound / owasp / crit / high / medium / apiHazardPenalty | 0 / 1 / 0 / 1 / 2 / 0 | 100, 80, 100, 80, 90, 100 → **SS = 91.67** |
 | testToCodeRatio / dynamicAnalysisSuccess | 0.3 / 100 | 60, 100 → **TS = 80.00** |
 | docCoveragePercent | 50 | **DS = 50.00** |
 | avgCyclomaticComplexity | 14 | $100 - 6.67 \times 4 =$ **PS = 73.32** |
@@ -614,10 +650,13 @@ Metrics for a mid-quality repository (values chosen for illustration; results pr
 
 With the **Balanced Default** profile:
 
-$$\text{ECQS} = 0.25(76.67) + 0.20(82) + 0.20(90) + 0.15(80) + 0.10(50) + 0.10(73.32) = \mathbf{77.90}\ (\text{Good})$$
+$$\text{ECQS} = 0.25(76.67) + 0.20(82) + 0.20(91.67) + 0.15(80) + 0.10(50) + 0.10(73.32) = \mathbf{78.23}\ (\text{Good})$$
 
-With **Security-Critical** $(0.20, 0.25, 0.35, 0.10, 0.05, 0.05)$ the same evidence gives **81.50**. Companion indices:
-$MCI = 83.2$, $TDRI = 12$ h, $PRI = 73.5$.
+With **Security-Critical** $(0.20, 0.25, 0.35, 0.10, 0.05, 0.05)$ the same evidence gives **82.08**. Companion indices:
+$MCI = 83.2$, $TDRI = 12$ h, $PRI = 74.1$.
+
+*Assumption:* the example repository has no deprecated or insecure API usage, so `apiHazardPenalty` is 0 and its σ is 100. That
+sixth, perfect signal raises SS from 90.00 (the `1.0.0` figure) to 91.67 purely through averaging; with real findings it would pull SS down instead.
 
 ### 6.6 Properties
 
@@ -676,6 +715,7 @@ $MCI = 83.2$, $TDRI = 12$ h, $PRI = 73.5$.
 | Test density, test reliability anti-patterns | **Not implemented** (only test-to-code ratio and test-run result) |
 | API documentation coverage on public symbols; comment density; ADR references | Coverage counts all declarations; the others are **not implemented** |
 | Performance score from N+1 detection | **Not implemented** — complexity proxy only |
+| Deprecated/obsolete API detection (not in spec §9.4) | **Added beyond the spec** (`METRIC_VERSION` 1.1.0): a provisional 59-rule catalogue, syntactic matching only (§5.2.7) |
 | Benchmark knowledge repository and Benchmark Deviation Score (BDS) | **Not implemented** in this codebase |
 | Weight profiles "versioned" | Not versioned; the weights actually used are snapshotted in `Evaluation.weights` |
 | Hallucination mitigation for the AI layer (spec §7) | Partial: structured output (Zod), "quote verbatim" instructions, and a text-match check before a fix is applied (§8.3); no confidence gating or second-pass verification |
@@ -886,7 +926,12 @@ stateDiagram-v2
     Deleted --> [*]: DELETE /:id/permanent (confirmed)
 ```
 
-- List: `GET /workspace-history?kind=&deleted=&limit=&offset=` — newest first, ≤ 100 per page (UI pages by 50 with *Load more*).
+- Paged list (used by the History page and the dashboard table): `GET /workspace-history/page?kind=&deleted=&page=&pageSize=`
+  returns `{ items, total, page, pageSize, totalPages }`. `pageSize` is one of 10, 25 (default), 50, 100; the page and
+  the total are read in one transaction so they agree. The UI shows numbered pages, a rows-per-page selector and
+  "Showing 26–50 of 137 runs", keeps `page`, `size`, `kind` and `deleted` in the URL, sends a stale `?page=99` to the
+  last real page, and steps back a page when the last row of a page is deleted. The filter shows per-type counts.
+- Plain list (kept for compatibility): `GET /workspace-history?kind=&deleted=&limit=&offset=` — an array, newest first, ≤ 100.
 - Only ids, kinds, filenames and dates are read for lists; the full `sourceA`/`result` JSON is fetched on demand
   (`GET /workspace-history/:id`).
 - `GET /workspace-history/analytics` is registered **before** `/:id` so "analytics" is not treated as a run id.
@@ -898,7 +943,9 @@ Computed from the user's live `static` runs (`getWorkspaceAnalytics`, latest 2,0
 
 $$\text{avgScore} = \frac{1}{n}\sum_{i=1}^{n} s_i,\quad \text{best} = \max s_i,\quad \text{latest} = s_n,\quad \text{previous} = s_{n-1}$$
 
-where $s_i$ is `result.ecqs.score` of the $i$-th scored run in chronological order. The trend chart plots the last
+where $s_i$ is `result.ecqs.score` of the $i$-th scored run in chronological order. The response also carries
+`bestRunId`, `latestRunId` and `previousRunId` (the runs behind those scores; ties for best go to the most recent run),
+which the dashboard uses for the "View result" and "Open source" links on the Best and Latest cards. The trend chart plots the last
 $N$ scored runs; "runs in the last 14 days" and "runs by type" count live runs. Deleted runs are excluded. The
 dashboard refreshes every 30 s while visible, on tab focus, and on demand, and shows a retry banner if the first
 load fails.
@@ -952,7 +999,8 @@ Editing the Markdown file updates the page; no other change is needed.
 | Not found | `PageNotFound` panel with a way back |
 | Failure | Toast + error terminal with a readable message; Retry where the action is idempotent |
 | Disabled action | `title` and visible hint stating why |
-| Stale result | "Out of date — re-run" badge on the side that changed |
+| Stale result | Cleared as soon as the code changes (§4.3); History keeps the saved run |
+| List size | Every table listing shows a count ("31 runs", "Showing 10 of 31 runs", "12 findings · 3 errors · 9 warnings") |
 
 ### 11.4 Error-message pipeline
 
@@ -967,9 +1015,20 @@ Sign-in deliberately collapses 400/401 into *"Invalid email or password."* so th
 
 ### 11.5 Responsive behaviour
 
-Below the `md` breakpoint the sidebar becomes an off-canvas drawer opened from a header button (with a backdrop; it
-closes on navigation), editors stack vertically, the action bar becomes an in-flow section, and the page never scrolls
-horizontally. From `md` upward the layout is the fixed-sidebar desktop design.
+The platform supports phones, tablets and desktops. The breakpoint that separates "drawer layout" from "desktop
+layout" is **`lg` (1024 px)**: below it the sidebar is an off-canvas drawer opened from a header button (with a
+backdrop; it closes on navigation), the editors stack vertically, the workspace action bar is an in-flow section, and the
+results drawer is a full-width panel. From `lg` upward the layout is the fixed-sidebar desktop design with editors side
+by side and the action bar pinned to the bottom. Supporting rules:
+
+- **No horizontal page scroll** from 360 px up; wide content (tables, code, diagrams, formulas) scrolls inside its own
+  container.
+- **Tables become cards on phones** (history, weight profiles); on tablets they keep their columns and scroll if needed.
+  Row actions are always visible on touch screens (hover-only actions appear only at `lg` and above).
+- **Touch:** the results drawer's resize handle uses pointer events (mouse, touch and pen); buttons in card layouts are at
+  least 40 px high.
+- **Viewport height** uses `dvh`, so the layout follows mobile browser chrome and the on-screen keyboard.
+- Toasts sit near the bottom edge below `lg` and above the pinned action bar at `lg` and up.
 
 ---
 
@@ -1168,7 +1227,8 @@ All endpoints are under `/api`. **Auth** = bearer JWT required.
 | `POST /workspace/compare` | ✔ | Pairwise comparison |
 | `POST /workspace/fetch-source` | ✔ | Safe URL fetch |
 | `POST /workspace/uploads` · `POST /workspace/uploads/read` | ✔ | File/ZIP upload to S3 · open ZIP entries |
-| `GET /workspace-history` · `/analytics` · `/:id` | ✔ | List (paged) · dashboard aggregates · one run |
+| `GET /workspace-history/page` | ✔ | Paged list with `total` (`page`, `pageSize`, `kind`, `deleted`) |
+| `GET /workspace-history` · `/analytics` · `/:id` | ✔ | Plain list · dashboard aggregates (with best/latest run ids) · one run |
 | `DELETE /workspace-history/:id` · `POST /:id/restore` · `DELETE /:id/permanent` | ✔ | Soft delete · restore · purge |
 | `GET/POST /weight-profiles` · `PATCH/DELETE /:id` · `PUT /:id/default` | ✔ | Manage the caller's profiles |
 | `POST /submissions` · `GET /submissions/:id` | ✔ | Repo analysis intake (flag-gated) |
