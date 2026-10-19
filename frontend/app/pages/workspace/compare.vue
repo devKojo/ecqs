@@ -34,7 +34,7 @@ async function openSavedRun(id: string) {
   actionError.value = "";
   try {
     const run = await request<WorkspaceRunDTO>(`/workspace-history/${id}`);
-    workspace.loadRun(run);
+    withoutInvalidation(() => workspace.loadRun(run));
     drawerOpen.value = Boolean(workspace.compareResult || workspace.refactorResult);
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : "Could not load that history record";
@@ -46,7 +46,7 @@ async function openSavedRun(id: string) {
 }
 
 onMounted(async () => {
-  workspace.hydrate();
+  withoutInvalidation(() => workspace.hydrate());
   restoreLayout();
   loadWeightProfiles();
   const runId = route.query.run;
@@ -232,6 +232,13 @@ function editorFindings(side: "A" | "B"): EditorFinding[] {
     ...result.findings.map((f) => ({ line: f.line, column: f.column, severity: f.severity, message: f.ruleId ? `${f.message} (${f.ruleId})` : f.message, source: "ESLint" })),
     ...result.security.owaspFindings.map((f) => ({ line: f.line, severity: "warning" as const, message: `${f.owaspCategory} (${f.cweId}): ${f.remediationHint}`, source: "OWASP" })),
     ...result.security.secrets.map((f) => ({ line: f.line, severity: "error" as const, message: `Possible hard-coded secret: ${f.kind}`, source: "Secrets" })),
+    ...(result.security.apiHazards ?? []).map((f) => ({
+      line: f.line,
+      column: f.column,
+      severity: f.severity === "critical" || f.severity === "high" ? ("error" as const) : ("warning" as const),
+      message: `${f.title} (${f.cweId}): ${f.remediation}${f.replacement ? ` Use ${f.replacement}.` : ""}`,
+      source: "API",
+    })),
   ];
 }
 const findingsA = computed(() => editorFindings("A"));
@@ -428,6 +435,56 @@ function clearResultsExcept(kind: ResultKind) {
 const drawerOpen = ref(false);
 const hasDrawerContent = computed(() => !!compareResult.value || !!refactorResult.value);
 
+// ---- clear results when the code changes ---------------------------------------------------
+// A result describes the exact code it was produced from. As soon as a side's code (or its pinned language)
+// changes - typing, paste, upload, URL, ZIP, undo/redo - that side's results are cleared so a stale score is
+// never shown next to new code. A comparison covers both sides, so it is cleared by a change to either.
+// Opening a saved run, or restoring the session after a refresh, sets code and result together and must not
+// clear itself.
+let restoringState = false;
+let refactorEditing = false;
+
+function withoutInvalidation<T>(fn: () => T): T {
+  restoringState = true;
+  try {
+    return fn();
+  } finally {
+    restoringState = false;
+  }
+}
+
+// Edits made by the refactor workflow itself (inserting/resolving a conflict block, undo/redo) still change
+// the code, so static/dynamic/comparison results go - but the suggestion being reviewed must stay.
+function refactorEdit(fn: () => void) {
+  refactorEditing = true;
+  try {
+    fn();
+  } finally {
+    refactorEditing = false;
+  }
+}
+
+function invalidateSide(side: "A" | "B", keepRefactor: boolean) {
+  staticResults[side] = null;
+  dynamicResults[side] = null;
+  maximized.static[side] = false;
+  maximized.dynamic[side] = false;
+  compareResult.value = null;
+  if (!keepRefactor && refactorResult.value && refactorSide.value === side) {
+    refactorResult.value = null;
+    refactorIndex.value = 0;
+  }
+  actionError.value = "";
+  if (!hasDrawerContent.value) drawerOpen.value = false;
+}
+
+// flush: "sync" so the old result is gone in the same tick as the edit, never one frame later.
+for (const side of ["A", "B"] as const) {
+  const source = side === "A" ? sourceA : sourceB;
+  watch(() => source.code, () => !restoringState && invalidateSide(side, refactorEditing), { flush: "sync" });
+  watch(() => source.manualLanguage, () => !restoringState && invalidateSide(side, false), { flush: "sync" });
+}
+
 // Drag-resizable drawer width - the drawer is anchored to the right edge, so
 // dragging the handle just recomputes width from the pointer's distance to
 // the viewport's right edge. Transition is suspended for the width property
@@ -439,21 +496,23 @@ const DRAWER_MAX_WIDTH = 900;
 const drawerWidth = ref(440);
 const isResizingDrawer = ref(false);
 
-function startDrawerResize(event: MouseEvent) {
+function startDrawerResize(event: PointerEvent) {
   event.preventDefault();
   isResizingDrawer.value = true;
 
-  function onMove(moveEvent: MouseEvent) {
+  function onMove(moveEvent: PointerEvent) {
     const proposed = window.innerWidth - moveEvent.clientX;
     drawerWidth.value = Math.min(DRAWER_MAX_WIDTH, Math.max(DRAWER_MIN_WIDTH, proposed));
   }
   function onUp() {
     isResizingDrawer.value = false;
-    window.removeEventListener("mousemove", onMove);
-    window.removeEventListener("mouseup", onUp);
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onUp);
   }
-  window.addEventListener("mousemove", onMove);
-  window.addEventListener("mouseup", onUp);
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onUp);
 }
 
 const COMPONENT_ROWS: { key: string; label: string }[] = [
@@ -529,7 +588,7 @@ function undoEdit(side: "A" | "B") {
   if (previous === undefined) return;
   const target = side === "A" ? sourceA : sourceB;
   hist.future.push(target.code);
-  target.code = previous;
+  refactorEdit(() => (target.code = previous));
 }
 
 function redoEdit(side: "A" | "B") {
@@ -538,7 +597,7 @@ function redoEdit(side: "A" | "B") {
   if (next === undefined) return;
   const target = side === "A" ? sourceA : sourceB;
   hist.past.push(target.code);
-  target.code = next;
+  refactorEdit(() => (target.code = next));
 }
 
 // Inserts the refactor suggestion into the target side's editor as a git-
@@ -560,14 +619,18 @@ function applyRefactorToEditor() {
     return;
   }
   actionError.value = "";
-  recordHistory(side, target.code);
-  target.code = merged;
+  refactorEdit(() => {
+    recordHistory(side, target.code);
+    target.code = merged;
+  });
 }
 
 function resolveEditorConflict(side: "A" | "B", accept: "original" | "refactored") {
   const target = side === "A" ? sourceA : sourceB;
-  recordHistory(side, target.code);
-  target.code = resolveConflictMarkers(target.code, accept);
+  refactorEdit(() => {
+    recordHistory(side, target.code);
+    target.code = resolveConflictMarkers(target.code, accept);
+  });
 }
 
 async function exportRefactorPdf() {
@@ -614,17 +677,6 @@ async function exportStaticAnalysisPdf(side: "A" | "B") {
 
 const ALL_SIDES: ("A" | "B")[] = ["A", "B"];
 
-// The code each side's latest static/dynamic result was produced from, so a result can be flagged
-// once the editor has changed since (null = unknown, e.g. restored from a saved run: never flagged).
-const analysedWith = reactive<Record<"static" | "dynamic", Record<"A" | "B", string | null>>>({
-  static: { A: null, B: null },
-  dynamic: { A: null, B: null },
-});
-function isStale(kind: "static" | "dynamic", side: "A" | "B"): boolean {
-  const analysed = analysedWith[kind][side];
-  return analysed !== null && analysed !== (side === "A" ? sourceA : sourceB).code;
-}
-
 // Runs one analysis kind for the given sides (both by default, or just one from
 // a per-source Run button). Each side is independent: one failing doesn't hide
 // the other's result, and each failure is reported against its own source.
@@ -658,13 +710,11 @@ async function runAnalysisFor(kind: "static" | "dynamic", sides: ("A" | "B")[]) 
             method: "POST",
             body: { code: source.code, language, filename: source.filename, weightProfileId: workspace.weightProfileId ?? undefined },
           });
-          analysedWith.static[side] = source.code;
         } else {
           dynamicResults[side] = await request<DynamicResult>("/workspace/dynamic-analysis", {
             method: "POST",
             body: { code: source.code, language, filename: source.filename },
           });
-          analysedWith.dynamic[side] = source.code;
         }
       } catch (err) {
         errors.push(`${label} analysis failed for Source ${side}: ${err instanceof Error ? err.message : "unknown error"}`);
@@ -769,7 +819,7 @@ async function runCompare() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4 -m-margin p-margin pb-24 min-h-[calc(100vh-64px)]">
+  <div class="flex flex-col gap-4 -m-margin p-margin pb-6 lg:pb-24 min-h-[calc(100dvh-64px)]">
     <div class="flex flex-wrap items-start justify-between gap-4">
       <div>
         <h1 class="font-display-lg text-display-lg text-on-surface mb-1">Code Comparison Workspace</h1>
@@ -938,8 +988,8 @@ async function runCompare() {
     </section>
 
     <section class="flex flex-col">
-     <div ref="editorRow" class="flex flex-col md:flex-row items-stretch md:items-start gap-4 md:gap-0" :style="{ '--split': `calc(${splitPercent}% - 8px)` }">
-      <div class="flex flex-col gap-2 min-w-0 md:shrink-0 md:grow-0 md:[flex-basis:var(--split)]">
+     <div ref="editorRow" class="flex flex-col lg:flex-row items-stretch lg:items-start gap-4 lg:gap-0" :style="{ '--split': `calc(${splitPercent}% - 8px)` }">
+      <div class="flex flex-col gap-2 min-w-0 lg:shrink-0 lg:grow-0 lg:[flex-basis:var(--split)]">
         <div v-if="editorHasConflict.A || canUndo.A || canRedo.A" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-container border border-outline-variant text-body-sm">
           <span class="material-symbols-outlined text-[16px] text-secondary">merge</span>
           <span class="text-on-surface-variant">{{ editorHasConflict.A ? "Unresolved refactor suggestion in Source A" : "Refactor resolved in Source A" }}</span>
@@ -985,7 +1035,7 @@ async function runCompare() {
         :aria-valuemax="SPLIT.max"
         tabindex="0"
         title="Drag to resize · double-click to reset"
-        class="group relative hidden md:flex w-4 shrink-0 cursor-col-resize touch-none items-center justify-center self-stretch outline-none"
+        class="group relative hidden lg:flex w-4 shrink-0 cursor-col-resize touch-none items-center justify-center self-stretch outline-none"
         @pointerdown="splitDrag.start"
         @keydown="onSplitKey"
         @dblclick="resetLayout"
@@ -1051,7 +1101,7 @@ async function runCompare() {
     </section>
 
     <section
-      class="rounded-lg border md:rounded-none md:border-x-0 md:border-b-0 px-3 md:px-margin md:fixed md:bottom-0 md:left-64 md:z-20 py-3 md:py-4 flex flex-wrap items-center gap-4 bg-surface-container border-t border-outline-variant shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
+      class="rounded-lg border lg:rounded-none lg:border-x-0 lg:border-b-0 px-3 lg:px-margin lg:fixed lg:bottom-0 lg:left-64 lg:z-20 py-3 lg:py-4 flex flex-wrap items-center gap-4 bg-surface-container border-t border-outline-variant shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
       :class="isResizingDrawer ? '' : 'transition-[right] duration-300'"
       :style="{ right: drawerOpen && hasDrawerContent ? `${drawerWidth}px` : '0px' }"
     >
@@ -1127,11 +1177,6 @@ async function runCompare() {
         <div v-if="staticResults[side]" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden flex flex-col">
           <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between gap-3 shrink-0">
             <span class="font-headline-md text-headline-md text-on-surface">Static Analysis — Source {{ side }}</span>
-            <span
-              v-if="isStale('static', side)"
-              class="rounded-full border border-tertiary px-2 py-0.5 text-[11px] font-medium text-tertiary"
-              title="The code changed after this analysis ran. Run Static Analysis again to refresh it."
-            >Out of date — re-run</span>
             <div class="flex items-center gap-2">
               <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">ECQS</span>
               <span class="font-code-md text-code-md font-bold" :class="interpretationColor(staticResults[side]!.ecqs.interpretation)">
@@ -1187,11 +1232,6 @@ async function runCompare() {
         <div v-if="dynamicResults[side]" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
           <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between gap-3">
             <span class="font-headline-md text-headline-md text-on-surface">Dynamic Analysis — Source {{ side }}</span>
-            <span
-              v-if="isStale('dynamic', side)"
-              class="rounded-full border border-tertiary px-2 py-0.5 text-[11px] font-medium text-tertiary"
-              title="The code changed after this run. Run Dynamic Analysis again to refresh it."
-            >Out of date — re-run</span>
             <div class="flex items-center gap-2">
               <span v-if="dynamicResults[side]!.supported" class="text-code-xs font-code-xs text-on-surface-variant">
                 exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms<template v-if="dynamicResults[side]!.timedOut"> · <span class="text-error font-bold">timed out</span></template>
@@ -1246,9 +1286,9 @@ async function runCompare() {
              on drag, same "col-resize" affordance as a code editor's split-pane
              gutter (Jakob's Law). -->
         <div
-          class="absolute left-0 top-0 bottom-0 w-1.5 -translate-x-1/2 cursor-col-resize z-10 group"
+          class="absolute left-0 top-0 bottom-0 w-3 -translate-x-1/2 cursor-col-resize touch-none z-10 group"
           title="Drag to resize"
-          @mousedown="startDrawerResize"
+          @pointerdown="startDrawerResize"
         >
           <div class="absolute inset-y-0 left-1/2 -translate-x-1/2 w-1 rounded-full bg-outline-variant group-hover:bg-primary transition-colors" :class="isResizingDrawer ? 'bg-primary' : ''" />
         </div>

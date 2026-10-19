@@ -15,7 +15,7 @@ function runAction(id: number, action?: () => void) {
 
 <template>
   <Teleport to="body">
-    <div class="pointer-events-none fixed bottom-24 left-1/2 z-[150] flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-4" aria-live="polite">
+    <div class="pointer-events-none fixed bottom-6 lg:bottom-24 left-1/2 z-[150] flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-4" aria-live="polite">
       <TransitionGroup
         enter-active-class="transition duration-200 ease-out"
         enter-from-class="translate-y-2 opacity-0"

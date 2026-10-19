@@ -27,8 +27,13 @@ onMounted(async () => {
     <h1 class="font-display-lg text-display-lg text-on-surface mb-2">Users</h1>
 
     <div class="bg-surface-container border border-outline-variant rounded overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-outline-variant bg-surface-container-highest px-md py-sm">
+        <h2 class="font-headline-md text-headline-md text-on-surface">Accounts</h2>
+        <ListCount v-if="!loading" :count="users.length" label="users" singular="user" />
+      </div>
       <div v-if="loading" class="p-md text-center text-body-sm text-on-surface-variant">Loading…</div>
-      <table v-else class="w-full text-left border-collapse">
+      <div v-else class="overflow-x-auto">
+        <table class="w-full min-w-[32rem] text-left border-collapse">
         <thead>
           <tr class="border-b border-outline-variant bg-surface-container-low">
             <th class="px-md py-2 text-label-caps font-label-caps text-on-surface-variant">Email</th>
@@ -42,6 +47,7 @@ onMounted(async () => {
           </tr>
         </tbody>
       </table>
+      </div>
     </div>
   </div>
 </template>
