@@ -1,11 +1,26 @@
 import type { NextFunction, Request, Response } from "express";
-import { deleteWorkspaceRun, getWorkspaceRun, listWorkspaceRuns } from "./workspace-history.service";
+import {
+  deleteWorkspaceRun,
+  getWorkspaceAnalytics,
+  getWorkspaceRun,
+  listWorkspaceRuns,
+  purgeWorkspaceRun,
+  restoreWorkspaceRun,
+} from "./workspace-history.service";
 import { listWorkspaceRunsQuerySchema } from "./workspace-history.types";
 
 export async function listWorkspaceRunsHandler(req: Request, res: Response, next: NextFunction) {
   try {
     const query = listWorkspaceRunsQuerySchema.parse(req.query);
     res.json(await listWorkspaceRuns({ ...query, userId: req.user!.sub }));
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getWorkspaceAnalyticsHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    res.json(await getWorkspaceAnalytics(req.user!.sub));
   } catch (err) {
     next(err);
   }
@@ -19,6 +34,32 @@ export async function getWorkspaceRunHandler(req: Request, res: Response, next: 
       return;
     }
     res.json(run);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function restoreWorkspaceRunHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const restored = await restoreWorkspaceRun(req.params.id!, req.user!.sub);
+    if (!restored) {
+      res.status(404).json({ error: "Workspace run not found" });
+      return;
+    }
+    res.status(204).send();
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function purgeWorkspaceRunHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const purged = await purgeWorkspaceRun(req.params.id!, req.user!.sub);
+    if (!purged) {
+      res.status(404).json({ error: "Deleted workspace run not found" });
+      return;
+    }
+    res.status(204).send();
   } catch (err) {
     next(err);
   }

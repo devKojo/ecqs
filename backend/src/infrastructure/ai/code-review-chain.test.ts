@@ -86,7 +86,7 @@ describe("compareSnippets / refactorSnippet size cap", () => {
   });
 
   it("leaves an ordinary-sized source untouched", async () => {
-    invokeMock.mockResolvedValue({ issue: "x", explanation: "y", before: "a", after: "b" });
+    invokeMock.mockResolvedValue({ suggestions: [{ issue: "x", severity: "LOW", explanation: "y", before: "a", after: "b" }] });
     const { refactorSnippet } = await import("./code-review-chain");
 
     const code = "const x = 1;";
@@ -95,5 +95,17 @@ describe("compareSnippets / refactorSnippet size cap", () => {
     const [messages] = invokeMock.mock.calls[0];
     expect(messages[1].content).not.toContain("...[truncated]");
     expect(messages[1].content).toContain(code);
+  });
+
+  it("returns every suggestion from a single call, capped at 10", async () => {
+    const many = Array.from({ length: 14 }, (_, i) => ({ issue: `issue ${i}`, severity: "MEDIUM", explanation: "e", before: "a", after: "b" }));
+    invokeMock.mockResolvedValue({ suggestions: many });
+    const { refactorSnippet } = await import("./code-review-chain");
+
+    const result = await refactorSnippet("const x = 1;", "javascript", "a.js");
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(result.suggestions).toHaveLength(10);
+    expect(result.suggestions[0]!.issue).toBe("issue 0");
   });
 });

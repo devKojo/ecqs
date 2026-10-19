@@ -110,6 +110,30 @@ describe("analysis routes", () => {
     expect(res.body).toEqual(result);
   });
 
+  it("POST /api/analyses/:id/refactor-all returns a suggestion for every concern in one response", async () => {
+    const suggestions = [
+      { id: "r1", concern: "c1", file: "a.js", explanation: "e1", before: "x", after: "y" },
+      { id: "r2", concern: "c2", file: "b.js", explanation: "e2", before: "p", after: "q" },
+    ];
+    vi.mocked(analysisService.generateAllRefactorSuggestions).mockResolvedValue(suggestions as never);
+
+    const res = await request(buildApp())
+      .post("/api/analyses/11111111-1111-1111-1111-111111111111/refactor-all")
+      .set("Authorization", auth)
+      .send({});
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual({ suggestions });
+  });
+
+  it("POST /api/analyses/:id/refactor-all returns 404 for an analysis owned by someone else", async () => {
+    const res = await request(buildApp())
+      .post("/api/analyses/11111111-1111-1111-1111-111111111111/refactor-all")
+      .set("Authorization", otherAuth)
+      .send({});
+    expect(res.status).toBe(404);
+    expect(analysisService.generateAllRefactorSuggestions).not.toHaveBeenCalled();
+  });
+
   it("POST /api/analyses/:id/refactor returns 404 for an analysis owned by someone else", async () => {
     const res = await request(buildApp())
       .post("/api/analyses/11111111-1111-1111-1111-111111111111/refactor")

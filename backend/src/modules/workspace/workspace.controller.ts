@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { UnsafeUrlError, FetchFailedError } from "@infra/net/safe-fetch";
+import { SandboxUnavailableError } from "@infra/sandbox/docker-sandbox";
 import { saveWorkspaceRun } from "@modules/workspace-history/workspace-history.service";
 import type { WorkspaceRunKind, WorkspaceRunSource } from "@modules/workspace-history/workspace-history.types";
 import {
@@ -9,7 +10,16 @@ import {
   refactorSnippetSchema,
   staticAnalysisSchema,
 } from "./workspace.types";
-import { analyzeDynamic, analyzeStatic, compareSources, fetchSource, generateSnippetRefactor, getSupportedLanguages } from "./workspace.service";
+import { WeightProfileNotFoundError } from "@modules/weight-profiles/weight-profiles.service";
+import {
+  analyzeDynamic,
+  analyzeStatic,
+  compareSources,
+  fetchSource,
+  generateSnippetRefactor,
+  getSupportedLanguages,
+  resolveWorkspaceWeights,
+} from "./workspace.service";
 
 // Auto-save is best-effort: a persistence failure (e.g. the DB being
 // briefly unreachable) must never turn a successful analysis into a failed
@@ -29,6 +39,15 @@ async function saveRunSafely(
     console.error("Failed to auto-save workspace run", err);
     return null;
   }
+}
+
+// An unknown weightProfileId is a client error, not a server failure.
+function handleWeightProfileError(err: unknown, res: Response, next: NextFunction) {
+  if (err instanceof WeightProfileNotFoundError) {
+    res.status(404).json({ error: err.message });
+    return;
+  }
+  next(err);
 }
 
 export function supportedLanguagesHandler(_req: Request, res: Response) {
@@ -56,12 +75,13 @@ export async function fetchSourceHandler(req: Request, res: Response, next: Next
 export async function staticAnalysisHandler(req: Request, res: Response, next: NextFunction) {
   try {
     const input = staticAnalysisSchema.parse(req.body);
-    const result = await analyzeStatic(input.code, input.language, input.filename);
+    const weights = await resolveWorkspaceWeights(req.user!.sub, input.weightProfileId);
+    const result = await analyzeStatic(input.code, input.language, input.filename, weights);
     const source: WorkspaceRunSource = { filename: input.filename ?? `snippet.${input.language}`, language: input.language, code: input.code };
     const runId = await saveRunSafely("static", req.user!.sub, source, null, result);
     res.json({ ...result, runId });
   } catch (err) {
-    next(err);
+    handleWeightProfileError(err, res, next);
   }
 }
 
@@ -69,10 +89,14 @@ export async function dynamicAnalysisHandler(req: Request, res: Response, next: 
   try {
     const input = dynamicAnalysisSchema.parse(req.body);
     const result = await analyzeDynamic(input.code, input.language);
-    const source: WorkspaceRunSource = { filename: `snippet.${input.language}`, language: input.language, code: input.code };
+    const source: WorkspaceRunSource = { filename: input.filename ?? `snippet.${input.language}`, language: input.language, code: input.code };
     const runId = await saveRunSafely("dynamic", req.user!.sub, source, null, result);
     res.json({ ...result, runId });
   } catch (err) {
+    if (err instanceof SandboxUnavailableError) {
+      res.status(503).json({ error: err.message });
+      return;
+    }
     next(err);
   }
 }
@@ -92,7 +116,8 @@ export async function refactorSnippetHandler(req: Request, res: Response, next: 
 export async function compareSnippetsHandler(req: Request, res: Response, next: NextFunction) {
   try {
     const input = compareSnippetsSchema.parse(req.body);
-    const { fullStaticResult, ...comparison } = await compareSources(input);
+    const weights = await resolveWorkspaceWeights(req.user!.sub, input.weightProfileId);
+    const { fullStaticResult, ...comparison } = await compareSources(input, weights);
 
     const [staticRunIdA, staticRunIdB] = await Promise.all([
       saveRunSafely("static", req.user!.sub, input.sourceA, null, fullStaticResult.A),
@@ -103,6 +128,6 @@ export async function compareSnippetsHandler(req: Request, res: Response, next: 
 
     res.json({ ...withStaticLinks, runId: compareRunId });
   } catch (err) {
-    next(err);
+    handleWeightProfileError(err, res, next);
   }
 }

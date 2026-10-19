@@ -51,7 +51,7 @@ function resolveRawWeights(metricNames: string[], overrides?: Record<string, num
   return weights;
 }
 
-export async function evaluateAnalysis(input: CreateEvaluationInput): Promise<EvaluationResultDTO> {
+export async function evaluateAnalysis(input: CreateEvaluationInput, userId: string): Promise<EvaluationResultDTO> {
   const analysis = await prisma.analysis.findUnique({ where: { id: input.analysisId } });
   if (!analysis) throw new AnalysisNotFoundError();
   if (!EVALUABLE_STATUSES.includes(analysis.status)) throw new AnalysisNotReadyError();
@@ -62,7 +62,7 @@ export async function evaluateAnalysis(input: CreateEvaluationInput): Promise<Ev
   await prisma.analysis.update({ where: { id: input.analysisId }, data: { status: "EVALUATING" } });
 
   const componentScores = computeComponentScores(metrics);
-  const weightProfileWeights = await resolveWeights(input.weightProfileId);
+  const weightProfileWeights = await resolveWeights(userId, input.weightProfileId);
   const ecqs = computeEcqs(componentScores, weightProfileWeights);
   const mci = computeMci(metrics);
   const tdri = computeTdri(metrics);

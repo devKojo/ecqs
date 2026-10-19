@@ -1,124 +1,16 @@
 <script setup lang="ts">
-import JSZip from "jszip";
+import { SOURCE_FILE_ACCEPT, type UploadProgress } from "~/composables/useSourceUpload";
 import { insertConflictMarkers, hasConflictMarkers, resolveConflictMarkers } from "~/utils/merge-markers";
+import type { CompareResult, DynamicResult, RefactorResult, StaticResult, SupportedLanguagesInfo } from "~/types/workspace";
+import type { InputMode, WorkspaceRunDTO } from "~/stores/workspace";
+import type { SelectOption } from "~/types/ui";
+import type { EditorFinding } from "~/utils/editor/decorations";
 
 definePageMeta({ middleware: "auth", layout: "app" });
 useHead({ title: "Code Comparison Workspace | ECQS" });
 
-interface Side {
-  filename: string;
-  code: string;
-  language: string | null;
-  // Set once the user manually picks a language from the badge dropdown -
-  // CodeEditorPanel then uses this instead of auto-detection until the user
-  // switches back to "Auto-detect" (null), so a wrong guess (or a language
-  // the heuristics simply can't tell apart, like plain C vs C++) can always
-  // be corrected for accurate parsing.
-  manualLanguage: string | null;
-}
-
-interface StaticFinding {
-  line: number;
-  column: number;
-  ruleId: string | null;
-  severity: "warning" | "error";
-  message: string;
-}
-interface OwaspFinding {
-  owaspCategory: string;
-  cweId: string;
-  line: number;
-  snippet: string;
-  remediationHint: string;
-}
-interface SecretFinding {
-  line: number;
-  kind: string;
-  snippet: string;
-}
-interface DependencyVulnerability {
-  id: string;
-  summary: string;
-  severity: string;
-}
-interface DependencyVulnerabilityResult {
-  package: string;
-  version: string;
-  ecosystem: string;
-  vulnerabilities: DependencyVulnerability[];
-}
-interface EcqsBreakdownEntry {
-  value: number;
-  weight: number;
-  contribution: number;
-  interpretation: string;
-}
-interface EcqsMethodology {
-  description: string;
-  weights: Record<string, number>;
-  benchmarks: { min: number; label: string }[];
-  componentDescriptions: Record<string, string>;
-  metricDescriptions: Record<string, string>;
-}
-interface StaticResult {
-  supported: boolean;
-  findings: StaticFinding[];
-  security: {
-    owaspFindings: OwaspFinding[];
-    secrets: SecretFinding[];
-    dependencyVulnerabilities: DependencyVulnerabilityResult[];
-  };
-  signals: {
-    avgCyclomaticComplexity: number;
-    maxCyclomaticComplexity: number;
-    duplicationPercent: number;
-    avgFunctionLength: number;
-    docCoveragePercent: number;
-    errorHandlingCoveragePercent: number;
-    loggingCoveragePercent: number;
-  };
-  ecqs: {
-    score: number;
-    interpretation: string;
-    methodology: EcqsMethodology;
-    breakdown: Record<string, EcqsBreakdownEntry>;
-  };
-}
-interface DynamicResult {
-  supported: boolean;
-  exitCode: number | null;
-  output: string;
-  durationMs: number;
-  timedOut: boolean;
-  supportedLanguages: string[];
-}
-interface RefactorResult {
-  issue: string;
-  explanation: string;
-  before: string;
-  after: string;
-}
-interface EcqsReport {
-  score: number;
-  interpretation: string;
-  methodology: EcqsMethodology;
-  breakdown: Record<string, EcqsBreakdownEntry>;
-}
-interface CompareResult {
-  winner: "A" | "B" | "tie";
-  summary: string;
-  differences: string[];
-  refactorQuality: { A: EcqsReport; B: EcqsReport };
-  staticRunId: { A: string | null; B: string | null };
-  runId: string | null;
-}
-interface SupportedLanguagesInfo {
-  staticAnalysisLanguages: { key: string; label: string }[];
-  dependencyManifests: { ecosystem: string; filename: string; label: string }[];
-  dynamicExecutionLanguages: string[];
-}
-
 const { request } = useApi();
+const toast = useToast();
 
 const supportedLanguages = ref<SupportedLanguagesInfo | null>(null);
 const showManifestDetails = ref(false);
@@ -133,88 +25,315 @@ const languagesMenuOpen = ref(false);
 const visibleLanguages = computed(() => supportedLanguages.value?.staticAnalysisLanguages.slice(0, VISIBLE_LANGUAGE_COUNT) ?? []);
 const overflowLanguages = computed(() => supportedLanguages.value?.staticAnalysisLanguages.slice(VISIBLE_LANGUAGE_COUNT) ?? []);
 
+const route = useRoute();
+
+// Reopens a saved run from History (?run=<id>): its source code goes back into
+// the editors, pinned to the language it was analysed as, along with its result.
+async function openSavedRun(id: string) {
+  loadingRun.value = true;
+  actionError.value = "";
+  try {
+    const run = await request<WorkspaceRunDTO>(`/workspace-history/${id}`);
+    workspace.loadRun(run);
+    drawerOpen.value = Boolean(workspace.compareResult || workspace.refactorResult);
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : "Could not load that history record";
+  } finally {
+    loadingRun.value = false;
+    // Drop ?run so a refresh doesn't overwrite later edits with the saved run.
+    await navigateTo({ path: route.path }, { replace: true });
+  }
+}
+
 onMounted(async () => {
+  workspace.hydrate();
+  restoreLayout();
+  loadWeightProfiles();
+  const runId = route.query.run;
+  if (typeof runId === "string" && runId) await openSavedRun(runId);
+
   try {
     supportedLanguages.value = await request<SupportedLanguagesInfo>("/workspace/supported-languages");
   } catch {
-    // purely informational - a fetch failure just means the indicator stays hidden
+    // The workspace still works without it; just say why the language list is missing.
+    toast.push("Couldn't load the supported-languages list. You can still analyse code.", { tone: "error" });
   }
 });
 
-const sourceA = reactive<Side>({ filename: "source_a.txt", code: "", language: null, manualLanguage: null });
-const sourceB = reactive<Side>({ filename: "source_b.txt", code: "", language: null, manualLanguage: null });
+const confirmingClear = ref(false);
 
-type InputMode = "paste" | "file" | "zip" | "url";
-const inputMode = ref<InputMode>("paste");
+function clearWorkspace() {
+  confirmingClear.value = false;
+  workspace.clearWorkspace();
+  Object.assign(editHistory, { A: { past: [], future: [] }, B: { past: [], future: [] } });
+  drawerOpen.value = false;
+  actionError.value = "";
+  toast.push("Workspace cleared", { tone: "success" });
+}
 
-const urlA = ref("");
-const urlB = ref("");
+// Editor layout: both editors share one height (so their line gutters stay
+// aligned) and the left editor's share of the row width is adjustable. Dragged
+// from the handles below/between the editors; remembered across sessions.
+const LAYOUT_KEY = "ecqs.workspace.layout";
+const EDITOR_HEIGHT = { min: 180, max: 1000, default: 420, step: 40 };
+const SPLIT = { min: 25, max: 75, default: 50, step: 2 };
+
+const editorHeight = ref(EDITOR_HEIGHT.default);
+const splitPercent = ref(SPLIT.default);
+const editorRow = ref<HTMLElement | null>(null);
+
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+function restoreLayout() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "null") as { height?: number; split?: number } | null;
+    if (typeof saved?.height === "number") editorHeight.value = clamp(saved.height, EDITOR_HEIGHT.min, EDITOR_HEIGHT.max);
+    if (typeof saved?.split === "number") splitPercent.value = clamp(saved.split, SPLIT.min, SPLIT.max);
+  } catch {
+    // storage unavailable or corrupt - keep defaults
+  }
+}
+
+function saveLayout() {
+  try {
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ height: editorHeight.value, split: splitPercent.value }));
+  } catch {
+    // storage unavailable - layout just won't be remembered
+  }
+}
+
+let dragStartHeight = 0;
+const heightDrag = useDragResize({
+  axis: "y",
+  onStart: () => (dragStartHeight = editorHeight.value),
+  onDrag: (delta) => (editorHeight.value = clamp(dragStartHeight + delta, EDITOR_HEIGHT.min, EDITOR_HEIGHT.max)),
+  onEnd: saveLayout,
+});
+
+let dragStartSplit = 0;
+const splitDrag = useDragResize({
+  axis: "x",
+  onStart: () => (dragStartSplit = splitPercent.value),
+  onDrag: (delta) => {
+    const width = editorRow.value?.getBoundingClientRect().width ?? 0;
+    if (width > 0) splitPercent.value = clamp(dragStartSplit + (delta / width) * 100, SPLIT.min, SPLIT.max);
+  },
+  onEnd: saveLayout,
+});
+
+// Keyboard access for the handles: arrows nudge, Home/double-click resets.
+function onHeightKey(event: KeyboardEvent) {
+  const step = event.shiftKey ? EDITOR_HEIGHT.step * 3 : EDITOR_HEIGHT.step;
+  if (event.key === "ArrowDown") editorHeight.value = clamp(editorHeight.value + step, EDITOR_HEIGHT.min, EDITOR_HEIGHT.max);
+  else if (event.key === "ArrowUp") editorHeight.value = clamp(editorHeight.value - step, EDITOR_HEIGHT.min, EDITOR_HEIGHT.max);
+  else if (event.key === "Home") editorHeight.value = EDITOR_HEIGHT.default;
+  else return;
+  event.preventDefault();
+  saveLayout();
+}
+
+function onSplitKey(event: KeyboardEvent) {
+  const step = event.shiftKey ? SPLIT.step * 3 : SPLIT.step;
+  if (event.key === "ArrowRight") splitPercent.value = clamp(splitPercent.value + step, SPLIT.min, SPLIT.max);
+  else if (event.key === "ArrowLeft") splitPercent.value = clamp(splitPercent.value - step, SPLIT.min, SPLIT.max);
+  else if (event.key === "Home") splitPercent.value = SPLIT.default;
+  else return;
+  event.preventDefault();
+  saveLayout();
+}
+
+function resetLayout() {
+  editorHeight.value = EDITOR_HEIGHT.default;
+  splitPercent.value = SPLIT.default;
+  saveLayout();
+}
+
+const TARGET_OPTIONS: SelectOption<"both" | "A" | "B">[] = [
+  { value: "both", label: "Both sources" },
+  { value: "A", label: "Source A" },
+  { value: "B", label: "Source B" },
+];
+const SIDE_OPTIONS: SelectOption<"A" | "B">[] = [
+  { value: "A", label: "Source A" },
+  { value: "B", label: "Source B" },
+];
+
+// Sources, inputs and results live in the workspace store so they survive
+// navigating away and back (and a page refresh). The nested objects are
+// mutated in place everywhere below - never reassigned.
+const workspace = useWorkspaceStore();
+const { sourceA, sourceB, staticResults, dynamicResults } = workspace;
+const { inputMode, urlA, urlB, refactorResult, compareResult, refactorSide } = storeToRefs(workspace);
+
 const fetchingUrl = reactive({ A: false, B: false });
 const urlError = reactive<{ A: string; B: string }>({ A: "", B: "" });
-
-const staticResults = reactive<{ A: StaticResult | null; B: StaticResult | null }>({ A: null, B: null });
-const dynamicResults = reactive<{ A: DynamicResult | null; B: DynamicResult | null }>({ A: null, B: null });
-const refactorResult = ref<RefactorResult | null>(null);
-const compareResult = ref<CompareResult | null>(null);
 
 const runningStatic = ref(false);
 const runningDynamic = ref(false);
 const runningRefactor = ref(false);
 const runningCompare = ref(false);
-const refactorSide = ref<"A" | "B">("A");
 const actionError = ref("");
+const loadingRun = ref(false);
 
-const bothLoaded = computed(() => sourceA.code.trim().length > 0 && sourceB.code.trim().length > 0);
-const anyLoaded = computed(() => sourceA.code.trim().length > 0 || sourceB.code.trim().length > 0);
+// The error terminal sits below the editors, so a failure would otherwise go unnoticed.
+watch(actionError, (message) => {
+  if (message) toast.push(message.split("\n")[0] ?? message, { tone: "error", duration: 8000 });
+});
+
+function scrollToResults(id: string) {
+  nextTick(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+}
+// Which of the refactor suggestions the slider is showing.
+const refactorIndex = ref(0);
+
+// Weight profile used to score runs. null = whatever profile is marked default
+// in Weight Profiles; picking one here overrides it for the workspace only.
+interface WeightProfileOption {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+const weightProfiles = ref<WeightProfileOption[]>([]);
+const defaultProfileName = computed(() => weightProfiles.value.find((p) => p.isDefault)?.name ?? "default");
+const profileOptions = computed(() => [
+  { value: null as string | null, label: `Default (${defaultProfileName.value})`, hint: "Whatever is set as default in Weight Profiles" },
+  ...weightProfiles.value.filter((p) => !p.isDefault).map((p) => ({ value: p.id as string | null, label: p.name })),
+]);
+
+async function loadWeightProfiles() {
+  try {
+    weightProfiles.value = await request<WeightProfileOption[]>("/weight-profiles");
+    // A remembered selection may point at a profile that has since been deleted.
+    if (workspace.weightProfileId && !weightProfiles.value.some((p) => p.id === workspace.weightProfileId)) {
+      workspace.weightProfileId = null;
+    }
+  } catch {
+    toast.push("Couldn't load your weight profiles. Scoring will use the default profile.", { tone: "error" });
+  }
+}
+
+// Re-score any static results already on screen with the newly chosen profile.
+// (A finished comparison isn't re-run - it needs a new AI call - so it keeps
+// the profile it was scored with until Compare Sources is run again.)
+watch(
+  () => workspace.weightProfileId,
+  () => {
+    const sides = ALL_SIDES.filter((s) => staticResults[s]);
+    if (sides.length) runStaticAnalysis(sides);
+  }
+);
+
+// Static-analysis results drawn inline in each editor: ESLint findings, OWASP
+// pattern hits and detected secrets all carry a line number.
+function editorFindings(side: "A" | "B"): EditorFinding[] {
+  const result = staticResults[side];
+  if (!result) return [];
+  return [
+    ...result.findings.map((f) => ({ line: f.line, column: f.column, severity: f.severity, message: f.ruleId ? `${f.message} (${f.ruleId})` : f.message, source: "ESLint" })),
+    ...result.security.owaspFindings.map((f) => ({ line: f.line, severity: "warning" as const, message: `${f.owaspCategory} (${f.cweId}): ${f.remediationHint}`, source: "OWASP" })),
+    ...result.security.secrets.map((f) => ({ line: f.line, severity: "error" as const, message: `Possible hard-coded secret: ${f.kind}`, source: "Secrets" })),
+  ];
+}
+const findingsA = computed(() => editorFindings("A"));
+const findingsB = computed(() => editorFindings("B"));
+
+const bothLoaded = computed(() => hasCode("A") && hasCode("B"));
+const anyLoaded = computed(() => hasCode("A") || hasCode("B"));
 
 function setMode(mode: InputMode) {
   inputMode.value = mode;
 }
 
-async function readFileAsText(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsText(file);
-  });
+// File and ZIP uploads go to S3 (see useSourceUpload); the API then reads the
+// stored object back, so what lands in the editors is what S3 actually holds.
+const { uploadAndInspect, readFromUpload } = useSourceUpload();
+const uploadProgress = reactive<{ A: UploadProgress | null; B: UploadProgress | null; zip: UploadProgress | null }>({ A: null, B: null, zip: null });
+const uploadError = reactive({ A: "", B: "", zip: "" });
+
+const baseName = (path: string) => path.split("/").pop() || path;
+
+async function uploadSourceFile(side: "A" | "B", file: File) {
+  // A ZIP dropped on a file target is still handled as a ZIP.
+  if (file.name.toLowerCase().endsWith(".zip")) return uploadZip(file);
+
+  uploadError[side] = "";
+  try {
+    const { result } = await uploadAndInspect(file, (p) => (uploadProgress[side] = p));
+    const loaded = result.files[0];
+    if (loaded?.content === undefined) throw new Error("The uploaded file couldn't be read");
+    replaceSource(side, baseName(loaded.path), loaded.content);
+    toast.push(`Loaded ${file.name} into Source ${side}`, { tone: "success", duration: 3000 });
+  } catch (err) {
+    uploadError[side] = err instanceof Error ? err.message : "Upload failed";
+  } finally {
+    uploadProgress[side] = null;
+  }
 }
 
-async function onUploadFile(side: "A" | "B", event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0];
-  if (!file) return;
-  const text = await readFileAsText(file);
-  const target = side === "A" ? sourceA : sourceB;
-  target.code = text;
-  target.filename = file.name;
+// ZIP archives with up to two source files load straight into A and B; with more,
+// the user picks which files to open.
+const zipPicker = reactive({ open: false, loading: false, key: "", name: "", files: [] as { path: string; size: number }[], skipped: [] as { path: string; reason: string }[], truncated: false });
+
+async function loadZipChoice(key: string, choice: { A: string | null; B: string | null }) {
+  const paths = [choice.A, choice.B].filter((p): p is string => p !== null);
+  const files = await readFromUpload(key, paths);
+  const byPath = new Map(files.map((f) => [f.path, f.content]));
+  if (choice.A) replaceSource("A", baseName(choice.A), byPath.get(choice.A) ?? "");
+  if (choice.B) replaceSource("B", baseName(choice.B), byPath.get(choice.B) ?? "");
 }
 
-async function onUploadZip(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0];
-  if (!file) return;
+async function uploadZip(file: File) {
+  uploadError.zip = "";
+  try {
+    const { key, result } = await uploadAndInspect(file, (p) => (uploadProgress.zip = p));
+    if (result.files.length === 0) {
+      throw new Error(result.skipped.length ? `No supported source files in the ZIP (${result.skipped.length} skipped).` : "The ZIP contains no files.");
+    }
 
-  const zip = await JSZip.loadAsync(file);
-  const entries = Object.values(zip.files).filter((f) => !f.dir);
-  if (entries.length === 0) {
-    actionError.value = "ZIP file contains no files.";
-    return;
+    if (result.files.length <= 2) {
+      await loadZipChoice(key, { A: result.files[0]?.path ?? null, B: result.files[1]?.path ?? null });
+      toast.push(`Loaded ${result.files.length} file${result.files.length === 1 ? "" : "s"} from ${file.name}`, { tone: "success", duration: 3000 });
+    } else {
+      Object.assign(zipPicker, { key, name: file.name, files: result.files, skipped: result.skipped, truncated: result.truncated, open: true });
+    }
+  } catch (err) {
+    uploadError.zip = err instanceof Error ? err.message : "Upload failed";
+  } finally {
+    uploadProgress.zip = null;
   }
+}
 
-  const [first, second] = entries;
-  if (first) {
-    sourceA.code = await first.async("text");
-    sourceA.filename = first.name.split("/").pop() || first.name;
+async function confirmZipChoice(choice: { A: string | null; B: string | null }) {
+  zipPicker.loading = true;
+  try {
+    await loadZipChoice(zipPicker.key, choice);
+    zipPicker.open = false;
+    toast.push(`Loaded files from ${zipPicker.name}`, { tone: "success", duration: 3000 });
+  } catch (err) {
+    uploadError.zip = err instanceof Error ? err.message : "Couldn't read the selected files";
+    zipPicker.open = false;
+  } finally {
+    zipPicker.loading = false;
   }
-  if (second) {
-    sourceB.code = await second.async("text");
-    sourceB.filename = second.name.split("/").pop() || second.name;
-  }
-  actionError.value = entries.length > 2 ? "ZIP had more than 2 files — only the first two were used." : "";
 }
 
 async function fetchFromUrl(side: "A" | "B") {
-  const url = side === "A" ? urlA.value : urlB.value;
-  if (!url.trim()) return;
+  const url = (side === "A" ? urlA.value : urlB.value).trim();
+  if (fetchingUrl[side]) return;
+  if (!url) {
+    urlError[side] = `Enter a URL for Source ${side} first.`;
+    return;
+  }
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      urlError[side] = "Only http(s) URLs are allowed.";
+      return;
+    }
+  } catch {
+    urlError[side] = "That doesn't look like a valid URL. Include the full address, e.g. https://raw.githubusercontent.com/...";
+    return;
+  }
   urlError[side] = "";
   fetchingUrl[side] = true;
   try {
@@ -222,9 +341,8 @@ async function fetchFromUrl(side: "A" | "B") {
       method: "POST",
       body: { url },
     });
-    const target = side === "A" ? sourceA : sourceB;
-    target.code = result.content;
-    target.filename = result.filename;
+    replaceSource(side, result.filename, result.content);
+    toast.push(`Loaded ${result.filename} into Source ${side}`, { tone: "success", duration: 3000 });
   } catch (err) {
     urlError[side] = err instanceof Error ? err.message : "Failed to fetch source";
   } finally {
@@ -235,8 +353,19 @@ async function fetchFromUrl(side: "A" | "B") {
 // CodeEditorPanel emits the language that should actually be sent to the
 // backend - either its own auto-detection, or the side's manualLanguage
 // override if one is set (see the `effectiveLanguage` computed there).
-function onLanguageDetected(side: "A" | "B", language: string) {
+function onLanguageDetected(side: "A" | "B", language: string | null) {
   (side === "A" ? sourceA : sourceB).language = language;
+}
+
+// Replacing a side's code (upload, ZIP, URL) must not inherit the previous
+// file's manual language pick - otherwise e.g. a JavaScript override chosen
+// for the old Source B silently sends a Python file through the JS analyser.
+function replaceSource(side: "A" | "B", filename: string, code: string) {
+  const target = side === "A" ? sourceA : sourceB;
+  target.filename = filename;
+  target.code = code;
+  target.manualLanguage = null;
+  target.language = null;
 }
 
 // Colors the score/interpretation consistently with the same 4-tier
@@ -272,9 +401,6 @@ const maximized = reactive<{ static: { A: boolean; B: boolean }; dynamic: { A: b
 });
 function openMaximized(kind: "static" | "dynamic", side: "A" | "B") {
   maximized[kind][side] = true;
-}
-function closeMaximized(kind: "static" | "dynamic", side: "A" | "B") {
-  maximized[kind][side] = false;
 }
 
 type ResultKind = "static" | "dynamic" | "compare" | "refactor";
@@ -338,6 +464,13 @@ const COMPONENT_ROWS: { key: string; label: string }[] = [
   { key: "documentation", label: "Documentation" },
   { key: "performance", label: "Performance" },
 ];
+// Component scores for the radar overlay, one record per source.
+const radarValues = computed(() => {
+  const result = compareResult.value;
+  const pick = (side: "A" | "B") => Object.fromEntries(COMPONENT_ROWS.map((c) => [c.key, result?.refactorQuality[side].breakdown[c.key]?.value ?? 0]));
+  return { A: pick("A"), B: pick("B") };
+});
+
 const showRefactorBreakdown = reactive<{ A: boolean; B: boolean }>({ A: false, B: false });
 const compareSectionRef = ref<HTMLElement | null>(null);
 const exportingComparePdf = ref(false);
@@ -418,7 +551,10 @@ function applyRefactorToEditor() {
   const side = refactorSide.value;
   const target = side === "A" ? sourceA : sourceB;
 
-  const merged = insertConflictMarkers(target.code, refactorResult.value.before, refactorResult.value.after);
+  const suggestion = refactorResult.value.suggestions[refactorIndex.value];
+  if (!suggestion) return;
+
+  const merged = insertConflictMarkers(target.code, suggestion.before, suggestion.after);
   if (merged === null) {
     actionError.value = `Could not locate the exact snippet in Source ${side}'s current code — it may have changed since this refactor was generated.`;
     return;
@@ -476,73 +612,110 @@ async function exportStaticAnalysisPdf(side: "A" | "B") {
   }
 }
 
-async function runStaticAnalysis() {
+const ALL_SIDES: ("A" | "B")[] = ["A", "B"];
+
+// The code each side's latest static/dynamic result was produced from, so a result can be flagged
+// once the editor has changed since (null = unknown, e.g. restored from a saved run: never flagged).
+const analysedWith = reactive<Record<"static" | "dynamic", Record<"A" | "B", string | null>>>({
+  static: { A: null, B: null },
+  dynamic: { A: null, B: null },
+});
+function isStale(kind: "static" | "dynamic", side: "A" | "B"): boolean {
+  const analysed = analysedWith[kind][side];
+  return analysed !== null && analysed !== (side === "A" ? sourceA : sourceB).code;
+}
+
+// Runs one analysis kind for the given sides (both by default, or just one from
+// a per-source Run button). Each side is independent: one failing doesn't hide
+// the other's result, and each failure is reported against its own source.
+async function runAnalysisFor(kind: "static" | "dynamic", sides: ("A" | "B")[]) {
+  const label = kind === "static" ? "Static" : "Dynamic";
   actionError.value = "";
-  clearResultsExcept("static");
-  runningStatic.value = true;
-  try {
-    const jobs: Promise<void>[] = [];
-    if (sourceA.code.trim()) {
-      jobs.push(
-        request<StaticResult>("/workspace/static-analysis", {
-          method: "POST",
-          body: { code: sourceA.code, language: sourceA.language ?? "plaintext", filename: sourceA.filename },
-        }).then((r) => {
-          staticResults.A = r;
-        })
-      );
-    }
-    if (sourceB.code.trim()) {
-      jobs.push(
-        request<StaticResult>("/workspace/static-analysis", {
-          method: "POST",
-          body: { code: sourceB.code, language: sourceB.language ?? "plaintext", filename: sourceB.filename },
-        }).then((r) => {
-          staticResults.B = r;
-        })
-      );
-    }
-    await Promise.all(jobs);
-  } catch (err) {
-    actionError.value = err instanceof Error ? err.message : "Static analysis failed";
-  } finally {
-    runningStatic.value = false;
+  // Only other kinds are cleared, so re-running one side keeps the other
+  // side's existing result of this kind.
+  clearResultsExcept(kind);
+  const running = kind === "static" ? runningStatic : runningDynamic;
+  running.value = true;
+
+  const errors: string[] = [];
+  await Promise.all(
+    sides.map(async (side) => {
+      const source = side === "A" ? sourceA : sourceB;
+      if (!source.code.trim()) {
+        errors.push(`Source ${side} is empty.`);
+        return;
+      }
+      // Never fall back to "plaintext": the backend would silently analyse the
+      // code as a .txt file and return empty/wrong results.
+      const language = source.manualLanguage ?? source.language;
+      if (!language) {
+        errors.push(`Couldn't detect Source ${side}'s language — pick one from its language dropdown.`);
+        return;
+      }
+      try {
+        if (kind === "static") {
+          staticResults[side] = await request<StaticResult>("/workspace/static-analysis", {
+            method: "POST",
+            body: { code: source.code, language, filename: source.filename, weightProfileId: workspace.weightProfileId ?? undefined },
+          });
+          analysedWith.static[side] = source.code;
+        } else {
+          dynamicResults[side] = await request<DynamicResult>("/workspace/dynamic-analysis", {
+            method: "POST",
+            body: { code: source.code, language, filename: source.filename },
+          });
+          analysedWith.dynamic[side] = source.code;
+        }
+      } catch (err) {
+        errors.push(`${label} analysis failed for Source ${side}: ${err instanceof Error ? err.message : "unknown error"}`);
+      }
+    })
+  );
+
+  actionError.value = errors.join("\n");
+  running.value = false;
+
+  const succeeded = sides.filter((side) => (kind === "static" ? staticResults[side] : dynamicResults[side]));
+  if (succeeded.length) {
+    toast.push(`${label} analysis complete for Source ${succeeded.join(" & ")}`, { tone: "success", duration: 3000 });
+    scrollToResults(`${kind}-results`);
   }
 }
 
-async function runDynamicAnalysis() {
-  actionError.value = "";
-  clearResultsExcept("dynamic");
-  runningDynamic.value = true;
-  try {
-    const jobs: Promise<void>[] = [];
-    if (sourceA.code.trim()) {
-      jobs.push(
-        request<DynamicResult>("/workspace/dynamic-analysis", {
-          method: "POST",
-          body: { code: sourceA.code, language: sourceA.language ?? "plaintext" },
-        }).then((r) => {
-          dynamicResults.A = r;
-        })
-      );
-    }
-    if (sourceB.code.trim()) {
-      jobs.push(
-        request<DynamicResult>("/workspace/dynamic-analysis", {
-          method: "POST",
-          body: { code: sourceB.code, language: sourceB.language ?? "plaintext" },
-        }).then((r) => {
-          dynamicResults.B = r;
-        })
-      );
-    }
-    await Promise.all(jobs);
-  } catch (err) {
-    actionError.value = err instanceof Error ? err.message : "Dynamic analysis failed";
-  } finally {
-    runningDynamic.value = false;
-  }
+// Which source(s) the Static / Dynamic buttons run on, chosen with the dropdown
+// beside each - same pattern as the Generate Refactor source picker.
+type RunTarget = "both" | "A" | "B";
+const staticTarget = ref<RunTarget>("both");
+const dynamicTarget = ref<RunTarget>("both");
+const targetSides = (target: RunTarget): ("A" | "B")[] => (target === "both" ? ALL_SIDES : [target]);
+const MAX_SOURCE_CHARS = 200_000;
+const overLimit = (side: "A" | "B") => (side === "A" ? sourceA : sourceB).code.length > MAX_SOURCE_CHARS;
+// A side is runnable if it has code and fits the server's limit.
+const hasCode = (side: "A" | "B") => (side === "A" ? sourceA : sourceB).code.trim().length > 0 && !overLimit(side);
+const canRun = (target: RunTarget) => targetSides(target).some(hasCode);
+const limitHint = (side: "A" | "B") => `Source ${side} is over the ${MAX_SOURCE_CHARS.toLocaleString()}-character limit - shorten it first`;
+
+// Only sides that actually have code are sent: an empty source never produces a request.
+const runStaticAnalysis = (sides: ("A" | "B")[] = ALL_SIDES) => runAnalysisFor("static", sides.filter(hasCode));
+const runDynamicAnalysis = (sides: ("A" | "B")[] = ALL_SIDES) => runAnalysisFor("dynamic", sides.filter(hasCode));
+
+// Why a button is disabled, so it never just looks broken.
+function runHint(target: RunTarget): string {
+  if (canRun(target)) return "";
+  const tooLong = targetSides(target).find(overLimit);
+  if (tooLong) return limitHint(tooLong);
+  return target === "both" ? "Add code to Source A or B first" : `Source ${target} is empty - add code first`;
 }
+const refactorHint = computed(() =>
+  hasCode(refactorSide.value) ? "" : overLimit(refactorSide.value) ? limitHint(refactorSide.value) : `Source ${refactorSide.value} is empty - add code first`
+);
+const compareHint = computed(() => {
+  if (bothLoaded.value) return "";
+  const tooLong = ALL_SIDES.find(overLimit);
+  if (tooLong) return limitHint(tooLong);
+  if (!anyLoaded.value) return "Add code to both sources to compare";
+  return `Source ${hasCode("A") ? "B" : "A"} is empty - add code to compare`;
+});
 
 async function runRefactor() {
   const side = refactorSide.value;
@@ -552,11 +725,18 @@ async function runRefactor() {
   clearResultsExcept("refactor");
   runningRefactor.value = true;
   try {
-    refactorResult.value = await request<RefactorResult>("/workspace/refactor", {
-      method: "POST",
-      body: { code: source.code, language: source.language ?? "plaintext", filename: source.filename },
-    });
+    refactorResult.value = normalizeRefactor(
+      await request<RefactorResult>("/workspace/refactor", {
+        method: "POST",
+        body: { code: source.code, language: source.manualLanguage ?? source.language ?? "plaintext", filename: source.filename },
+      })
+    );
+    refactorIndex.value = 0;
     drawerOpen.value = true;
+    toast.push(
+      refactorResult.value?.suggestions.length ? "Refactor suggestions ready" : "No refactor suggestions - this code looks clean",
+      { tone: "success", duration: 3000 }
+    );
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : "Refactor generation failed";
   } finally {
@@ -573,11 +753,13 @@ async function runCompare() {
     compareResult.value = await request<CompareResult>("/workspace/compare", {
       method: "POST",
       body: {
-        sourceA: { code: sourceA.code, language: sourceA.language ?? "plaintext", filename: sourceA.filename },
-        sourceB: { code: sourceB.code, language: sourceB.language ?? "plaintext", filename: sourceB.filename },
+        sourceA: { code: sourceA.code, language: sourceA.manualLanguage ?? sourceA.language ?? "plaintext", filename: sourceA.filename },
+        sourceB: { code: sourceB.code, language: sourceB.manualLanguage ?? sourceB.language ?? "plaintext", filename: sourceB.filename },
+        weightProfileId: workspace.weightProfileId ?? undefined,
       },
     });
     drawerOpen.value = true;
+    toast.push("Comparison complete", { tone: "success", duration: 3000 });
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : "Comparison failed";
   } finally {
@@ -588,18 +770,42 @@ async function runCompare() {
 
 <template>
   <div class="flex flex-col gap-4 -m-margin p-margin pb-24 min-h-[calc(100vh-64px)]">
-    <div class="flex items-start justify-between gap-4">
+    <div class="flex flex-wrap items-start justify-between gap-4">
       <div>
         <h1 class="font-display-lg text-display-lg text-on-surface mb-1">Code Comparison Workspace</h1>
         <p class="text-body-sm text-on-surface-variant">Paste, upload, or link two code sources for pairwise AI comparison and per-side analysis.</p>
       </div>
-      <NuxtLink
-        to="/workspace/history"
-        class="shrink-0 px-3 py-2 rounded-lg border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center gap-2 text-body-sm font-medium"
-      >
-        <span class="material-symbols-outlined text-[18px]">history</span>
-        History
-      </NuxtLink>
+      <div class="shrink-0 flex flex-wrap items-center justify-end gap-2">
+        <!-- Weighting profile: sits at the top because it affects every score on the page. -->
+        <div class="flex items-center gap-1 rounded-lg border border-outline-variant bg-surface-container pl-3 pr-1" title="Weighting profile used to score runs">
+          <span class="material-symbols-outlined text-[18px] text-on-surface-variant">tune</span>
+          <span class="text-label-caps font-label-caps uppercase text-on-surface-variant">Profile</span>
+          <AppSelect
+            v-model="workspace.weightProfileId"
+            :options="profileOptions"
+            aria-label="Weighting profile"
+            align="end"
+            :min-menu-width="260"
+            button-class="rounded-md px-2 py-2 font-medium hover:bg-surface-container-high max-w-[220px]"
+          />
+          <NuxtLink to="/settings/weight-profiles" class="rounded px-2 py-1 text-label-caps font-label-caps text-primary hover:bg-primary/10">Manage</NuxtLink>
+        </div>
+        <button
+          :disabled="!workspace.hasContent"
+          class="px-3 py-2 rounded-lg border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center gap-2 text-body-sm font-medium disabled:opacity-40"
+          @click="confirmingClear = true"
+        >
+          <span class="material-symbols-outlined text-[18px]">delete_sweep</span>
+          Clear workspace
+        </button>
+        <NuxtLink
+          to="/workspace/history"
+          class="px-3 py-2 rounded-lg border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center gap-2 text-body-sm font-medium"
+        >
+          <span class="material-symbols-outlined text-[18px]">history</span>
+          History
+        </NuxtLink>
+      </div>
     </div>
 
     <section v-if="supportedLanguages" class="relative border border-outline-variant rounded-lg px-4 py-3 bg-surface-container flex flex-col gap-2">
@@ -682,35 +888,47 @@ async function runCompare() {
       <span class="ml-auto text-body-sm text-on-surface-variant italic">Pairwise Comparison Mode Active</span>
     </section>
 
-    <section v-if="inputMode === 'file'" class="flex gap-4">
-      <label class="flex-1 border border-dashed border-outline-variant rounded-lg p-3 text-body-sm text-on-surface-variant text-center cursor-pointer hover:bg-surface-container-high transition-colors">
-        Upload file for Source A
-        <input type="file" class="hidden" @change="onUploadFile('A', $event)">
-      </label>
-      <label class="flex-1 border border-dashed border-outline-variant rounded-lg p-3 text-body-sm text-on-surface-variant text-center cursor-pointer hover:bg-surface-container-high transition-colors">
-        Upload file for Source B
-        <input type="file" class="hidden" @change="onUploadFile('B', $event)">
-      </label>
+    <section v-if="inputMode === 'file'" class="flex flex-col sm:flex-row gap-4">
+      <FileDropZone
+        label="Upload or drop a file for Source A"
+        hint="Saved to S3 · up to 200 KB"
+        :accept="SOURCE_FILE_ACCEPT"
+        :progress="uploadProgress.A"
+        :error="uploadError.A"
+        @select="uploadSourceFile('A', $event)"
+      />
+      <FileDropZone
+        label="Upload or drop a file for Source B"
+        hint="Saved to S3 · up to 200 KB"
+        :accept="SOURCE_FILE_ACCEPT"
+        :progress="uploadProgress.B"
+        :error="uploadError.B"
+        @select="uploadSourceFile('B', $event)"
+      />
     </section>
 
     <section v-else-if="inputMode === 'zip'" class="flex gap-4">
-      <label class="flex-1 border border-dashed border-outline-variant rounded-lg p-3 text-body-sm text-on-surface-variant text-center cursor-pointer hover:bg-surface-container-high transition-colors">
-        Upload a ZIP with up to 2 files (first → Source A, second → Source B)
-        <input type="file" accept=".zip" class="hidden" @change="onUploadZip">
-      </label>
+      <FileDropZone
+        label="Upload or drop a ZIP archive"
+        hint="Saved to S3 · up to 10 MB · up to two files load straight into A and B, otherwise you choose"
+        accept=".zip,application/zip"
+        :progress="uploadProgress.zip"
+        :error="uploadError.zip"
+        @select="uploadZip"
+      />
     </section>
 
-    <section v-else-if="inputMode === 'url'" class="flex gap-4">
+    <section v-else-if="inputMode === 'url'" class="flex flex-col sm:flex-row gap-4">
       <div class="flex-1 flex gap-2">
-        <input v-model="urlA" type="url" placeholder="Raw file URL for Source A" class="flex-1 bg-surface border border-outline-variant rounded px-3 py-2 text-body-sm input-field outline-none text-on-surface">
-        <button :disabled="fetchingUrl.A" class="bg-primary text-on-primary px-4 py-2 rounded text-body-sm font-medium disabled:opacity-60" @click="fetchFromUrl('A')">
-          {{ fetchingUrl.A ? "Fetching…" : "Fetch" }}
+        <input v-model="urlA" type="text" inputmode="url" aria-label="URL for Source A" placeholder="Raw file URL for Source A" class="flex-1 bg-surface border rounded px-3 py-2 text-body-sm input-field outline-none text-on-surface" :class="urlError.A ? 'border-error' : 'border-outline-variant'" @input="urlError.A = ''" @keydown.enter.prevent="fetchFromUrl('A')">
+        <button :disabled="fetchingUrl.A" class="bg-primary text-on-primary px-4 py-2 rounded text-body-sm font-medium disabled:opacity-60 flex items-center gap-2" @click="fetchFromUrl('A')">
+          <span v-if="fetchingUrl.A" class="material-symbols-outlined animate-spin text-[16px]">progress_activity</span>{{ fetchingUrl.A ? "Fetching…" : "Fetch" }}
         </button>
       </div>
       <div class="flex-1 flex gap-2">
-        <input v-model="urlB" type="url" placeholder="Raw file URL for Source B" class="flex-1 bg-surface border border-outline-variant rounded px-3 py-2 text-body-sm input-field outline-none text-on-surface">
-        <button :disabled="fetchingUrl.B" class="bg-primary text-on-primary px-4 py-2 rounded text-body-sm font-medium disabled:opacity-60" @click="fetchFromUrl('B')">
-          {{ fetchingUrl.B ? "Fetching…" : "Fetch" }}
+        <input v-model="urlB" type="text" inputmode="url" aria-label="URL for Source B" placeholder="Raw file URL for Source B" class="flex-1 bg-surface border rounded px-3 py-2 text-body-sm input-field outline-none text-on-surface" :class="urlError.B ? 'border-error' : 'border-outline-variant'" @input="urlError.B = ''" @keydown.enter.prevent="fetchFromUrl('B')">
+        <button :disabled="fetchingUrl.B" class="bg-primary text-on-primary px-4 py-2 rounded text-body-sm font-medium disabled:opacity-60 flex items-center gap-2" @click="fetchFromUrl('B')">
+          <span v-if="fetchingUrl.B" class="material-symbols-outlined animate-spin text-[16px]">progress_activity</span>{{ fetchingUrl.B ? "Fetching…" : "Fetch" }}
         </button>
       </div>
     </section>
@@ -719,8 +937,9 @@ async function runCompare() {
       <ErrorTerminal v-if="urlError.B" class="flex-1" :message="urlError.B" />
     </section>
 
-    <section class="flex gap-4 flex-1">
-      <div class="flex-1 flex flex-col gap-2 min-w-0">
+    <section class="flex flex-col">
+     <div ref="editorRow" class="flex flex-col md:flex-row items-stretch md:items-start gap-4 md:gap-0" :style="{ '--split': `calc(${splitPercent}% - 8px)` }">
+      <div class="flex flex-col gap-2 min-w-0 md:shrink-0 md:grow-0 md:[flex-basis:var(--split)]">
         <div v-if="editorHasConflict.A || canUndo.A || canRedo.A" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-container border border-outline-variant text-body-sm">
           <span class="material-symbols-outlined text-[16px] text-secondary">merge</span>
           <span class="text-on-surface-variant">{{ editorHasConflict.A ? "Unresolved refactor suggestion in Source A" : "Refactor resolved in Source A" }}</span>
@@ -745,12 +964,36 @@ async function runCompare() {
           :filename="sourceA.filename"
           :manual-language="sourceA.manualLanguage"
           :language-options="supportedLanguages?.staticAnalysisLanguages ?? []"
+          :height="editorHeight"
+          :findings="findingsA"
+          :max-chars="MAX_SOURCE_CHARS"
           @update:code="sourceA.code = $event"
           @update:filename="sourceA.filename = $event"
           @update:manual-language="sourceA.manualLanguage = $event"
           @language-detected="onLanguageDetected('A', $event)"
+          @pasted="setMode('paste')"
         />
       </div>
+
+      <!-- Drag to change how the row is split between the two editors. -->
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize editors: drag, or use the left and right arrow keys. Double-click to reset."
+        :aria-valuenow="Math.round(splitPercent)"
+        :aria-valuemin="SPLIT.min"
+        :aria-valuemax="SPLIT.max"
+        tabindex="0"
+        title="Drag to resize · double-click to reset"
+        class="group relative hidden md:flex w-4 shrink-0 cursor-col-resize touch-none items-center justify-center self-stretch outline-none"
+        @pointerdown="splitDrag.start"
+        @keydown="onSplitKey"
+        @dblclick="resetLayout"
+      >
+        <span class="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors" :class="splitDrag.dragging.value ? 'bg-primary' : 'bg-outline-variant group-hover:bg-primary/60 group-focus-visible:bg-primary'" />
+        <span class="relative h-12 w-1.5 rounded-full transition-colors" :class="splitDrag.dragging.value ? 'bg-primary' : 'bg-outline group-hover:bg-primary group-focus-visible:bg-primary'" />
+      </div>
+
       <div class="flex-1 flex flex-col gap-2 min-w-0">
         <div v-if="editorHasConflict.B || canUndo.B || canRedo.B" class="flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-container border border-outline-variant text-body-sm">
           <span class="material-symbols-outlined text-[16px] text-secondary">merge</span>
@@ -776,55 +1019,90 @@ async function runCompare() {
           :filename="sourceB.filename"
           :manual-language="sourceB.manualLanguage"
           :language-options="supportedLanguages?.staticAnalysisLanguages ?? []"
+          :height="editorHeight"
+          :findings="findingsB"
+          :max-chars="MAX_SOURCE_CHARS"
           @update:code="sourceB.code = $event"
           @update:filename="sourceB.filename = $event"
           @update:manual-language="sourceB.manualLanguage = $event"
           @language-detected="onLanguageDetected('B', $event)"
+          @pasted="setMode('paste')"
         />
+      </div>
+     </div>
+
+      <!-- Drag to change the height of both editors together. -->
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize editor height: drag, or use the up and down arrow keys. Double-click to reset."
+        :aria-valuenow="editorHeight"
+        :aria-valuemin="EDITOR_HEIGHT.min"
+        :aria-valuemax="EDITOR_HEIGHT.max"
+        tabindex="0"
+        title="Drag to resize · double-click to reset"
+        class="group mt-1 flex h-4 shrink-0 cursor-row-resize touch-none items-center justify-center outline-none"
+        @pointerdown="heightDrag.start"
+        @keydown="onHeightKey"
+        @dblclick="resetLayout"
+      >
+        <span class="h-1.5 w-16 rounded-full transition-colors" :class="heightDrag.dragging.value ? 'bg-primary' : 'bg-outline group-hover:bg-primary group-focus-visible:bg-primary'" />
       </div>
     </section>
 
     <section
-      class="fixed bottom-0 left-64 z-20 px-margin py-4 flex flex-wrap items-center gap-4 bg-surface-container border-t border-outline-variant shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
+      class="rounded-lg border md:rounded-none md:border-x-0 md:border-b-0 px-3 md:px-margin md:fixed md:bottom-0 md:left-64 md:z-20 py-3 md:py-4 flex flex-wrap items-center gap-4 bg-surface-container border-t border-outline-variant shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
       :class="isResizingDrawer ? '' : 'transition-[right] duration-300'"
       :style="{ right: drawerOpen && hasDrawerContent ? `${drawerWidth}px` : '0px' }"
     >
-      <button
-        :disabled="!anyLoaded || runningStatic"
-        class="bg-primary text-on-primary px-6 py-2.5 rounded-lg flex items-center gap-2 font-bold hover:shadow-lg transition-all active:scale-[0.98] disabled:opacity-50"
-        @click="runStaticAnalysis"
-      >
-        <span class="material-symbols-outlined">analytics</span>
-        {{ runningStatic ? "Analyzing…" : "Run Static Analysis" }}
-      </button>
-      <button
-        :disabled="!anyLoaded || runningDynamic"
-        class="bg-secondary text-on-secondary px-6 py-2.5 rounded-lg flex items-center gap-2 font-bold hover:shadow-lg transition-all active:scale-[0.98] disabled:opacity-50"
-        @click="runDynamicAnalysis"
-      >
-        <span class="material-symbols-outlined">query_stats</span>
-        {{ runningDynamic ? "Running…" : "Run Dynamic Analysis" }}
-      </button>
       <div class="flex items-center gap-2 border border-outline-variant rounded-lg px-2 py-1">
-        <select v-model="refactorSide" class="bg-transparent text-on-surface text-body-sm outline-none">
-          <option value="A">Source A</option>
-          <option value="B">Source B</option>
-        </select>
+        <AppSelect v-model="staticTarget" :options="TARGET_OPTIONS" aria-label="Source for static analysis" placement="top" button-class="rounded-md px-2 py-2 hover:bg-surface-container-high" />
         <button
-          :disabled="!anyLoaded || runningRefactor"
+          :disabled="!canRun(staticTarget) || runningStatic"
+          :title="runHint(staticTarget)"
+          :aria-busy="runningStatic"
+          class="bg-primary text-on-primary px-4 py-2 rounded-lg flex items-center gap-2 font-bold hover:shadow-lg transition-all active:scale-[0.98] disabled:opacity-50"
+          @click="runStaticAnalysis(targetSides(staticTarget))"
+        >
+          <span class="material-symbols-outlined" :class="runningStatic ? 'animate-spin' : ''">{{ runningStatic ? "progress_activity" : "analytics" }}</span>
+          {{ runningStatic ? "Analyzing…" : "Run Static Analysis" }}
+        </button>
+      </div>
+      <div class="flex items-center gap-2 border border-outline-variant rounded-lg px-2 py-1">
+        <AppSelect v-model="dynamicTarget" :options="TARGET_OPTIONS" aria-label="Source for dynamic analysis" placement="top" button-class="rounded-md px-2 py-2 hover:bg-surface-container-high" />
+        <button
+          :disabled="!canRun(dynamicTarget) || runningDynamic"
+          :title="runHint(dynamicTarget)"
+          :aria-busy="runningDynamic"
+          class="bg-secondary text-on-secondary px-4 py-2 rounded-lg flex items-center gap-2 font-bold hover:shadow-lg transition-all active:scale-[0.98] disabled:opacity-50"
+          @click="runDynamicAnalysis(targetSides(dynamicTarget))"
+        >
+          <span class="material-symbols-outlined" :class="runningDynamic ? 'animate-spin' : ''">{{ runningDynamic ? "progress_activity" : "query_stats" }}</span>
+          {{ runningDynamic ? "Running…" : "Run Dynamic Analysis" }}
+        </button>
+      </div>
+      <div class="flex items-center gap-2 border border-outline-variant rounded-lg px-2 py-1">
+        <AppSelect v-model="refactorSide" :options="SIDE_OPTIONS" aria-label="Source to refactor" placement="top" button-class="rounded-md px-2 py-2 hover:bg-surface-container-high" />
+        <button
+          :disabled="!hasCode(refactorSide) || runningRefactor"
+          :title="refactorHint"
+          :aria-busy="runningRefactor"
           class="bg-tertiary text-on-tertiary px-4 py-2 rounded-lg flex items-center gap-2 font-bold hover:shadow-lg transition-all active:scale-[0.98] disabled:opacity-50"
           @click="runRefactor"
         >
-          <span class="material-symbols-outlined">auto_fix_high</span>
+          <span class="material-symbols-outlined" :class="runningRefactor ? 'animate-spin' : ''">{{ runningRefactor ? "progress_activity" : "auto_fix_high" }}</span>
           {{ runningRefactor ? "Generating…" : "Generate Refactor" }}
         </button>
       </div>
+      <span v-if="compareHint && !runningCompare" class="ml-auto text-body-sm text-on-surface-variant" role="status">{{ compareHint }}</span>
       <button
         :disabled="!bothLoaded || runningCompare"
-        class="ml-auto bg-surface-container-highest border border-outline-variant text-on-surface px-6 py-2.5 rounded-lg flex items-center gap-2 font-bold hover:bg-surface-container-high transition-all active:scale-[0.98] disabled:opacity-50"
+        :title="compareHint"
+        :aria-busy="runningCompare"
+        class="bg-surface-container-highest border border-outline-variant text-on-surface px-6 py-2.5 rounded-lg flex items-center gap-2 font-bold hover:bg-surface-container-high transition-all active:scale-[0.98] disabled:opacity-50"
         @click="runCompare"
       >
-        <span class="material-symbols-outlined">compare_arrows</span>
+        <span class="material-symbols-outlined" :class="runningCompare ? 'animate-spin' : ''">{{ runningCompare ? "progress_activity" : "compare_arrows" }}</span>
         {{ runningCompare ? "Comparing…" : "Compare Sources" }}
       </button>
       <button
@@ -837,13 +1115,23 @@ async function runCompare() {
       </button>
     </section>
 
+    <div v-if="runningStatic || runningDynamic || runningCompare || runningRefactor || loadingRun" class="flex items-center gap-3 rounded-lg border border-outline-variant bg-surface-container px-4 py-3 text-body-sm text-on-surface-variant" role="status" aria-live="polite">
+      <span class="material-symbols-outlined animate-spin text-primary text-[20px]">progress_activity</span>
+      {{ loadingRun ? "Loading saved run…" : runningCompare ? "Comparing both sources — this can take up to a minute…" : runningRefactor ? "Generating refactor suggestions — this can take up to a minute…" : runningDynamic ? "Running code in the sandbox…" : "Analysing…" }}
+    </div>
+
     <ErrorTerminal v-if="actionError" :message="actionError" />
 
-    <section v-if="staticResults.A || staticResults.B" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <section v-if="staticResults.A || staticResults.B" id="static-results" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div v-for="side in (['A', 'B'] as const)" :key="side">
         <div v-if="staticResults[side]" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden flex flex-col">
           <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between gap-3 shrink-0">
             <span class="font-headline-md text-headline-md text-on-surface">Static Analysis — Source {{ side }}</span>
+            <span
+              v-if="isStale('static', side)"
+              class="rounded-full border border-tertiary px-2 py-0.5 text-[11px] font-medium text-tertiary"
+              title="The code changed after this analysis ran. Run Static Analysis again to refresh it."
+            >Out of date — re-run</span>
             <div class="flex items-center gap-2">
               <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">ECQS</span>
               <span class="font-code-md text-code-md font-bold" :class="interpretationColor(staticResults[side]!.ecqs.interpretation)">
@@ -877,41 +1165,36 @@ async function runCompare() {
       </div>
     </section>
 
-    <Teleport to="body">
-      <div v-for="side in (['A', 'B'] as const)" :key="`static-modal-${side}`">
-        <div v-if="maximized.static[side] && staticResults[side]" class="fixed inset-0 z-[100] bg-black/60 flex items-center justify-center p-6">
-          <div class="bg-surface-container border border-outline-variant rounded-lg w-full h-full max-w-5xl flex flex-col overflow-hidden">
-            <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between gap-3 shrink-0">
-              <span class="font-headline-md text-headline-md text-on-surface">Static Analysis — Source {{ side }}</span>
-              <div class="flex items-center gap-2">
-                <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">ECQS</span>
-                <span class="font-code-md text-code-md font-bold" :class="interpretationColor(staticResults[side]!.ecqs.interpretation)">
-                  {{ staticResults[side]!.ecqs.score.toFixed(1) }}
-                </span>
-                <span class="text-label-caps font-label-caps uppercase" :class="interpretationColor(staticResults[side]!.ecqs.interpretation)">
-                  {{ staticResults[side]!.ecqs.interpretation }}
-                </span>
-                <button class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center" title="Close" @click="closeMaximized('static', side)">
-                  <span class="material-symbols-outlined text-[18px]">close</span>
-                </button>
-              </div>
-            </div>
-            <div class="flex-1 overflow-y-auto bg-surface-container">
-              <StaticAnalysisReport :result="staticResults[side]!" :section-open="sectionOpen[side]" @toggle-section="toggleSection(side, $event)" />
-            </div>
-          </div>
-        </div>
-      </div>
-    </Teleport>
+    <template v-for="side in (['A', 'B'] as const)" :key="`static-modal-${side}`">
+      <AppModal v-model="maximized.static[side]" :title="`Static Analysis — Source ${side}`" size="xl" tall body-class="bg-surface-container">
+        <template #header>
+          <template v-if="staticResults[side]">
+            <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">ECQS</span>
+            <span class="font-code-md text-code-md font-bold" :class="interpretationColor(staticResults[side]!.ecqs.interpretation)">
+              {{ staticResults[side]!.ecqs.score.toFixed(1) }}
+            </span>
+            <span class="text-label-caps font-label-caps uppercase" :class="interpretationColor(staticResults[side]!.ecqs.interpretation)">
+              {{ staticResults[side]!.ecqs.interpretation }}
+            </span>
+          </template>
+        </template>
+        <StaticAnalysisReport v-if="staticResults[side]" :result="staticResults[side]!" :section-open="sectionOpen[side]" @toggle-section="toggleSection(side, $event)" />
+      </AppModal>
+    </template>
 
-    <section v-if="dynamicResults.A || dynamicResults.B" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <section v-if="dynamicResults.A || dynamicResults.B" id="dynamic-results" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div v-for="side in (['A', 'B'] as const)" :key="side">
         <div v-if="dynamicResults[side]" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
           <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between gap-3">
             <span class="font-headline-md text-headline-md text-on-surface">Dynamic Analysis — Source {{ side }}</span>
+            <span
+              v-if="isStale('dynamic', side)"
+              class="rounded-full border border-tertiary px-2 py-0.5 text-[11px] font-medium text-tertiary"
+              title="The code changed after this run. Run Dynamic Analysis again to refresh it."
+            >Out of date — re-run</span>
             <div class="flex items-center gap-2">
               <span v-if="dynamicResults[side]!.supported" class="text-code-xs font-code-xs text-on-surface-variant">
-                exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms
+                exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms<template v-if="dynamicResults[side]!.timedOut"> · <span class="text-error font-bold">timed out</span></template>
               </span>
               <button
                 class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center"
@@ -932,36 +1215,23 @@ async function runCompare() {
       </div>
     </section>
 
-    <Teleport to="body">
-      <div v-for="side in (['A', 'B'] as const)" :key="`dynamic-modal-${side}`">
-        <div v-if="maximized.dynamic[side] && dynamicResults[side]" class="fixed inset-0 z-[100] bg-black/60 flex items-center justify-center p-6">
-          <div class="bg-surface-container border border-outline-variant rounded-lg w-full h-full max-w-5xl flex flex-col overflow-hidden">
-            <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between gap-3 shrink-0">
-              <span class="font-headline-md text-headline-md text-on-surface">Dynamic Analysis — Source {{ side }}</span>
-              <div class="flex items-center gap-2">
-                <span v-if="dynamicResults[side]!.supported" class="text-code-xs font-code-xs text-on-surface-variant">
-                  exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms
-                </span>
-                <button class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center" title="Close" @click="closeMaximized('dynamic', side)">
-                  <span class="material-symbols-outlined text-[18px]">close</span>
-                </button>
-              </div>
-            </div>
-            <div v-if="!dynamicResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
-              Dynamic execution supports: {{ dynamicResults[side]!.supportedLanguages.join(", ") }}.
-            </div>
-            <div v-else class="flex-1 p-4 min-h-0">
-              <ErrorTerminal
-                :message="dynamicResults[side]!.output"
-                label="Output"
-                class="h-full flex flex-col"
-                pre-class="flex-1 overflow-auto"
-              />
-            </div>
+    <template v-for="side in (['A', 'B'] as const)" :key="`dynamic-modal-${side}`">
+      <AppModal v-model="maximized.dynamic[side]" :title="`Dynamic Analysis — Source ${side}`" size="xl" tall body-class="flex flex-col">
+        <template #header>
+          <span v-if="dynamicResults[side]?.supported" class="text-code-xs font-code-xs text-on-surface-variant">
+            exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms<template v-if="dynamicResults[side]!.timedOut"> · <span class="text-error font-bold">timed out</span></template>
+          </span>
+        </template>
+        <template v-if="dynamicResults[side]">
+          <div v-if="!dynamicResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
+            Dynamic execution supports: {{ dynamicResults[side]!.supportedLanguages.join(", ") }}.
           </div>
-        </div>
-      </div>
-    </Teleport>
+          <div v-else class="min-h-0 flex-1 p-4">
+            <ErrorTerminal :message="dynamicResults[side]!.output" label="Output" class="flex h-full flex-col" pre-class="flex-1 overflow-auto" />
+          </div>
+        </template>
+      </AppModal>
+    </template>
 
     <Teleport to="body">
       <div
@@ -995,6 +1265,7 @@ async function runCompare() {
                 Winner: {{ compareResult.winner === "tie" ? "Tie" : `Source ${compareResult.winner}` }}
               </span>
               <button
+                data-pdf-hide
                 :disabled="exportingComparePdf"
                 class="text-body-sm px-2.5 py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center gap-1 disabled:opacity-60"
                 @click="exportComparePdf"
@@ -1009,6 +1280,16 @@ async function runCompare() {
                 <span class="material-symbols-outlined text-[16px] text-primary">arrow_right</span>{{ d }}
               </li>
             </ul>
+
+            <div class="border-t border-outline-variant pt-3 mb-4">
+              <h4 class="text-label-caps font-label-caps text-secondary uppercase tracking-wider mb-2">Component Comparison</h4>
+              <CompareRadarChart
+                :a="radarValues.A"
+                :b="radarValues.B"
+                label-a="Source A"
+                label-b="Source B"
+              />
+            </div>
 
             <div class="border-t border-outline-variant pt-3">
               <h4 class="text-label-caps font-label-caps text-secondary uppercase tracking-wider mb-2">
@@ -1060,7 +1341,7 @@ async function runCompare() {
           </section>
 
           <section v-if="refactorResult" ref="refactorSectionRef" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
-            <div class="px-4 py-3 border-b border-outline-variant bg-surface-container-highest flex flex-col gap-2">
+            <div data-pdf-hide class="px-4 py-3 border-b border-outline-variant bg-surface-container-highest flex flex-col gap-2">
               <div class="flex items-center justify-end gap-2">
                 <button
                   class="text-body-sm px-2.5 py-1 rounded border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors flex items-center gap-1"
@@ -1087,54 +1368,40 @@ async function runCompare() {
                   {{ exportingRefactorPdf ? "Exporting…" : "Export PDF" }}
                 </button>
               </div>
-              <div>
-                <h3 class="font-headline-md text-headline-md text-on-surface">{{ refactorResult.issue }}</h3>
-                <p class="text-body-sm text-on-surface-variant mt-1">{{ refactorResult.explanation }}</p>
-              </div>
             </div>
-            <div class="flex flex-col divide-y divide-outline-variant">
-              <div class="p-3 min-w-0">
-                <CodeTerminal :code="refactorResult.before" label="Before" label-class="text-error" max-height-class="max-h-72" />
-              </div>
-              <div class="p-3 min-w-0">
-                <CodeTerminal :code="refactorResult.after" label="After" label-class="text-primary" max-height-class="max-h-72" />
-              </div>
-            </div>
+            <RefactorSlider v-model:index="refactorIndex" :suggestions="refactorResult.suggestions" />
           </section>
         </div>
       </div>
     </Teleport>
 
-    <Teleport to="body">
-      <div
-        v-if="refactorFullscreen && refactorResult"
-        class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-6"
-        @click.self="refactorFullscreen = false"
-      >
-        <div class="bg-surface-container-lowest rounded-lg shadow-2xl w-full max-w-6xl max-h-[90vh] flex flex-col overflow-hidden">
-          <div class="px-4 py-3 border-b border-outline-variant bg-surface-container-highest flex items-start justify-between gap-3 shrink-0">
-            <div>
-              <h3 class="font-headline-md text-headline-md text-on-surface">{{ refactorResult.issue }}</h3>
-              <p class="text-body-sm text-on-surface-variant mt-1">{{ refactorResult.explanation }}</p>
-            </div>
-            <button
-              class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center shrink-0"
-              title="Close"
-              @click="refactorFullscreen = false"
-            >
-              <span class="material-symbols-outlined text-[18px]">close</span>
-            </button>
-          </div>
-          <div class="flex-1 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div class="min-w-0">
-              <CodeTerminal :code="refactorResult.before" label="Before" label-class="text-error" max-height-class="max-h-[75vh]" />
-            </div>
-            <div class="min-w-0">
-              <CodeTerminal :code="refactorResult.after" label="After" label-class="text-primary" max-height-class="max-h-[75vh]" />
-            </div>
-          </div>
-        </div>
-      </div>
-    </Teleport>
+    <AppModal v-model="refactorFullscreen" title="Refactor suggestions" size="xl">
+      <RefactorSlider
+        v-if="refactorResult"
+        v-model:index="refactorIndex"
+        :suggestions="refactorResult.suggestions"
+        layout="split"
+        max-height-class="max-h-[60vh]"
+      />
+    </AppModal>
+
+    <ZipPickerModal
+      v-model="zipPicker.open"
+      :file-name="zipPicker.name"
+      :files="zipPicker.files"
+      :skipped="zipPicker.skipped"
+      :truncated="zipPicker.truncated"
+      :loading="zipPicker.loading"
+      @confirm="confirmZipChoice"
+    />
+
+    <ConfirmDialog
+      v-model="confirmingClear"
+      title="Clear the workspace?"
+      message="Both editors and all analysis results will be removed. Saved runs in History are not affected."
+      confirm-label="Clear workspace"
+      tone="danger"
+      @confirm="clearWorkspace"
+    />
   </div>
 </template>

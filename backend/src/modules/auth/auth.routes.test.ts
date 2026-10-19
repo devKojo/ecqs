@@ -28,31 +28,37 @@ const authResult = {
   token: "signed.jwt.token",
 };
 
+const validRegistration = { fullName: "Ada Lovelace", email: "user@example.com", password: "Passw0rd!" };
+
 describe("auth routes", () => {
   it("POST /api/auth/register creates a user", async () => {
     vi.mocked(authService.register).mockResolvedValue(authResult as never);
 
-    const res = await request(buildApp())
-      .post("/api/auth/register")
-      .send({ email: "user@example.com", password: "password123" });
+    const res = await request(buildApp()).post("/api/auth/register").send(validRegistration);
 
     expect(res.status).toBe(201);
     expect(res.body).toEqual(authResult);
   });
 
-  it("POST /api/auth/register rejects a short password", async () => {
+  it.each([
+    ["a short password", { password: "Ab1!" }],
+    ["a password without an uppercase letter", { password: "passw0rd!" }],
+    ["a password without a lowercase letter", { password: "PASSW0RD!" }],
+    ["a password without a special character", { password: "Passw0rdd" }],
+    ["a full name with digits", { fullName: "Ada99" }],
+    ["a full name with symbols", { fullName: "Ada_Lovelace" }],
+    ["a missing full name", { fullName: "" }],
+  ])("POST /api/auth/register rejects %s", async (_label, override) => {
     const res = await request(buildApp())
       .post("/api/auth/register")
-      .send({ email: "user@example.com", password: "short" });
+      .send({ ...validRegistration, ...override });
     expect(res.status).toBe(400);
   });
 
   it("POST /api/auth/register returns 409 when email is already in use", async () => {
     vi.mocked(authService.register).mockRejectedValue(new authService.EmailInUseError());
 
-    const res = await request(buildApp())
-      .post("/api/auth/register")
-      .send({ email: "user@example.com", password: "password123" });
+    const res = await request(buildApp()).post("/api/auth/register").send(validRegistration);
     expect(res.status).toBe(409);
   });
 

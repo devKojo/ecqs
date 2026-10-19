@@ -11,6 +11,7 @@ model User {
   id           String   @id @default(uuid())
   email        String   @unique
   passwordHash String
+  fullName     String   @default("")
   createdAt    DateTime @default(now())
 }
 
@@ -90,7 +91,8 @@ model WorkspaceRun {
   sourceA   Json?
   sourceB   Json?
   result    Json
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
+  deletedAt DateTime? // soft delete: set => hidden from history, restorable until purged
 }
 
 // Weight Profile store (CodeLens spec §10.3 named ECQS weight profiles).
@@ -100,7 +102,12 @@ model AnalysisConfiguration {
   description String?
   weights     Json
   isDefault   Boolean  @default(false)
+  // Owner. Profiles are per user; null only on rows from before ownership existed
+  // (the migration hands those to the oldest account).
+  userId      String?
   createdAt   DateTime @default(now())
+
+  @@index([userId])
 }
 
 model Notification {

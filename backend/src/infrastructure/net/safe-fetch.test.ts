@@ -126,3 +126,58 @@ describe("fetchRawSource blob-view URL rewriting", () => {
     expect(fetchedUrl.toString()).toBe(url);
   });
 });
+
+describe("fetchRawSource redirect handling", () => {
+  function redirect(location: string, status = 302) {
+    return { ok: false, status, headers: new Headers({ location }), text: () => Promise.resolve("") };
+  }
+  function ok(body: string) {
+    return { ok: true, status: 200, headers: new Headers(), text: () => Promise.resolve(body) };
+  }
+  function mockSequence(...responses: unknown[]): ReturnType<typeof vi.fn> {
+    const fn = vi.fn();
+    for (const r of responses) fn.mockResolvedValueOnce(r);
+    global.fetch = fn as unknown as typeof fetch;
+    return fn;
+  }
+
+  it.each([
+    ["loopback", "http://127.0.0.1/secret"],
+    ["a private network address", "http://10.0.0.5/internal"],
+    ["the cloud metadata address", "http://169.254.169.254/latest/meta-data/"],
+    ["localhost", "http://localhost/admin"],
+  ])("blocks a public URL that redirects to %s, without requesting it", async (_label, target) => {
+    const fetchMock = mockSequence(redirect(target), ok("SECRET"));
+
+    await expect(fetchRawSource("http://8.8.8.8/a.js")).rejects.toThrow(UnsafeUrlError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks a redirect to a non-http(s) scheme", async () => {
+    mockSequence(redirect("ftp://8.8.4.4/a.js"));
+    await expect(fetchRawSource("http://8.8.8.8/a.js")).rejects.toThrow("Only http(s) URLs are allowed");
+  });
+
+  it("follows a redirect between public hosts and names the file after the final URL", async () => {
+    const fetchMock = mockSequence(redirect("http://1.1.1.1/final/lib.js", 301), ok("export const a = 1;"));
+
+    const result = await fetchRawSource("http://8.8.8.8/start.js");
+    expect(result).toEqual({ filename: "lib.js", content: "export const a = 1;" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("resolves a relative Location header against the current URL", async () => {
+    mockSequence(redirect("/moved/file.js"), ok("ok"));
+
+    const result = await fetchRawSource("http://8.8.8.8/old/file.js");
+    expect(result.filename).toBe("file.js");
+  });
+
+  it("gives up after too many redirects", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(redirect("http://1.1.1.1/loop.js"));
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(fetchRawSource("http://8.8.8.8/start.js")).rejects.toThrow("Too many redirects");
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(7);
+  });
+});

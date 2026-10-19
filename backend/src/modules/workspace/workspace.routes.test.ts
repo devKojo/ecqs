@@ -134,7 +134,7 @@ describe("workspace routes", () => {
   });
 
   it("POST /refactor returns a suggestion", async () => {
-    const suggestion = { issue: "bug", explanation: "why", before: "a", after: "b" };
+    const suggestion = { suggestions: [{ issue: "bug", severity: "HIGH" as const, explanation: "why", before: "a", after: "b" }] };
     vi.mocked(workspaceService.generateSnippetRefactor).mockResolvedValue(suggestion);
 
     const res = await request(buildApp())

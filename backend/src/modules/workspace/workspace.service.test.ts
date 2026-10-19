@@ -49,6 +49,19 @@ describe("analyzeStatic ecqs report", () => {
     expect(result.ecqs.methodology.metricDescriptions.avgCyclomaticComplexity).toBeTruthy();
   });
 
+  it("scores with the supplied weight profile and reports those weights", async () => {
+    const securityHeavy = { ms: 0, ais: 0, ss: 1, ts: 0, ds: 0, ps: 0 };
+    const code = "function add(a, b) { return a + b; }";
+
+    const balanced = await analyzeStatic(code, "javascript");
+    const custom = await analyzeStatic(code, "javascript", undefined, securityHeavy);
+
+    expect(custom.ecqs.methodology.weights.security).toBe(1);
+    expect(custom.ecqs.methodology.weights.maintainability).toBe(0);
+    expect(custom.ecqs.score).toBeCloseTo(custom.ecqs.breakdown.security!.value, 5);
+    expect(balanced.ecqs.methodology.weights.security).toBe(0.2);
+  });
+
   it("scores security lower when secrets and OWASP patterns are present", async () => {
     const clean = await analyzeStatic("function add(a, b) { return a + b; }", "javascript");
     const risky = await analyzeStatic(

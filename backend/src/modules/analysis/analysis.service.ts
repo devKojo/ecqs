@@ -1,9 +1,10 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@infra/database/prisma";
 import { collectSourceSample } from "@infra/sandbox/docker-sandbox";
-import { suggestRefactor } from "@infra/ai/code-review-chain";
+import { suggestRefactor, suggestRefactorsForConcerns } from "@infra/ai/code-review-chain";
 import type { AnalysisDetailDTO, AnalysisSummaryDTO, RefactorResultDTO } from "./analysis.types";
 
+const MAX_CONCERNS_PER_REQUEST = 10;
 const READY_STATUSES = new Set(["ANALYSIS_COMPLETE", "EVALUATING", "COMPLETED"]);
 
 export class AnalysisNotFoundError extends Error {
@@ -111,4 +112,37 @@ export async function generateRefactorSuggestion(analysisId: string, concern: st
   });
 
   return { id: record.id, concern, ...suggestion };
+}
+
+// Generates a fix for every concern in the analysis's AI review in one pass
+// and saves each as its own "refactor" result, same shape as the single-concern
+// path, so the saved-suggestions list keeps working unchanged.
+export async function generateAllRefactorSuggestions(analysisId: string): Promise<RefactorResultDTO[]> {
+  const analysis = await prisma.analysis.findUnique({ where: { id: analysisId } });
+  if (!analysis) throw new AnalysisNotFoundError();
+  if (!READY_STATUSES.has(analysis.status)) throw new AnalysisNotReadyError();
+
+  const submission = await prisma.submission.findUnique({ where: { id: analysis.submissionId } });
+  if (!submission) throw new AnalysisNotFoundError();
+
+  const aiResult = await prisma.analysisResult.findFirst({ where: { analysisId, kind: "ai" } });
+  const concerns = ((aiResult?.payload as { concerns?: unknown } | null)?.concerns ?? []) as unknown[];
+  const concernList = concerns.filter((c): c is string => typeof c === "string" && c.trim().length > 0).slice(0, MAX_CONCERNS_PER_REQUEST);
+  if (concernList.length === 0) return [];
+
+  const sample = await collectSourceSample(submission.sourceUrl);
+  if (sample.exitCode !== 0 || sample.output.includes("NO_SAMPLEABLE_FILES")) {
+    throw new SourceUnavailableError(sample.output.slice(0, 200));
+  }
+
+  const suggestions = await suggestRefactorsForConcerns(sample.output, submission.sourceUrl, concernList);
+
+  return Promise.all(
+    suggestions.map(async (suggestion) => {
+      const record = await prisma.analysisResult.create({
+        data: { analysisId, kind: "refactor", payload: suggestion as Prisma.InputJsonValue },
+      });
+      return { id: record.id, ...suggestion };
+    })
+  );
 }

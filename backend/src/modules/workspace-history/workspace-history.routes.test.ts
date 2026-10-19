@@ -33,8 +33,8 @@ describe("workspace-history routes", () => {
 
   it("GET / lists only the authenticated user's own runs, newest first", async () => {
     const runs = [
-      { id: "r2", kind: "static" as const, sourceAFilename: "b.js", sourceBFilename: null, createdAt: "2026-01-02T00:00:00.000Z" },
-      { id: "r1", kind: "compare" as const, sourceAFilename: "a.js", sourceBFilename: "b.js", createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "r2", kind: "static" as const, sourceAFilename: "b.js", sourceBFilename: null, createdAt: "2026-01-02T00:00:00.000Z", deletedAt: null },
+      { id: "r1", kind: "compare" as const, sourceAFilename: "a.js", sourceBFilename: "b.js", createdAt: "2026-01-01T00:00:00.000Z", deletedAt: null },
     ];
     vi.mocked(workspaceHistoryService.listWorkspaceRuns).mockResolvedValue(runs);
 
@@ -52,9 +52,43 @@ describe("workspace-history routes", () => {
     expect(workspaceHistoryService.listWorkspaceRuns).toHaveBeenCalledWith({ kind: "compare", limit: 5, userId });
   });
 
+  it("GET / passes the paging offset through", async () => {
+    vi.mocked(workspaceHistoryService.listWorkspaceRuns).mockResolvedValue([]);
+
+    await request(buildApp()).get("/api/workspace-history?limit=50&offset=50").set("Authorization", auth);
+
+    expect(workspaceHistoryService.listWorkspaceRuns).toHaveBeenCalledWith({ limit: 50, offset: 50, userId });
+  });
+
+  it("GET / rejects a negative offset", async () => {
+    const res = await request(buildApp()).get("/api/workspace-history?offset=-1").set("Authorization", auth);
+    expect(res.status).toBe(400);
+  });
+
   it("GET / rejects an invalid kind", async () => {
     const res = await request(buildApp()).get("/api/workspace-history?kind=bogus").set("Authorization", auth);
     expect(res.status).toBe(400);
+  });
+
+  it("GET /analytics returns the caller's aggregate, not a run lookup", async () => {
+    const analytics = {
+      totalRuns: 3,
+      byKind: { static: 2, dynamic: 0, compare: 1, refactor: 0 },
+      scored: 2,
+      avgScore: 80,
+      bestScore: 90,
+      latestScore: 90,
+      previousScore: 70,
+      trend: [],
+      activity: [],
+    };
+    vi.mocked(workspaceHistoryService.getWorkspaceAnalytics).mockResolvedValue(analytics);
+
+    const res = await request(buildApp()).get("/api/workspace-history/analytics").set("Authorization", auth);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(analytics);
+    expect(workspaceHistoryService.getWorkspaceAnalytics).toHaveBeenCalledWith(userId);
+    expect(workspaceHistoryService.getWorkspaceRun).not.toHaveBeenCalled();
   });
 
   it("GET /:id returns the run for its owner", async () => {
@@ -86,5 +120,35 @@ describe("workspace-history routes", () => {
 
     const res = await request(buildApp()).delete("/api/workspace-history/missing").set("Authorization", auth);
     expect(res.status).toBe(404);
+  });
+
+  it("GET /?deleted=true lists the user's recoverable (soft-deleted) runs", async () => {
+    vi.mocked(workspaceHistoryService.listWorkspaceRuns).mockResolvedValue([]);
+
+    await request(buildApp()).get("/api/workspace-history?deleted=true").set("Authorization", auth);
+
+    expect(workspaceHistoryService.listWorkspaceRuns).toHaveBeenCalledWith({ deleted: true, userId });
+  });
+
+  it("POST /:id/restore brings a deleted run back for its owner", async () => {
+    vi.mocked(workspaceHistoryService.restoreWorkspaceRun).mockResolvedValue(true);
+
+    const res = await request(buildApp()).post("/api/workspace-history/r1/restore").set("Authorization", auth);
+    expect(res.status).toBe(204);
+    expect(workspaceHistoryService.restoreWorkspaceRun).toHaveBeenCalledWith("r1", userId);
+  });
+
+  it("POST /:id/restore returns 404 for an unknown or foreign run", async () => {
+    vi.mocked(workspaceHistoryService.restoreWorkspaceRun).mockResolvedValue(false);
+
+    const res = await request(buildApp()).post("/api/workspace-history/missing/restore").set("Authorization", auth);
+    expect(res.status).toBe(404);
+  });
+
+  it("DELETE /:id/permanent purges a trashed run", async () => {
+    vi.mocked(workspaceHistoryService.purgeWorkspaceRun).mockResolvedValue(true);
+
+    const res = await request(buildApp()).delete("/api/workspace-history/r1/permanent").set("Authorization", auth);
+    expect(res.status).toBe(204);
   });
 });

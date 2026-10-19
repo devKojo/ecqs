@@ -48,6 +48,12 @@ async function assertPublicHost(hostname: string): Promise<void> {
   }
 }
 
+const MAX_REDIRECTS = 5;
+
+function isRedirect(response: Response): boolean {
+  return response.status >= 300 && response.status < 400 && Boolean(response.headers.get("location"));
+}
+
 export interface FetchedSource {
   filename: string;
   content: string;
@@ -126,7 +132,23 @@ export async function fetchRawSource(rawUrl: string): Promise<FetchedSource> {
   const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
   try {
-    const response = await fetch(url, { signal: controller.signal, redirect: "follow" });
+    // Redirects are followed by hand: letting fetch() follow them would skip the check above, so a
+    // public URL could bounce the request to loopback, a private network or a cloud metadata
+    // address. Every hop is re-validated (scheme and resolved address) before it is requested.
+    let response = await fetch(url, { signal: controller.signal, redirect: "manual" });
+    for (let hops = 0; isRedirect(response); hops++) {
+      if (hops >= MAX_REDIRECTS) throw new FetchFailedError("Too many redirects");
+      let next: URL;
+      try {
+        next = new URL(response.headers.get("location")!, url);
+      } catch {
+        throw new UnsafeUrlError("Invalid redirect URL");
+      }
+      if (next.protocol !== "http:" && next.protocol !== "https:") throw new UnsafeUrlError("Only http(s) URLs are allowed");
+      await assertPublicHost(next.hostname);
+      url = next;
+      response = await fetch(url, { signal: controller.signal, redirect: "manual" });
+    }
     if (!response.ok) {
       if (response.status === 404 && isKnownGitHost(url.hostname)) {
         throw new FetchFailedError(

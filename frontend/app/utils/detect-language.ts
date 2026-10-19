@@ -118,10 +118,31 @@ const CSHARP_MARKER = /\bConsole\s*\.\s*(Write|WriteLine)\s*\(|^\s*using\s+Syste
 // real C++ file isn't misdetected via an overly broad C# marker.
 const CPP_MARKER = /\bstd\s*::|\btemplate\s*</m;
 
+// Short JavaScript snippets are routinely misread by hljs.highlightAuto (a bare
+// `function add(a, b) { return a + b; }` comes back as CSS, whose brace-and-colon
+// shape it resembles). These are idioms that only JavaScript/TypeScript use, so
+// they're checked first. A <?php tag means PHP, whose `function` keyword looks the same.
+const JS_MARKER =
+  /\bfunction\s*\w*\s*\(|=>\s*[{(\w]|\b(?:const|let)\s+[\w{[]+\s*=|\bconsole\.\w+\s*\(|\brequire\(\s*['"]|^\s*import\s[^\n]*\sfrom\s['"]|\bmodule\.exports\b|\bexport\s+(?:default|const|function|class)\b/m;
+const TS_MARKER = /:\s*(?:string|number|boolean|void|any|unknown|never)\b|\binterface\s+\w+\s*\{|\bas\s+const\b|\btype\s+\w+\s*=\s*[\w{|(]/m;
+
+// PHP is left out of the generic auto-detector (see below) but its opening tag is unmistakable.
+const PHP_MARKER = /<\?php\b/;
+
+// hljs reads a bare `def f():` as Ruby (same `def` keyword). A parenthesised, colon-terminated
+// def/class header, `elif`, `from x import y` or the __main__ guard is Python-only.
+const PYTHON_MARKER =
+  /^\s*def\s+\w+\s*\([^)]*\)\s*(?:->\s*[^:\n]+)?:|^\s*class\s+\w+\s*(?:\([^)]*\))?\s*:\s*$|^\s*elif\b[^\n]*:|^\s*from\s+[\w.]+\s+import\s|\bif\s+__name__\s*==\s*['"]__main__['"]/m;
+
 function sniffConfusableLanguage(code: string): string | null {
+  if (PHP_MARKER.test(code)) return "php";
   if (JAVA_MARKER.test(code)) return "java";
   if (CSHARP_MARKER.test(code)) return "csharp";
   if (CPP_MARKER.test(code)) return "cpp";
+  if (PYTHON_MARKER.test(code)) return "python";
+  if (JS_MARKER.test(code)) return TS_MARKER.test(code) ? "typescript" : "javascript";
+  // A type annotation / interface alone (no other JS idiom) is still TypeScript, not CSS.
+  if (TS_MARKER.test(code)) return "typescript";
   return null;
 }
 

@@ -378,67 +378,12 @@ async function exportPdf() {
   if (!reportRef.value || !analysis.value) return;
   exporting.value = true;
   try {
-    const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
-
-    // Match whatever theme is actually active (light or dark) instead of a
-    // hardcoded dark background, so the export doesn't render the wrong
-    // colors when the reader is in light mode. The browser resolves the
-    // element's CSS-variable-driven background to a concrete color here,
-    // regardless of the underlying variable name.
-    const resolvedBg = getComputedStyle(reportRef.value).backgroundColor;
-    const bg = resolvedBg && resolvedBg !== "rgba(0, 0, 0, 0)" ? resolvedBg : "#ffffff";
-    const canvas = await html2canvas(reportRef.value, { backgroundColor: bg, scale: 2, useCORS: true });
-
-    const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
-    const pageWidth = pdf.internal.pageSize.getWidth();
-    const pageHeight = pdf.internal.pageSize.getHeight();
-    const margin = 32;
-    const contentWidth = pageWidth - margin * 2;
-    const contentHeight = pageHeight - margin * 2;
-    const headerHeight = 54;
-
-    pdf.setFontSize(16);
-    pdf.setTextColor(20, 20, 20);
-    pdf.text("ECQS Analysis Report", margin, margin + 6);
-    pdf.setFontSize(9);
-    pdf.setTextColor(110, 110, 110);
-    pdf.text(`Submission ${analysis.value.submissionId}`, margin, margin + 22);
-    pdf.text(`Generated ${new Date().toLocaleString()}`, margin, margin + 35);
-
-    const scaleFactor = contentWidth / canvas.width;
-    const firstPageCanvasPx = (contentHeight - headerHeight) / scaleFactor;
-    const pageCanvasPx = contentHeight / scaleFactor;
-
-    let renderedPx = 0;
-    let pageIndex = 0;
-
-    while (renderedPx < canvas.height) {
-      const sliceHeightPx = Math.min(pageIndex === 0 ? firstPageCanvasPx : pageCanvasPx, canvas.height - renderedPx);
-      const sliceCanvas = document.createElement("canvas");
-      sliceCanvas.width = canvas.width;
-      sliceCanvas.height = sliceHeightPx;
-      const ctx = sliceCanvas.getContext("2d");
-      ctx?.drawImage(canvas, 0, renderedPx, canvas.width, sliceHeightPx, 0, 0, canvas.width, sliceHeightPx);
-
-      const sliceData = sliceCanvas.toDataURL("image/png");
-      const sliceHeightPt = sliceHeightPx * scaleFactor;
-      const y = pageIndex === 0 ? margin + headerHeight : margin;
-      pdf.addImage(sliceData, "PNG", margin, y, contentWidth, sliceHeightPt);
-
-      renderedPx += sliceHeightPx;
-      pageIndex += 1;
-      if (renderedPx < canvas.height) pdf.addPage();
-    }
-
-    const totalPages = pdf.getNumberOfPages();
-    for (let p = 1; p <= totalPages; p++) {
-      pdf.setPage(p);
-      pdf.setFontSize(8);
-      pdf.setTextColor(150, 150, 150);
-      pdf.text(`ECQS Enterprise · Page ${p} of ${totalPages}`, pageWidth / 2, pageHeight - 16, { align: "center" });
-    }
-
-    pdf.save(`ecqs-report-${analysis.value.id}.pdf`);
+    await exportElementToPdf({
+      el: reportRef.value,
+      filename: `ecqs-report-${analysis.value.id}.pdf`,
+      title: "ECQS Analysis Report",
+      subtitleLines: [`Submission ${analysis.value.submissionId}`, `Generated ${new Date().toLocaleString()}`],
+    });
   } finally {
     exporting.value = false;
   }
@@ -452,8 +397,8 @@ onMounted(() => {
 
 <template>
   <div class="max-w-[1200px] mx-auto space-y-6 pb-12">
-    <div v-if="loading" class="text-body-sm text-on-surface-variant">Loading…</div>
-    <div v-else-if="notFound" class="text-body-sm text-error">Analysis not found.</div>
+    <PageLoading v-if="loading" label="Loading analysis" />
+    <PageNotFound v-else-if="notFound" title="Analysis not found" message="It may have been deleted, or it may belong to a different account." back-to="/workspace/history" back-label="Back to history" />
     <template v-else-if="analysis">
       <AppBreadcrumbs :items="breadcrumbItems" />
       <div class="flex items-center justify-between">
@@ -504,9 +449,13 @@ onMounted(() => {
       <div v-if="weightProfiles.length > 0" class="bg-surface-container-lowest border border-outline-variant rounded-xl p-4 flex flex-col gap-3">
         <div class="flex items-center gap-3">
           <span class="text-label-caps font-label-caps text-on-surface-variant uppercase">Weight Profile</span>
-          <select v-model="selectedProfileId" class="bg-surface border border-outline-variant rounded px-3 py-1.5 text-body-sm outline-none">
-            <option v-for="p in weightProfiles" :key="p.id" :value="p.id">{{ p.name }}</option>
-          </select>
+          <AppSelect
+            v-model="selectedProfileId"
+            :options="weightProfiles.map((p) => ({ value: p.id, label: p.name, hint: p.isDefault ? 'Default' : undefined }))"
+            aria-label="Weight profile"
+            :min-menu-width="240"
+            button-class="rounded-lg border border-outline-variant bg-surface px-3 py-1.5 hover:bg-surface-container-high"
+          />
           <button
             :disabled="evaluating"
             class="bg-surface-container border border-outline-variant px-3 py-1.5 rounded text-label-caps font-label-caps uppercase tracking-wider hover:bg-surface-container-high transition-colors disabled:opacity-60"

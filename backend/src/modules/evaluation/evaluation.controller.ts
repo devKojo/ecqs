@@ -17,7 +17,7 @@ export async function createEvaluationHandler(req: Request, res: Response, next:
       res.status(404).json({ error: "Analysis not found" });
       return;
     }
-    const result = await evaluateAnalysis(input);
+    const result = await evaluateAnalysis(input, req.user!.sub);
     res.status(201).json(result);
   } catch (err) {
     if (err instanceof AnalysisNotFoundError) {

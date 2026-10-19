@@ -1,7 +1,9 @@
 <script setup lang="ts">
+definePageMeta({ middleware: "guest" });
 useHead({ title: "Sign Up | ECQS" });
 
 const auth = useAuthStore();
+const route = useRoute();
 
 const fullName = ref("");
 const email = ref("");
@@ -12,15 +14,9 @@ const showPassword = ref(false);
 const loading = ref(false);
 const error = ref("");
 
-const strengthScore = computed(() => {
-  const val = password.value;
-  let score = 0;
-  if (val.length > 6) score++;
-  if (/[A-Z]/.test(val)) score++;
-  if (/[0-9]/.test(val)) score++;
-  if (/[^A-Za-z0-9]/.test(val)) score++;
-  return score;
-});
+const rules = computed(() => passwordRules(password.value));
+const strengthScore = computed(() => rules.value.filter((r) => r.met).length);
+const fullNameError = computed(() => (fullName.value ? validateFullName(fullName.value) : null));
 
 const strengthLabels = ["Weak", "Fair", "Good", "Strong"];
 const strengthBarColors = ["bg-error", "bg-tertiary", "bg-primary", "bg-primary"];
@@ -29,6 +25,22 @@ const strengthTextColors = ["text-error", "text-tertiary", "text-primary", "text
 async function onSubmit() {
   error.value = "";
 
+  if (loading.value) return; // no double submit
+  const nameError = validateFullName(fullName.value);
+  if (nameError) {
+    error.value = nameError;
+    return;
+  }
+  const emailError = validateEmail(email.value);
+  if (emailError) {
+    error.value = emailError;
+    return;
+  }
+  const unmet = rules.value.find((r) => !r.met);
+  if (unmet) {
+    error.value = `Password is too weak: it needs ${unmet.label.charAt(0).toLowerCase()}${unmet.label.slice(1)}.`;
+    return;
+  }
   if (password.value !== confirmPassword.value) {
     error.value = "Passwords do not match";
     return;
@@ -40,10 +52,10 @@ async function onSubmit() {
 
   loading.value = true;
   try {
-    await auth.register(email.value, password.value);
-    await navigateTo("/dashboard");
+    await auth.register(fullName.value.trim(), email.value.trim(), password.value);
+    await navigateTo(safeRedirect(route.query.redirect));
   } catch (err) {
-    error.value = err instanceof Error ? err.message : "Account creation failed";
+    error.value = err instanceof Error ? err.message : "Account creation failed. Please try again.";
   } finally {
     loading.value = false;
   }
@@ -69,8 +81,8 @@ async function onSubmit() {
             <p class="font-body-md text-body-md text-on-surface-variant text-center">Join the enterprise code quality ecosystem.</p>
           </div>
 
-          <form class="flex flex-col gap-5" @submit.prevent="onSubmit">
-            <div v-if="error" class="text-body-sm text-error bg-error-container/20 border border-error rounded-lg px-3 py-2">
+          <form class="flex flex-col gap-5" novalidate @submit.prevent="onSubmit">
+            <div v-if="error" role="alert" class="text-body-sm text-error bg-error-container/20 border border-error rounded-lg px-3 py-2">
               {{ error }}
             </div>
 
@@ -83,11 +95,14 @@ async function onSubmit() {
                   v-model="fullName"
                   name="full_name"
                   placeholder="Enter your full name"
-                  required
                   type="text"
-                  class="w-full pl-10 pr-4 py-2.5 bg-surface border border-outline-variant rounded-lg font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                  autocomplete="name"
+                  :aria-invalid="Boolean(fullNameError)"
+                  class="w-full pl-10 pr-4 py-2.5 bg-surface border rounded-lg font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                  :class="fullNameError ? 'border-error' : 'border-outline-variant'"
                 >
               </div>
+              <p v-if="fullNameError" class="font-body-sm text-body-sm text-error">{{ fullNameError }}</p>
             </div>
 
             <div class="flex flex-col gap-1.5">
@@ -99,8 +114,8 @@ async function onSubmit() {
                   v-model="email"
                   name="email"
                   placeholder="name@company.com"
-                  required
                   type="email"
+                  autocomplete="email"
                   class="w-full pl-10 pr-4 py-2.5 bg-surface border border-outline-variant rounded-lg font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
                 >
               </div>
@@ -115,14 +130,14 @@ async function onSubmit() {
                   v-model="password"
                   name="password"
                   placeholder="••••••••"
-                  required
-                  minlength="8"
+                  autocomplete="new-password"
                   :type="showPassword ? 'text' : 'password'"
                   class="w-full pl-10 pr-10 py-2.5 bg-surface border border-outline-variant rounded-lg font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
                 >
                 <button
                   type="button"
                   class="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-primary transition-colors"
+                  :aria-label="showPassword ? 'Hide password' : 'Show password'"
                   @click="showPassword = !showPassword"
                 >
                   <span class="material-symbols-outlined text-[20px]">{{ showPassword ? "visibility_off" : "visibility" }}</span>
@@ -143,9 +158,20 @@ async function onSubmit() {
                     class="font-label-caps text-label-caps"
                     :class="password.length === 0 ? 'text-outline' : strengthTextColors[strengthScore - 1]"
                   >
-                    {{ password.length === 0 ? "Weak" : strengthLabels[strengthScore - 1] }}
+                    {{ password.length === 0 || strengthScore === 0 ? "Weak" : strengthLabels[strengthScore - 1] }}
                   </span>
                 </div>
+                <ul class="grid grid-cols-2 gap-x-3 gap-y-1">
+                  <li
+                    v-for="rule in rules"
+                    :key="rule.label"
+                    class="flex items-center gap-1.5 font-body-sm text-body-sm"
+                    :class="rule.met ? 'text-primary' : 'text-on-surface-variant'"
+                  >
+                    <span class="material-symbols-outlined text-[16px]">{{ rule.met ? "check_circle" : "radio_button_unchecked" }}</span>
+                    {{ rule.label }}
+                  </li>
+                </ul>
               </div>
             </div>
 
@@ -158,15 +184,15 @@ async function onSubmit() {
                   v-model="confirmPassword"
                   name="confirm_password"
                   placeholder="••••••••"
-                  required
-                  type="password"
+                  autocomplete="new-password"
+                  :type="showPassword ? 'text' : 'password'"
                   class="w-full pl-10 pr-4 py-2.5 bg-surface border border-outline-variant rounded-lg font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
                 >
               </div>
             </div>
 
             <div class="flex items-start gap-3 mt-1">
-              <input id="terms" v-model="agreedToTerms" required type="checkbox" class="mt-1 rounded border-outline-variant text-primary focus:ring-primary h-4 w-4">
+              <input id="terms" v-model="agreedToTerms" type="checkbox" class="mt-1 rounded border-outline-variant text-primary focus:ring-primary h-4 w-4">
               <label class="font-body-sm text-body-sm text-on-surface-variant" for="terms">
                 I agree to the <a class="text-primary hover:underline" href="#">Terms of Service</a> and <a class="text-primary hover:underline" href="#">Privacy Policy</a>.
               </label>
@@ -178,7 +204,8 @@ async function onSubmit() {
               class="mt-4 w-full bg-primary text-on-primary py-3 rounded-lg font-headline-md text-body-md flex items-center justify-center gap-2 hover:bg-primary-container transition-all active:scale-[0.98] disabled:opacity-60"
             >
               {{ loading ? "Creating..." : "Create Account" }}
-              <span class="material-symbols-outlined">arrow_forward</span>
+              <span v-if="loading" class="material-symbols-outlined animate-spin">progress_activity</span>
+              <span v-else class="material-symbols-outlined">arrow_forward</span>
             </button>
             <div class="mt-2 text-center">
               <p class="font-body-md text-body-md text-on-surface-variant">
@@ -194,7 +221,7 @@ async function onSubmit() {
     <footer class="w-full py-4 px-container-padding flex flex-col md:flex-row justify-between items-center bg-surface-container-lowest border-t border-outline-variant">
       <span class="font-body-sm text-body-sm text-on-surface-variant mb-2 md:mb-0">© 2026 ECQS Enterprise. All rights reserved.</span>
       <div class="flex gap-6">
-        <a class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors" href="#">Documentation</a>
+        <NuxtLink class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors" to="/docs">Documentation</NuxtLink>
         <a class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors" href="#">Privacy Policy</a>
         <a class="font-body-sm text-body-sm text-on-surface-variant hover:text-primary transition-colors" href="#">Terms of Service</a>
       </div>
