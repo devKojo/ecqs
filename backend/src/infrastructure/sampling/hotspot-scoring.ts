@@ -4,6 +4,7 @@ import { estimateDuplicationPerFile, computeFunctionLengthPerFile } from "@infra
 import { computeArchitectureSignalWithPerFile } from "@infra/signals/architecture-signals";
 import type { SecretFinding } from "@infra/signals/security-signals";
 import type { OwaspFinding } from "@infra/security/owasp-patterns";
+import type { ApiHazardFinding } from "@infra/security/api-hazards";
 
 export interface FileHotspotScore {
   path: string;
@@ -57,7 +58,8 @@ function countByFile(findings: { file: string }[], paths: string[]): Map<string,
 export function scoreHotspots(
   files: SampledFile[],
   secrets: SecretFinding[],
-  owaspFindings: OwaspFinding[]
+  owaspFindings: OwaspFinding[],
+  apiHazards: ApiHazardFinding[] = []
 ): FileHotspotScore[] {
   const paths = files.map((f) => f.path);
 
@@ -66,7 +68,7 @@ export function scoreHotspots(
   const duplication = minMaxNormalize(estimateDuplicationPerFile(files));
   const { perFileCoupling } = computeArchitectureSignalWithPerFile(files);
   const coupling = minMaxNormalize(perFileCoupling);
-  const security = minMaxNormalize(countByFile([...secrets, ...owaspFindings], paths));
+  const security = minMaxNormalize(countByFile([...secrets, ...owaspFindings, ...apiHazards], paths));
 
   const scores: FileHotspotScore[] = paths.map((path) => {
     const breakdown = {

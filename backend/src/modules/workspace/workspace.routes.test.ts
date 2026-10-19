@@ -82,7 +82,7 @@ describe("workspace routes", () => {
     const result = {
       supported: true,
       findings: [],
-      security: { owaspFindings: [], secrets: [], dependencyVulnerabilities: [] },
+      security: { owaspFindings: [], secrets: [], dependencyVulnerabilities: [], apiHazards: [] },
       signals: {
         avgCyclomaticComplexity: 0,
         maxCyclomaticComplexity: 0,

@@ -19,6 +19,24 @@ describe("computeComponentScores", () => {
     expect(scores.performance).toBe(100);
   });
 
+  it("folds the API-hazard penalty into the security average", () => {
+    const clean = computeComponentScores([
+      { name: "secretsFound", value: 0 },
+      { name: "apiHazardPenalty", value: 0 },
+    ]);
+    const hazardous = computeComponentScores([
+      { name: "secretsFound", value: 0 },
+      { name: "apiHazardPenalty", value: 40 },
+    ]);
+
+    expect(clean.security).toBe(100);
+    expect(hazardous.security).toBe((100 + 60) / 2);
+  });
+
+  it("clamps the API-hazard penalty so the signal never goes below 0", () => {
+    expect(computeComponentScores([{ name: "apiHazardPenalty", value: 250 }]).security).toBe(0);
+  });
+
   it("defaults a category to a neutral 70 when no applicable signals are present", () => {
     const scores = computeComponentScores([]);
     expect(scores.maintainability).toBe(70);

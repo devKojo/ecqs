@@ -3,6 +3,7 @@ import { runStaticAnalysis, type StaticAnalysisResult } from "@infra/static-anal
 import { isSnippetLanguageSupported, runSnippet, supportedSnippetLanguages } from "@infra/sandbox/docker-sandbox";
 import { compareSnippets, refactorSnippet, type SnippetComparison, type SnippetRefactorResult } from "@infra/ai/code-review-chain";
 import { scanOwaspPatterns, type OwaspFinding } from "@infra/security/owasp-patterns";
+import { apiHazardPenalty, scanApiHazards, type ApiHazardFinding } from "@infra/security/api-hazards";
 import {
   checkDependencies,
   detectManifest,
@@ -137,6 +138,8 @@ export interface StaticAnalysisWithSignalsResult extends StaticAnalysisResult {
     owaspFindings: OwaspFinding[];
     secrets: SecretFinding[];
     dependencyVulnerabilities: DependencyVulnerabilityResult[];
+    // Deprecated, removed and insecure language/library APIs (api-hazards.ts).
+    apiHazards: ApiHazardFinding[];
   };
   signals: {
     avgCyclomaticComplexity: number;
@@ -201,6 +204,7 @@ const ECQS_METRIC_DESCRIPTIONS: Record<string, string> = {
   docCoveragePercent: "Percentage of functions/classes with a leading doc comment or docstring.",
   secretsFound: "Count of likely hardcoded credentials (named patterns or high-entropy strings).",
   owaspFindingsCount: "Count of structural matches against common OWASP Top 10 vulnerability patterns.",
+  apiHazardPenalty: "Points deducted for deprecated, removed or insecure API usage (critical 25, high 15, medium 8, low 3 per finding; capped at 100).",
   godClassCandidates: "Count of classes exceeding 500 lines and 20 methods.",
   circularDependencyCount: "Count of circular import clusters detected in the sample.",
   dependencyVulnCriticalCount: "Count of declared dependencies with a known critical-severity CVE (via OSV.dev).",
@@ -241,6 +245,7 @@ function buildEcqsReport(
     { name: "docCoveragePercent", value: signals.docCoveragePercent },
     { name: "secretsFound", value: security.secrets.length },
     { name: "owaspFindingsCount", value: security.owaspFindings.length },
+    { name: "apiHazardPenalty", value: apiHazardPenalty(security.apiHazards) },
     { name: "dependencyVulnCriticalCount", value: severityCounts.critical },
     { name: "dependencyVulnHighCount", value: severityCounts.high },
     { name: "dependencyVulnMediumCount", value: severityCounts.medium },
@@ -323,6 +328,7 @@ export async function analyzeStatic(
     owaspFindings: scanOwaspPatterns(files),
     secrets: detectSecrets(files),
     dependencyVulnerabilities,
+    apiHazards: scanApiHazards(files),
   };
   const signals = {
     avgCyclomaticComplexity: complexity.avgCyclomaticComplexity,

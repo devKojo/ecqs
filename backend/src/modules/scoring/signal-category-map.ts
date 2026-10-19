@@ -28,6 +28,8 @@ export const SIGNAL_CATEGORY_MAP: Record<string, SignalDef> = {
   // Security (spec §9.4)
   secretsFound: { component: "security", toScore: (v) => (v > 0 ? 0 : 100) },
   owaspFindingsCount: { component: "security", toScore: (v) => clamp(100 - v * 20) },
+  // Already a 0-100 penalty (severity-weighted points from api-hazards.ts), so it maps 1:1.
+  apiHazardPenalty: { component: "security", toScore: (v) => clamp(100 - v) },
   dependencyVulnCriticalCount: { component: "security", toScore: (v) => clamp(100 - v * 50) },
   dependencyVulnHighCount: { component: "security", toScore: (v) => clamp(100 - v * 20) },
   dependencyVulnMediumCount: { component: "security", toScore: (v) => clamp(100 - v * 5) },
