@@ -1,14 +1,13 @@
-# ECQS Platform — Technical Documentation
+# ECQS Platform: Technical Documentation
 
-| | |
-|---|---|
-| **Product** | ECQS — Enterprise Code Quality Signal (the "CodeLens" platform) |
-| **Document version** | 1.1 · 2026-10-19 |
-| **Audience** | Maintainers, methodology reviewers, researchers reproducing or critiquing the scores |
-| **Pipeline versions** | analysis 1.0.0 · sampling 1.0.0 · metric 1.1.0 · weight 1.0.0 |
-| **Companions** | [`CodeLens_Technical_Specification.md`](../CodeLens_Technical_Specification.md) (design intent) · [`repo-analysis.md`](repo-analysis.md) · [`TEST_CASES.md`](TEST_CASES.md) |
+| |                                                                                                                                                                                                                  |
+|---|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Product** | Enterprise Code Quality Score(ECQS) Platform                                                                                                                                                                     |
+| **Document version** | 1.1 · 2026-10-19                                                                                                                                                                                                 |
+| **Audience** | Maintainers, methodology reviewers, researchers reproducing or critiquing the scores                                                                                                                             |
+| **Pipeline versions** | analysis 1.0.0 · sampling 1.0.0 · metric 1.1.0 · weight 1.0.0                                                                                                                                                    |
 
-> Behaviour described here was checked against the source; file paths are given for verification. Where the specification and the code differ, see [§6.8](#68-specification-vs-implementation). The references in [§15](#15-references) support the *ideas* behind each formula; they do not validate the ECQS score as a whole ([§14](#14-validity-limitations-and-future-work)).
+> The behaviour described here has been validated against the source; file paths are given for verification. Where the specification and the code differ, see [§6.8](#68-specification-vs-implementation). The references in [§15](#15-references) support the *ideas* behind each formula; they do not validate the ECQS score as a whole ([§14](#14-validity-limitations-and-future-work)).
 
 ---
 
@@ -35,26 +34,25 @@
 
 ## 1. Overview
 
-ECQS turns source code into a **0–100 quality score** plus the evidence behind it. Two flows share one scoring engine:
+ECQS turns source code into a **0–100 quality score** plus the evidence behind it. The released flow is the **Workspace**; whole-repository analysis is feature-flagged, not part of this release, and documented on its own page: [Repo Analysis](/docs/repo-analysis).
 
 | Flow | Input | Execution | Persistence |
 |---|---|---|---|
-| **Workspace** | Pasted code, file, ZIP entry or URL — up to two sources (A, B) | Synchronous request/response | `WorkspaceRun` (per user, soft-deletable) |
-| **Repo Analysis** *(feature-flagged)* | Git repository URL | Three chained BullMQ workers, then evaluation | `Submission → Analysis → Metric → Evaluation → ECQSScore` |
+| **Workspace** | Pasted code, file, ZIP entry or URL; up to two sources (A, B) | Synchronous request/response | `WorkspaceRun` (per user, soft-deletable) |
 
 Capabilities:
 
-- **Static analysis** — ESLint, AST signals, OWASP-style patterns, secrets, deprecated/insecure APIs, dependency CVEs.
-- **Dynamic analysis** — runs the snippet in a locked-down Docker sandbox.
-- **ECQS score** — weighted composite of six components (§6), re-weightable by **profile** (§7).
-- **Refactor** — an LLM proposes up to ten fixes, reviewed as conflict blocks (§8).
-- **Comparison** — deterministic ECQS for two sources plus an LLM verdict (§9).
-- **History & dashboard** — saved, reopenable runs and aggregate scores (§10).
+- **Static analysis**: ESLint, AST signals, OWASP-style patterns, secrets, deprecated/insecure APIs, dependency CVEs.
+- **Dynamic analysis**: runs the snippet in a locked-down Docker sandbox.
+- **ECQS score**: weighted composite of six components (§6), re-weightable by **profile** (§7).
+- **Refactor**: an LLM proposes up to ten fixes, reviewed as conflict blocks (§8).
+- **Comparison**: deterministic ECQS for two sources plus an LLM verdict (§9).
+- **History & dashboard**: saved, reopenable runs and aggregate scores (§10).
 
 ### 1.1 Design principles
 
-1. **Deterministic first.** Every number in the score comes from deterministic code; the LLM supplies text and, in repo analysis only, two inputs (§6.3).
-2. **One scoring engine.** Workspace and repo flows both call `scoring.service.ts`.
+1. **Deterministic first.** Every number in the score comes from deterministic code; the LLM supplies text only (refactor suggestions and comparison verdicts).
+2. **One scoring engine.** Every flow scores through `scoring.service.ts`.
 3. **Re-weighting is free.** Profiles change only the final sum, never the analysis (§7.4).
 4. **Fail visibly.** Readable errors (§11.4) and progress on every long operation.
 5. **Isolation by default.** Untrusted code runs only in a network-less, resource-limited container (§12).
@@ -70,17 +68,11 @@ flowchart LR
     U[Browser] -->|REST · Bearer JWT| FE[Nuxt 4 frontend :3002]
     FE --> API[Express API :3000]
     API --> PG[(PostgreSQL 16)]
-    API --> RD[(Redis 7)]
     API --> S3[(S3 workspace-uploads/)]
     API -->|dockerode| SBX[[Docker sandbox]]
     API -->|LangChain| LLM{{Groq LLM}}
     API --> OSV{{OSV.dev}}
     API -->|safe-fetch| WEB{{GitHub · GitLab · Bitbucket}}
-    RD <--> WK[BullMQ workers<br/>static · dynamic · ai]
-    WK --> PG
-    WK --> SBX
-    WK --> LLM
-    WK --> OSV
 ```
 
 ### 2.2 Processes
@@ -89,8 +81,8 @@ flowchart LR
 |---|---|---|
 | Frontend | `npm run dev:frontend` (:3002) | SSR + SPA |
 | API | `npm run dev:backend` (:3000) | All endpoints; runs Workspace analysis in-process |
-| Worker | `npm run dev:worker` | Consumes the three repo-analysis queues |
-| PostgreSQL / Redis | `docker compose` (5433 / 6380) | Primary store / job store |
+| Worker | `npm run dev:worker` | Repo Analysis queues only ([Repo Analysis](/docs/repo-analysis)) |
+| PostgreSQL / Redis | `docker compose` (5433 / 6380) | Primary store / job store (Repo Analysis) |
 
 `npm run dev` starts everything via `concurrently`.
 
@@ -129,7 +121,7 @@ backend/src
 - **Layering:** routes (`requireAuth`) → controller (Zod, error mapping) → service.
 - **Auth:** every router except `/api/auth` and `/api/config` verifies a bearer JWT and sets `req.user = { sub, email }`.
 - **Ownership:** resources are scoped by `req.user.sub`; someone else's resource is a **404**, never 403, so ids cannot be probed.
-- **Errors:** JSON `{ error, code?, details? }` — Zod → 400 with a readable sentence, bad JSON → 400, body > 1 MB → 413, anything else → generic 500 (details in logs only).
+- **Errors:** JSON `{ error, code?, details? }`: Zod → 400 with a readable sentence, bad JSON → 400, body > 1 MB → 413, anything else → generic 500 (details in logs only).
 - **Rate limit:** uploads only, 20/min/user → 429.
 
 ### 2.6 Configuration
@@ -141,7 +133,7 @@ backend/src
 | `LLM_API_KEY`, `LLM_MODEL` | LLM access / model override |
 | `AWS_REGION`, `S3_BUCKET`, `S3_ROOT`, `S3_ENDPOINT` | Upload storage |
 | `SANDBOX_TIMEOUT_SECONDS` (120) · `SANDBOX_SNIPPET_TIMEOUT_SECONDS` (30) · `SANDBOX_MEMORY_MB` (512) | Sandbox limits |
-| `REPO_ANALYSIS_ENABLED` | Enables repo analysis and its UI |
+| `REPO_ANALYSIS_ENABLED` | Enables [Repo Analysis](/docs/repo-analysis) and its UI |
 | `NUXT_PUBLIC_API_BASE` | Frontend → API URL |
 
 ### 2.7 Version stamps
@@ -149,7 +141,7 @@ backend/src
 `shared/pipeline-versions.ts` defines `ANALYSIS_VERSION`, `SAMPLING_VERSION`, `WEIGHT_VERSION` (1.0.0) and `METRIC_VERSION` (**1.1.0**). They are stored on `Analysis`, `Evaluation` and `ECQSScore` so that "same commit + same versions ⇒ same sample and score" is auditable.
 
 - Bump `METRIC_VERSION` whenever `signal-category-map.ts` changes a formula.
-- 1.1.0 added `apiHazardPenalty` (§5.2.7), so 1.0.0 and 1.1.0 scores are not directly comparable.
+- 1.1.0 added `apiHazardPenalty` (§5.2.5), so 1.0.0 and 1.1.0 scores are not directly comparable.
 
 ---
 
@@ -159,14 +151,6 @@ backend/src
 erDiagram
     User ||--o{ WorkspaceRun : "userId"
     User ||--o{ AnalysisConfiguration : "weight profiles"
-    User ||--o{ Project : "ownerId"
-    Project ||--o{ Submission : projectId
-    Submission ||--o{ Analysis : submissionId
-    Analysis ||--o{ AnalysisResult : "static|dynamic|ai"
-    Analysis ||--o{ Metric : "name,value"
-    Analysis ||--o{ Evaluation : "weights snapshot"
-    Analysis ||--o{ ECQSScore : "score, breakdown, MCI, TDRI, PRI"
-    Analysis ||--o{ Report : s3Key
 ```
 
 | Model | Purpose | Notable fields |
@@ -174,13 +158,8 @@ erDiagram
 | `User` | Account | `email` (unique, lower-case), `passwordHash` |
 | `WorkspaceRun` | Saved Workspace action | `kind` (static/dynamic/compare/refactor), `sourceA/B`, `result`, `deletedAt` |
 | `AnalysisConfiguration` | Weight profile | `weights`, `isDefault`, `userId` |
-| `Analysis` | Repo analysis | `status` (`QUEUED → PROCESSING → ANALYSIS_COMPLETE → EVALUATING → COMPLETED`/`FAILED`), `repositoryCommit`, version stamps |
-| `Metric` | Raw signal | `(analysisId, name, value)` — scoring input |
-| `Evaluation` / `ECQSScore` | Scoring output | `weights` snapshot, `score`, `breakdown`, `mci`, `tdri`, `pri` |
 
-- `Metric` rows are append-only evidence, so a score can be recomputed under another profile (§7.4).
-- `Evaluation.weights` keeps the weights actually used, so old scores stay interpretable.
-- The Workspace flow is independent of the repo-analysis tables.
+The repo-analysis tables (`Project`, `Submission`, `Analysis`, `Metric`, `Evaluation`, `ECQSScore`) are described on the [Repo Analysis](/docs/repo-analysis) page.
 
 ---
 
@@ -249,7 +228,7 @@ sequenceDiagram
     API-->>UI: result + runId
 ```
 
-- The snippet becomes a one-file `SampledFile`, the shape the repo pipeline uses, so extractors behave identically.
+- The snippet becomes a one-file `SampledFile`, the shape the repo pipeline uses, so the extractors are shared.
 - `supported: false` means only "no ESLint rules for this language"; all other signals still run.
 - A failed history save returns the result with `runId: null`.
 
@@ -257,17 +236,17 @@ sequenceDiagram
 
 AST extractors share `infrastructure/parsing`: one Tree-sitter tree per file, with a `LanguageProfile` naming node types for JS/TS, Python, Java, Go, C, C++ and C#.
 
-#### 5.2.1 Cyclomatic complexity — `complexity-signals.ts`
+#### 5.2.1 Cyclomatic complexity: `complexity-signals.ts`
 
 $$CC(f) = 1 + \#\{\text{branch nodes and short-circuit operators inside } f\}$$
 
 Nested functions are scored separately. Outputs: mean, max and `functionsOverThreshold` ($CC > 15$). This is McCabe's $v(G) = \pi + 1$ (McCabe 1976).
 
-#### 5.2.2 Function length — `maintainability-signals.ts`
+#### 5.2.2 Function length: `maintainability-signals.ts`
 
 `avgFunctionLength` = mean physical lines per function (blank and comment lines included).
 
-#### 5.2.3 Duplication — `maintainability-signals.ts`
+#### 5.2.3 Duplication: `maintainability-signals.ts`
 
 Token-shingle clone proxy: per function, map tokens (identifiers → `ID`, literals → `LIT`), slide a window of **k = 8**, hash each (SHA-1), count repeats.
 
@@ -275,28 +254,13 @@ $$\text{duplicationPercent} = 100 \times \frac{\sum_{h : n_h > 1} n_h}{\sum_h n_
 
 $n_h$ is the number of occurrences of shingle $h$. Exact shingling (Broder 1997; CCFinder, Kamiya et al. 2002) finds Type-1/2 clones only; a short snippet scores near 0.
 
-#### 5.2.4 Documentation coverage — `documentation-signals.ts`
+#### 5.2.4 Documentation coverage: `documentation-signals.ts`
 
 $$\text{docCoveragePercent} = 100 \times \frac{\#\text{functions and classes with a leading doc comment or docstring}}{\#\text{functions and classes}}$$
 
 No declarations ⇒ 100. All declarations count, not only public ones.
 
-#### 5.2.5 Reliability proxies — `reliability-signals.ts` (PRI only)
-
-- `errorHandlingCoveragePercent` — files with async calls **and** a try-block ÷ files with async calls (100 if none).
-- `loggingCoveragePercent` — files with a log-like call ÷ files.
-
-Both are file-level proxies.
-
-#### 5.2.6 Architecture — `architecture-signals.ts`
-
-An import graph over the sampled files; only JS/TS/Python relative imports resolve (Java/Go report zero coupling).
-
-- `avgEfferentCoupling` $C_e$ = mean out-degree; `avgAfferentCoupling` $C_a$ = mean in-degree.
-- `circularDependencyCount` = strongly connected components of size > 1 (Tarjan 1972).
-- `godClassCandidates` = classes with LOC > 500 and > 20 methods (WMC omitted).
-
-#### 5.2.7 Security signals
+#### 5.2.5 Security signals
 
 | Detector | File | Method |
 |---|---|---|
@@ -312,7 +276,7 @@ $$H(s) = -\sum_x p(x)\,\log_2 p(x)$$
 
 A literal is flagged at length ≥ 20 and $H \ge 4.0$ bits/char (a heuristic, §14). The OWASP scanner is pattern-based, not taint analysis, so it has false positives and negatives.
 
-**API hazards.** Rules per language: JS/TS 13, Python 13, Java 8, Go 8, C/C++ 8 (+2 C++-only), C# 7 — e.g. `new Buffer()`, `crypto.createCipher`, `datetime.utcnow()`, `Thread.stop`, `InsecureSkipVerify`, `gets`/`strcpy`, `std::auto_ptr`, `BinaryFormatter`.
+**API hazards.** Rules per language: JS/TS 13, Python 13, Java 8, Go 8, C/C++ 8 (+2 C++-only), C# 7; e.g. `new Buffer()`, `crypto.createCipher`, `datetime.utcnow()`, `Thread.stop`, `InsecureSkipVerify`, `gets`/`strcpy`, `std::auto_ptr`, `BinaryFormatter`.
 
 | Aspect | Rule |
 |---|---|
@@ -321,7 +285,6 @@ A literal is flagged at length ≥ 20 and $H \ge 4.0$ bits/char (a heuristic, §
 | Precision | "Weak random" rules fire only when bound to a secret-like name (`token`, `key`, `nonce`, …); constant `eval`/`exec` arguments and `usedforsecurity=False` are ignored |
 | No double counting | Patterns OWASP already reports (`yaml.load`, `shell=True`, `Runtime.exec`, `exec.Command`, `innerHTML`) are excluded |
 | Score | $\text{apiHazardPenalty} = \min(100, \sum w)$, with $w$ = critical 25, high 15, medium 8, low 3 (§6.3) |
-| Other use | Raises a file's hotspot rank in repo analysis |
 | Limits | Syntactic only: no types or data flow; version metadata is hand-maintained; `confidence: medium` marks noisy rules |
 
 ### 5.3 Dynamic analysis
@@ -340,42 +303,6 @@ A literal is flagged at length ≥ 20 and $H \ge 4.0$ bits/char (a heuristic, §
 - **Timeout:** wrapped in `timeout <N>s`; exit 124/137 → `timedOut: true`; a hang guard (+15 s) kills stuck containers.
 - **Errors:** Docker unreachable → 503; unsupported language → `supported: false`.
 
-### 5.4 Repo Analysis pipeline (feature-flagged)
-
-```mermaid
-sequenceDiagram
-    participant UI
-    participant API
-    participant SW as static worker (5)
-    participant DW as dynamic worker (2)
-    participant AW as ai worker (3)
-    participant EV as evaluation
-    UI->>API: POST /submissions
-    API->>SW: enqueue (Analysis QUEUED)
-    SW->>SW: shallow clone → sample → signals → Metric rows
-    SW->>DW: enqueue
-    DW->>DW: run project tests → dynamicAnalysisSuccess
-    DW->>AW: enqueue
-    AW->>AW: hotspot-select 10–15 files → one LLM call
-    AW->>AW: aiQualityScore, aiAntiPatternCount → ANALYSIS_COMPLETE
-    UI->>API: POST /evaluations
-    API->>EV: Metric rows → ECQS, MCI, TDRI, PRI
-```
-
-**Deterministic sampling** (`repo-sampler.ts`): 40 files (repos ≤ 200 files) or $\min(60, \max(40, \text{round}(0.05 \times \text{files})))$. Selection is stratified (entry points, round-robin directories, hotspot pre-pass, random fill). The seed is $\text{SHA-256}(\text{commit} \,\|\, \text{":"} \,\|\, \text{samplingVersion})$ driving **mulberry32** and a Fisher–Yates shuffle (Durstenfeld 1964), never `Math.random`.
-
-**Hotspot selection** (`hotspot-scoring.ts`) picks files for the LLM. Metrics are min–max normalised, $\hat x = (x - x_{\min})/(x_{\max} - x_{\min})$:
-
-$$\text{hotspot}(f) = 0.25\,\hat{c} + 0.25\,\hat{s} + 0.15\,\hat{k} + 0.15\,\hat{d} + 0.10\,\hat{\ell} + 0.10\,\hat{a}$$
-
-— complexity, security findings (including API hazards), coupling, duplication, function length, architecture. The top $\min(15, \max(10, \text{round}(0.3n)))$ files go to the LLM (≤ 100 KB total, 8 KB each).
-
-Other behaviour:
-
-- Each stage is a separate job with 3 attempts; the AI stage retries only on 429/5xx/network errors.
-- The clone is released when a job exhausts retries (and by a reaper).
-- `dynamicAnalysisSuccess` is 100 (tests pass) or 0 (fail); nothing is recorded for unsupported project types.
-
 ---
 
 ## 6. The ECQS methodology
@@ -386,7 +313,7 @@ $$\boxed{\;\text{ECQS} = w_{MS}\,MS + w_{AIS}\,AIS + w_{SS}\,SS + w_{TS}\,TS + w
 
 | Symbol | Component | Measures |
 |---|---|---|
-| $MS$ | Maintainability | Lint hygiene, duplication, function size, coupling, (repo) AI quality |
+| $MS$ | Maintainability | Lint hygiene, duplication, function size, coupling, AI quality |
 | $AIS$ | Architectural Integrity | Cycles, god classes, AI anti-patterns |
 | $SS$ | Security | Secrets, OWASP patterns, deprecated/insecure APIs, CVEs |
 | $TS$ | Testing | Test-to-code ratio, test-run outcome |
@@ -395,7 +322,7 @@ $$\boxed{\;\text{ECQS} = w_{MS}\,MS + w_{AIS}\,AIS + w_{SS}\,SS + w_{TS}\,TS + w
 
 Components are 0–100, higher is better. The default weights (Balanced Default) are $w = (0.25, 0.20, 0.20, 0.15, 0.10, 0.10)$. The server requires each $w_i \in [0,1]$ and $|\sum w_i - 1| < 0.01$.
 
-This is a **weighted sum model** (Keeney & Raiffa 1976): linear and transparent, with $\partial\,\text{ECQS}/\partial\,C_i = w_i$. Its known limit is full compensation — a high component can offset a low one (§14).
+This is a **weighted sum model** (Keeney & Raiffa 1976): linear and transparent, with $\partial\,\text{ECQS}/\partial\,C_i = w_i$. Its known limit is full compensation: a high component can offset a low one (§14).
 
 ### 6.2 Interpretation bands
 
@@ -417,7 +344,7 @@ flowchart LR
     W --> E[ECQS]
 ```
 
-**Step 1 — normalise** each metric $v$ with $\text{clamp}(x) = \min(100, \max(0, x))$ (`signal-category-map.ts`):
+**Step 1: normalise** each metric $v$ with $\text{clamp}(x) = \min(100, \max(0, x))$ (`signal-category-map.ts`):
 
 | Comp. | Metric (unit) | $\sigma(v)$ | Hits 0 at |
 |---|---|---|---|
@@ -426,7 +353,7 @@ flowchart LR
 | MS | `duplicationPercent` | $\text{clamp}(100 - 10v)$ | 10 % |
 | MS | `avgFunctionLength` (lines) | $\text{clamp}(100 - 2\max(0, v-25))$ | 75 |
 | MS | `avgAfferentCoupling`, `avgEfferentCoupling` | $\text{clamp}(100 - 10\max(0, v-8))$ | 18 |
-| MS | `aiQualityScore` (repo only) | $\text{clamp}(v)$ | — |
+| MS | `aiQualityScore` (repo only) | $\text{clamp}(v)$ | n/a |
 | SS | `secretsFound` | 0 if $v>0$ else 100 | any |
 | SS | `owaspFindingsCount` | $\text{clamp}(100 - 20v)$ | 5 |
 | SS | `apiHazardPenalty` (0–100 points) | $\text{clamp}(100 - v)$ | 100 pts |
@@ -434,21 +361,21 @@ flowchart LR
 | SS | `dependencyVulnHighCount` | $\text{clamp}(100 - 20v)$ | 5 |
 | SS | `dependencyVulnMediumCount` | $\text{clamp}(100 - 5v)$ | 20 |
 | TS | `testToCodeRatio` (test ÷ prod LOC) | $\text{clamp}(100\,v/0.5)$ | 0 (full at ≥ 0.5) |
-| TS | `dynamicAnalysisSuccess` (0/100) | $\text{clamp}(v)$ | — |
-| DS | `docCoveragePercent` | $\text{clamp}(v)$ | — |
+| TS | `dynamicAnalysisSuccess` (0/100) | $\text{clamp}(v)$ | n/a |
+| DS | `docCoveragePercent` | $\text{clamp}(v)$ | n/a |
 | PS | `avgCyclomaticComplexity` | $\text{clamp}(100 - 6.67\max(0, v-10))$ | 25 |
 
-The "grace" offsets (25 lines, coupling 8, $CC$ 10) are the specification's benchmark thresholds; below them a signal scores 100.
+The "grace" offsets (25 lines, coupling 8, $CC$ 10) are the specification's benchmark thresholds; below them a signal scores 100. Coupling, `aiQualityScore`, `testToCodeRatio` and `dynamicAnalysisSuccess` come only from [Repo Analysis](/docs/repo-analysis).
 
 `apiHazardPenalty` is already a penalty: $v = \min(100,\ 25\,n_{crit} + 15\,n_{high} + 8\,n_{med} + 3\,n_{low})$. It enters the Security *average*, so one high finding lowers $\sigma$ to 85 and Security by 2.5 points (six signals), against about 17 for a hard-coded secret.
 
-**Step 2 — aggregate.** Every component except AIS is the mean of its available signals:
+**Step 2: aggregate.** Every component except AIS is the mean of its available signals:
 
 $$C = \frac{1}{|S_C|}\sum_{m \in S_C} \sigma_m(v_m), \qquad C = 70 \text{ if } S_C = \varnothing$$
 
 70 is a neutral default; a component with no signal (e.g. $TS$ for a snippet) adds a constant $70\,w_C$ and never differentiates two inputs.
 
-**Step 3 — Architectural Integrity** is a penalty model:
+**Step 3: Architectural Integrity** is a penalty model:
 
 $$AIS = \text{clamp}\big(100 - 10\,\text{CircularDeps} - 15\,\text{GodClasses} - 8\,\text{AIAntiPatterns}\big)$$
 
@@ -468,25 +395,7 @@ So in the Workspace only MS, SS, DS and PS can differ between two snippets (§14
 
 ### 6.4 Companion indices
 
-Computed for repo analyses and stored on `ECQSScore`.
-
-**Maintainability Confidence Index**
-
-$$MCI = 100\,\big(0.4\,MI_n + 0.3\,(1 - D) + 0.3\,L\big)$$
-
-with $MI_n = \text{clamp}(MI)/100$, $D = \text{clamp}(\text{duplicationPercent})/100$, $L = \text{clamp}(100 - 5\,C_e)/100$, and
-
-$$MI \approx 171 - 0.23\,\overline{CC} - 16.2\,\ln(\max(\overline{\text{LOC}_{fn}}, 1))$$
-
-This is the Oman–Hagemeister index (Oman & Hagemeister 1992; Coleman et al. 1994) without the Halstead Volume term, with mean function length as the size term; $L$ replaces LCOM4 with a coupling proxy.
-
-**Technical Debt Risk Index** (engineering hours; constants illustrative, SQALE-style, uncalibrated):
-
-$$TDRI = 2\,N_{CC>15} + 0.5\,\text{duplicationPercent} + 1.5\,(N_{OWASP} + N_{secrets} + N_{cycles} + N_{godClasses})$$
-
-**Production Readiness Index** (missing coverage defaults to 100):
-
-$$PRI = 0.35\,SS + 0.30\,TS + 0.20\,\text{ErrorHandlingCoverage} + 0.15\,\text{LoggingCoverage}$$
+MCI, TDRI and PRI are computed only for repo analyses; their formulas are on the [Repo Analysis page](/docs/repo-analysis#62-companion-indices).
 
 ### 6.5 Worked example
 
@@ -506,14 +415,14 @@ Illustrative metrics, evaluated with the real `scoring.service.ts` functions:
 
 $$\text{ECQS} = 0.25(76.67) + 0.20(82) + 0.20(91.67) + 0.15(80) + 0.10(50) + 0.10(73.32) = \mathbf{78.23}\ (\text{Good})$$
 
-Under **Security-Critical** $(0.20, 0.25, 0.35, 0.10, 0.05, 0.05)$ the same evidence scores **82.08**. Indices: $MCI = 83.2$, $TDRI = 12$ h, $PRI = 74.1$. The perfect sixth Security signal lifts SS from 90.00 (v1.0.0) to 91.67 by averaging alone.
+Under **Security-Critical** $(0.20, 0.25, 0.35, 0.10, 0.05, 0.05)$ the same evidence scores **82.08**. The perfect sixth Security signal lifts SS from 90.00 (v1.0.0) to 91.67 by averaging alone.
 
 ### 6.6 Properties
 
-- **Bounded, monotone** — each $\sigma$ is clamped and never improves as defects rise.
-- **Saturating** — below the grace thresholds signals score 100, so CC 1 and CC 10 score the same.
-- **Explainable** — `breakdown` returns each component's value, weight and contribution, plus every metric's normalised score.
-- **Reproducible** — deterministic extractors, seeded sampler, version stamps. The two LLM inputs (`aiQualityScore`, `aiAntiPatternCount`) are not.
+- **Bounded, monotone**: each $\sigma$ is clamped and never improves as defects rise.
+- **Saturating**: below the grace thresholds signals score 100, so CC 1 and CC 10 score the same.
+- **Explainable**: `breakdown` returns each component's value, weight and contribution, plus every metric's normalised score.
+- **Reproducible**: deterministic extractors, seeded sampler, version stamps. The two LLM inputs (`aiQualityScore`, `aiAntiPatternCount`) are not.
 
 ### 6.7 Academic grounding
 
@@ -554,7 +463,7 @@ Under **Security-Critical** $(0.20, 0.25, 0.35, 0.10, 0.05, 0.05)$ the same evid
 | Test density, test-reliability smells | Not implemented |
 | Public-API doc coverage, comment density, ADRs | Counts all declarations; rest not implemented |
 | N+1 detection for performance | Not implemented (complexity only) |
-| Deprecated/insecure API detection | **Added** in `METRIC_VERSION` 1.1.0 (§5.2.7) |
+| Deprecated/insecure API detection | **Added** in `METRIC_VERSION` 1.1.0 (§5.2.5) |
 | Benchmark repository, BDS | Not implemented |
 | Versioned weight profiles | Not versioned; weights snapshotted per evaluation |
 | AI hallucination mitigation (spec §7) | Partial: Zod output, verbatim-quote rule, text-match before applying (§8.3) |
@@ -648,11 +557,7 @@ The UI shows paged cards with before/after, severity, Copy, split view and PDF e
 | Provider outage / rate limit | Error toast and terminal; no partial change |
 | Invalid output | Zod schema; max 10 suggestions |
 
-### 8.4 Repo-level refactor
-
-`suggestRefactorsForConcerns` sends the hotspot sample and all concerns in one call and returns `{file, concern, explanation, before, after}` per concern that can be tied to code.
-
-### 8.5 Academic context
+### 8.4 Academic context
 
 Refactoring changes structure without changing behaviour (Opdyke 1992; Fowler 2018; survey: Mens & Tourwé 2004). ECQS automates identifying and proposing; behaviour preservation is left to the reviewer. **Suggestions are not tested**, and LLM output can be fluent but wrong (Ji et al. 2023), so application is human-gated.
 
@@ -716,7 +621,7 @@ stateDiagram-v2
 
 - **Paged list:** `GET /workspace-history/page?kind=&deleted=&page=&pageSize=` → `{items, total, page, pageSize, totalPages}`. `pageSize` ∈ {10, 25 (default), 50, 100}; page and total are read in one transaction.
 - **UI:** numbered pages, rows-per-page selector, "Showing 26–50 of 137 runs", `page/size/kind/deleted` in the URL, a stale `?page=99` goes to the last page, deleting a page's last row steps back, type filter shows counts.
-- **Plain list** (compatibility): `GET /workspace-history?limit=&offset=` — array, ≤ 100.
+- **Plain list** (compatibility): `GET /workspace-history?limit=&offset=`; array, ≤ 100.
 - Lists read only ids, kinds, filenames and dates; `GET /workspace-history/:id` returns the full run.
 - `/analytics` is registered before `/:id`; every route filters by `userId` (foreign runs → 404).
 
@@ -738,8 +643,8 @@ $$\text{avgScore} = \frac{1}{n}\sum_{i=1}^{n} s_i,\quad \text{best} = \max s_i,\
 
 ```
 frontend/app
-├── pages/        dashboard, login, register, docs, workspace/compare, workspace/history[/id],
-│                 settings/weight-profiles, projects, submissions/new, analyses/[id]/*, admin/*
+├── pages/        dashboard, login, register, docs[/repo-analysis], workspace/compare, workspace/history[/id],
+│                 settings/weight-profiles, admin/*, and the flag-gated projects, submissions/new, analyses/[id]/*
 ├── layouts/app.vue   top bar, off-canvas sidebar (below lg), toaster
 ├── components/   CodeEditorPanel, StaticAnalysisReport, CapabilityRadarChart, CompareRadarChart,
 │                 AppPagination, ListCount, AppSelect/Modal/Toaster, ConfirmDialog, ErrorTerminal …
@@ -749,12 +654,19 @@ frontend/app
 └── utils/        api-error, validation, detect-language, merge-markers, pagination, weights, docs-markdown
 ```
 
-### 11.1a The `/docs` page
+### 11.1a The documentation pages
 
-This document is rendered at **`/docs`** (signed-in users) from `docs/TECHNICAL_DOCUMENTATION.md` by `utils/docs-markdown.ts` (markdown-it + KaTeX) and `pages/docs/index.vue`.
+Two pages render Markdown from `docs/` through `components/DocsViewer.vue` (markdown-it + KaTeX, `utils/docs-markdown.ts`), for signed-in users:
 
-- Sticky "On this page" index, full-text search (`/`), heading links, lazy Mermaid (click to enlarge, follows theme), print styles, phone layout.
-- Raw HTML in the source is disabled; editing the Markdown updates the page.
+| Route | Source | Content |
+|---|---|---|
+| `/docs` | `TECHNICAL_DOCUMENTATION.md` | The platform, ECQS methodology and Workspace flow |
+| `/docs/repo-analysis` | `repo-analysis.md` | Repo Analysis, which is feature-flagged and not in this release |
+
+- **Navigation:** sticky "On this page" index, full-text search (`/`), heading links, links between the two pages.
+- **Copy:** each formula has a **Copy LaTeX** button (inline formulas copy on click); each diagram has **Source** (Mermaid) and **SVG** buttons.
+- **Export PDF:** the header button captures each chapter in turn (light theme, diagrams redrawn with the light palette) into one A4 PDF with page numbers; it takes about two minutes for the full document. Print styles also work with the browser's print dialog.
+- Diagrams are Mermaid, drawn on demand (click to enlarge, redrawn on theme change). Raw HTML in the source is disabled, and editing the Markdown updates the page.
 
 ### 11.2 Authentication and routing
 
@@ -830,13 +742,12 @@ The breakpoint is **`lg` (1024 px)**.
 - Restrict CORS origins and rate-limit auth and analysis endpoints.
 - Move the JWT to an `HttpOnly` cookie or add refresh/revocation.
 - Expire `workspace-uploads/` with an S3 lifecycle rule (the app never deletes uploads).
-- Review the sandbox image and repo-clone egress policy.
 
 ---
 
 ## 13. Testing and quality assurance
 
-- **Backend (Vitest + Supertest):** 45 files, 490 tests — routes, scoring maths, extractors, API-hazard rules, sampling determinism, SSRF, uploads, auth, history paging and analytics. Run `npm test --workspace=backend`.
+- **Backend (Vitest + Supertest):** 45 files, 490 tests: routes, scoring maths, extractors, API-hazard rules, sampling determinism, SSRF, uploads, auth, history paging and analytics. Run `npm test --workspace=backend`.
 - **Static checks:** `tsc --noEmit` (backend), ESLint and `vue-tsc` (frontend); one pre-existing `nuxt.config.ts` typing error.
 - **Frontend:** no unit-test runner; covered by the manual register ([`TEST_CASES.md`](TEST_CASES.md), 24 sections) and an in-browser pass of `ECQS_Test_Cases.docx` plus direct API calls.
 - **Not executed:** repo-analysis result pages (feature flag off).
@@ -859,13 +770,11 @@ ECQS is a **transparent, heuristic composite of static proxies**: good for relat
 1. Workspace **AIS is always 100 and TS always 70** (§6.3).
 2. **Saturation:** complexity ≤ 10, function length ≤ 25, coupling ≤ 8 and duplication ≈ 0 all score 100.
 3. Python, Java, Go and C-family code get no ESLint findings; MS rests on duplication and length.
-4. Coupling is 0 for Java/Go and covers only sampled files.
-5. Duplication finds exact/renamed clones only.
-6. OWASP and API-hazard scanners are syntactic: no taint or type resolution; hazard version data is hand-maintained.
-7. Function length counts physical lines.
-8. LLM inputs (`aiQualityScore`, `aiAntiPatternCount`, comparison winner, refactor text) are non-deterministic, truncated and unvalidated.
-9. TDRI hour constants are illustrative.
-10. Profiles are mutable and unversioned (used weights are snapshotted).
+4. Duplication finds exact/renamed clones only.
+5. OWASP and API-hazard scanners are syntactic: no taint or type resolution; hazard version data is hand-maintained.
+6. Function length counts physical lines.
+7. LLM outputs (comparison winner, refactor text) are non-deterministic, truncated and unvalidated.
+8. Profiles are mutable and unversioned.
 
 ### 14.3 Threats to validity
 
@@ -883,7 +792,7 @@ ECQS is a **transparent, heuristic composite of static proxies**: good for relat
 - Validate ECQS against defect and effort data from open-source projects.
 - Compare LLM verdicts in both orders and report *tie* on disagreement.
 - Add Type-3 clone detection, cognitive complexity and taint analysis.
-- Version weight profiles and store the profile id on each evaluation.
+- Version weight profiles.
 
 ---
 
@@ -959,11 +868,6 @@ ECQS is a **transparent, heuristic composite of static proxies**: good for relat
 46. Zheng, L., Chiang, W.-L., Sheng, Y., Zhuang, S., Wu, Z., Zhuang, Y., et al. (2023). Judging LLM-as-a-judge with MT-Bench and Chatbot Arena. *Advances in Neural Information Processing Systems 36 (Datasets and Benchmarks)*. arXiv:2306.05685 †
 47. Ji, Z., Lee, N., Frieske, R., Yu, T., Su, D., Xu, Y., et al. (2023). Survey of hallucination in natural language generation. *ACM Computing Surveys*, 55(12). arXiv:2202.03629 (ACM volume/pages to be confirmed) †
 
-### Algorithms
-
-48. Fisher, R. A., & Yates, F. (1938). *Statistical Tables for Biological, Agricultural and Medical Research*. Oliver & Boyd.
-49. Durstenfeld, R. (1964). Algorithm 235: Random permutation. *Communications of the ACM*, 7(7), 420.
-
 ---
 
 ## 16. Appendices
@@ -987,9 +891,7 @@ All endpoints are under `/api`; **Auth** = bearer JWT.
 | `GET /workspace-history` · `/analytics` · `/:id` | ✔ | Plain list · dashboard aggregates · one run |
 | `DELETE /workspace-history/:id` · `POST /:id/restore` · `DELETE /:id/permanent` | ✔ | Soft delete · restore · purge |
 | `GET/POST /weight-profiles` · `PATCH/DELETE /:id` · `PUT /:id/default` | ✔ | Manage own profiles |
-| `POST /submissions` · `GET /submissions/:id` · `GET /analyses/:id` | ✔ | Repo analysis (flag-gated) |
-| `POST /evaluations` · `GET /evaluations/:analysisId` | ✔ | Compute / read ECQS |
-| `POST/GET /reports/:analysisId` | ✔ | Generate / fetch report |
+| Submissions, analyses, evaluations, reports | ✔ | Repo Analysis; see [Repo Analysis](/docs/repo-analysis) |
 
 ### 16.2 Limits at a glance
 
@@ -1003,9 +905,7 @@ All endpoints are under `/api`; **Auth** = bearer JWT.
 | LLM input per source | 6,000 characters |
 | Refactor suggestions | ≤ 10 |
 | Snippet sandbox | 30 s, 512 MB, no network, 10,000 output chars |
-| Repo sandbox | 120 s |
-| Repo static sample | 40–60 files, 20 KB each |
-| Repo AI sample | 10–15 files, ≤ 100 KB total, ≤ 8 KB each |
+| Repo Analysis limits | See [Repo Analysis](/docs/repo-analysis) |
 | Session | 1 hour |
 | History page size | 10 / 25 (default) / 50 / 100 |
 
@@ -1017,10 +917,7 @@ All endpoints are under `/api`; **Auth** = bearer JWT.
 | MS · AIS · SS · TS · DS · PS | Maintainability, Architectural Integrity, Security, Testing, Documentation, Performance |
 | Signal / metric | Raw measurement (`Metric` row) |
 | Profile | Named weight vector |
-| Hotspot | Sampled file ranked most worth AI review |
 | WSM / MCDA | Weighted sum model / multi-criteria decision analysis |
-| SCC | Strongly connected component (import cycle) |
-| MCI · TDRI · PRI | Maintainability Confidence · Technical Debt Risk · Production Readiness indices |
 | Soft delete | `deletedAt` set; hidden but restorable until purged |
 
 ### 16.4 Where to change what

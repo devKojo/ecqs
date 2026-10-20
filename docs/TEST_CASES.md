@@ -32,6 +32,7 @@ Limits referenced below come from the code: source file ≤ 200 KB (200,000 char
 | Table counts | | |
 | Deprecated and insecure API findings | | |
 | Responsive layout (phone, tablet, desktop) | | |
+| Documentation pages | | |
 
 ---
 
@@ -442,3 +443,22 @@ Test at 360 px, 390 px, 768 px, 820 px, 1023 px and 1280 px.
 | RSP-11 | Toasts | Trigger a toast at each width | Visible, not covered by the action bar | |
 | RSP-12 | Virtual keyboard | Focus an editor/input on a phone | Layout follows the visible viewport (dvh) | |
 | RSP-13 | Tap targets | Primary buttons and links on phone | At least 40 px high | |
+
+## 25. Documentation pages
+
+| ID | Scenario | Steps | Expected Result | Status |
+|---|---|---|---|---|
+| DOC-01 | Platform page | Open `/docs` | Technical documentation with contents, search and diagrams; no Repo Analysis chapter | |
+| DOC-02 | Repo Analysis page | Open `/docs/repo-analysis` (or the tab) | Separate page with the pipeline, sampling, repo-only signals, indices, API and limits; banner says it is not in this release | |
+| DOC-03 | Switching pages | Use the Platform / Repo Analysis tabs | Active tab is highlighted; title and contents change | |
+| DOC-04 | Cross-page links | Click a link to the other page, including a section link | Opens the other page at that section | |
+| DOC-05 | Copy formula | Hover a block formula, click the copy button | LaTeX source is on the clipboard and a toast confirms | |
+| DOC-06 | Copy inline formula | Click an inline formula | LaTeX source is copied; selecting text instead does not copy | |
+| DOC-07 | Copy diagram source | Hover a diagram, click Source | Mermaid source is copied | |
+| DOC-08 | Copy diagram SVG | Click SVG on a drawn diagram | SVG markup is copied | |
+| DOC-09 | Touch devices | View on a phone | Copy buttons are visible without hover | |
+| DOC-10 | Export PDF | Click Export PDF on `/docs` | Progress shows chapter by chapter; an A4 PDF downloads with title, version, page numbers, tables, formulas and diagrams readable | |
+| DOC-11 | Export in dark theme | Export while the dark theme is active | PDF is light and diagrams have dark text on a light background | |
+| DOC-12 | Export Repo Analysis | Click Export PDF on `/docs/repo-analysis` | A separate PDF downloads | |
+| DOC-13 | Export failure | Make the export fail (e.g. block the library) | An error toast appears and the button recovers | |
+
