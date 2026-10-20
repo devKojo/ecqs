@@ -42,6 +42,10 @@ interface WorkspaceAnalyticsDTO {
   bestScore: number | null;
   latestScore: number | null;
   previousScore: number | null;
+  // The runs behind those scores, for the "view result" links.
+  bestRunId: string | null;
+  latestRunId: string | null;
+  previousRunId: string | null;
   trend: { id: string; createdAt: string; score: number }[];
   activity: { date: string; count: number }[];
 }
@@ -60,6 +64,8 @@ const loading = ref(true);
 const projects = ref<ProjectDTO[]>([]);
 const rows = ref<HistoryRow[]>([]);
 const workspaceRuns = ref<WorkspaceRunSummaryDTO[]>([]);
+// The table shows the 10 newest runs; this is how many exist in total.
+const workspaceRunsTotal = ref(0);
 
 const totalAnalyses = computed(() => rows.value.length);
 // The history list is capped at 50 rows, so the headline count comes from the analytics aggregate.
@@ -181,10 +187,13 @@ const toast = useToast();
 async function loadWorkspace() {
   let failure: unknown = null;
   const [list, stats] = await Promise.all([
-    request<WorkspaceRunSummaryDTO[]>("/workspace-history", { query: { limit: 50 } }).catch((err) => ((failure = err), null)),
+    request<{ items: WorkspaceRunSummaryDTO[]; total: number }>("/workspace-history/page", { query: { page: 1, pageSize: 10 } }).catch((err) => ((failure = err), null)),
     request<WorkspaceAnalyticsDTO>("/workspace-history/analytics").catch((err) => ((failure = err), null)),
   ]);
-  if (list) workspaceRuns.value = list;
+  if (list) {
+    workspaceRuns.value = list.items;
+    workspaceRunsTotal.value = list.total;
+  }
   if (stats) analytics.value = stats;
   if (list || stats) lastUpdated.value = Date.now();
   if (failure) {
@@ -374,11 +383,19 @@ watch(
           </span>
         </p>
         <p class="mt-1 text-body-sm text-on-surface-variant">{{ scoreDelta === null ? "most recent scored run" : "vs the previous scored run" }}</p>
+        <div v-if="analytics?.latestRunId" class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-label-caps font-label-caps">
+          <NuxtLink :to="`/workspace/history/${analytics.latestRunId}`" class="text-primary hover:underline">View result →</NuxtLink>
+          <NuxtLink :to="{ path: '/workspace/compare', query: { run: analytics.latestRunId } }" class="text-primary hover:underline">Open source</NuxtLink>
+        </div>
       </div>
       <div class="bg-surface-container border border-outline-variant p-md rounded">
         <h3 class="mb-sm text-label-caps font-label-caps uppercase tracking-wider text-on-surface-variant">Best Score</h3>
         <p class="text-display-lg font-display-lg text-on-surface">{{ analytics?.bestScore != null ? analytics.bestScore.toFixed(1) : "—" }}</p>
         <p class="mt-1 text-body-sm text-on-surface-variant">highest across all runs</p>
+        <div v-if="analytics?.bestRunId" class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-label-caps font-label-caps">
+          <NuxtLink :to="`/workspace/history/${analytics.bestRunId}`" class="text-primary hover:underline">View result →</NuxtLink>
+          <NuxtLink :to="{ path: '/workspace/compare', query: { run: analytics.bestRunId } }" class="text-primary hover:underline">Open source</NuxtLink>
+        </div>
       </div>
       <div class="bg-surface-container border border-outline-variant p-md rounded">
         <h3 class="mb-sm text-label-caps font-label-caps uppercase tracking-wider text-on-surface-variant">Runs · Last 14 Days</h3>
@@ -429,7 +446,7 @@ watch(
   <div class="grid grid-cols-1 gap-md mb-lg" :class="featureFlags.repoAnalysisEnabled ? 'lg:grid-cols-2' : ''">
     <div v-if="featureFlags.repoAnalysisEnabled" class="bg-surface-container border border-outline-variant rounded flex flex-col">
       <div class="px-md py-sm border-b border-outline-variant flex justify-between items-center bg-surface-container-highest rounded-t">
-        <h2 class="font-headline-md text-headline-md text-on-surface">Repo Analyses</h2>
+        <h2 class="flex items-center gap-2 font-headline-md text-headline-md text-on-surface">Repo Analyses <ListCount v-if="!loading" :count="rows.length" label="analyses" singular="analysis" /></h2>
       </div>
       <div class="overflow-x-auto flex-1 max-h-[28rem] overflow-y-auto">
         <table class="w-full text-left border-collapse">
@@ -459,7 +476,7 @@ watch(
               </td>
               <td class="px-md py-3 font-code-xs text-code-xs text-right" :class="scoreColorClass(row.score)">{{ row.score !== null ? row.score.toFixed(1) : "—" }}</td>
               <td class="px-md py-3 text-right">
-                <div class="flex gap-3 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
+                <div class="flex gap-3 justify-end transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
                   <NuxtLink v-if="row.analysisId" :to="`/analyses/${row.analysisId}/results`" class="text-primary hover:text-primary-fixed text-label-caps font-label-caps">View</NuxtLink>
                 </div>
               </td>
@@ -471,8 +488,13 @@ watch(
 
     <div class="bg-surface-container border border-outline-variant rounded flex flex-col">
       <div class="px-md py-sm border-b border-outline-variant flex justify-between items-center bg-surface-container-highest rounded-t">
-        <h2 class="font-headline-md text-headline-md text-on-surface">Workspace Runs</h2>
-        <NuxtLink to="/workspace/history" class="text-label-caps font-label-caps text-primary hover:underline">Workspace History →</NuxtLink>
+        <h2 class="flex flex-wrap items-center gap-2 font-headline-md text-headline-md text-on-surface">
+          Workspace Runs
+          <ListCount v-if="!loading" :count="workspaceRuns.length" :total="workspaceRunsTotal" label="runs" singular="run" />
+        </h2>
+        <NuxtLink to="/workspace/history" class="text-label-caps font-label-caps text-primary hover:underline">
+          {{ workspaceRunsTotal > workspaceRuns.length ? `View all ${workspaceRunsTotal.toLocaleString()} →` : "Workspace History →" }}
+        </NuxtLink>
       </div>
       <div class="overflow-x-auto flex-1 max-h-[28rem] overflow-y-auto">
         <table class="w-full text-left border-collapse">
@@ -500,7 +522,7 @@ watch(
                 {{ run.sourceAFilename }}<span v-if="run.sourceBFilename"> · {{ run.sourceBFilename }}</span>
               </td>
               <td class="px-md py-3 text-right">
-                <div class="flex gap-3 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
+                <div class="flex gap-3 justify-end transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
                   <NuxtLink :to="`/workspace/history/${run.id}`" class="text-primary hover:text-primary-fixed text-label-caps font-label-caps">View</NuxtLink>
                 </div>
               </td>

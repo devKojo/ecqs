@@ -35,6 +35,27 @@ describe("scoreHotspots", () => {
     expect(a.score).toBeGreaterThan(b.score);
   });
 
+  it("boosts a file's score when it has a deprecated/insecure API finding", () => {
+    const files = [simpleFile("src/a.ts"), simpleFile("src/b.ts")];
+    const hazard = {
+      ruleId: "js-fs-exists",
+      category: "deprecated" as const,
+      severity: "low" as const,
+      cweId: "CWE-367",
+      file: "src/a.ts",
+      line: 1,
+      column: 1,
+      snippet: "fs.exists(p)",
+      title: "Deprecated fs.exists",
+      message: "m",
+      remediation: "r",
+      confidence: "high" as const,
+    };
+    const scores = scoreHotspots(files, [], [], [hazard]);
+
+    expect(scores.find((s) => s.path === "src/a.ts")!.score).toBeGreaterThan(scores.find((s) => s.path === "src/b.ts")!.score);
+  });
+
   it("returns scores sorted highest first", () => {
     const files = [simpleFile("a.ts"), complexFile("b.ts")];
     const scores = scoreHotspots(files, [], []);

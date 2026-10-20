@@ -77,10 +77,14 @@ useHead({ title: computed(() => (project.value ? `${project.value.name} | ECQS` 
 
       <div class="bg-surface-container border border-outline-variant rounded overflow-hidden">
         <div class="px-md py-sm border-b border-outline-variant bg-surface-container-highest">
-          <h2 class="font-headline-md text-headline-md text-on-surface">Submissions</h2>
+          <h2 class="flex flex-wrap items-center gap-2 font-headline-md text-headline-md text-on-surface">
+            Submissions
+            <ListCount :count="submissions.length" label="submissions" singular="submission" />
+          </h2>
         </div>
         <div v-if="submissions.length === 0" class="p-md text-center text-body-sm text-on-surface-variant">No submissions yet.</div>
-        <table v-else class="w-full text-left border-collapse">
+        <div v-else class="overflow-x-auto">
+        <table class="w-full min-w-[32rem] text-left border-collapse">
           <thead>
             <tr class="border-b border-outline-variant bg-surface-container-low">
               <th class="px-md py-2 text-label-caps font-label-caps text-on-surface-variant">Source</th>
@@ -102,6 +106,7 @@ useHead({ title: computed(() => (project.value ? `${project.value.name} | ECQS` 
             </tr>
           </tbody>
         </table>
+      </div>
       </div>
     </template>
   </div>

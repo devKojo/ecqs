@@ -1,107 +1,165 @@
 <script setup lang="ts">
 import type { SelectOption } from "~/types/ui";
+import { clampPage, DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS, queryInt } from "~/utils/pagination";
 
 definePageMeta({ middleware: "auth", layout: "app" });
 useHead({ title: "Workspace History | ECQS" });
 
+type RunKind = "static" | "dynamic" | "compare" | "refactor";
+
 interface RunSummary {
   id: string;
-  kind: "static" | "dynamic" | "compare" | "refactor";
+  kind: RunKind;
   sourceAFilename: string;
   sourceBFilename: string | null;
   createdAt: string;
   deletedAt: string | null;
 }
 
-const { request } = useApi();
+interface RunPage {
+  items: RunSummary[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
 
-const runs = ref<RunSummary[]>([]);
-const loading = ref(true);
-const loadingMore = ref(false);
-const hasMore = ref(false);
-const error = ref("");
-const kindFilter = ref<"" | RunSummary["kind"]>("");
-const showDeleted = ref(false);
-const busyId = ref<string | null>(null);
-const purgeTarget = ref<RunSummary | null>(null);
+interface Analytics {
+  totalRuns: number;
+  byKind: Record<RunKind, number>;
+}
+
+const { request } = useApi();
+const route = useRoute();
+const router = useRouter();
 const toast = useToast();
 
-// How long the "Deleted - Undo" toast stays up after a delete.
-const UNDO_WINDOW_MS = 8000;
-
-const KIND_OPTIONS: SelectOption<"" | RunSummary["kind"]>[] = [
-  { value: "", label: "All types" },
-  { value: "static", label: "Static Analysis" },
-  { value: "dynamic", label: "Dynamic Analysis" },
-  { value: "compare", label: "Comparison" },
-  { value: "refactor", label: "Refactor Suggestion" },
-];
-
-const KIND_LABELS: Record<RunSummary["kind"], string> = {
+const KINDS: RunKind[] = ["static", "dynamic", "compare", "refactor"];
+const KIND_LABELS: Record<RunKind, string> = {
   static: "Static Analysis",
   dynamic: "Dynamic Analysis",
   compare: "Comparison",
   refactor: "Refactor Suggestion",
 };
-
-const KIND_ICONS: Record<RunSummary["kind"], string> = {
+const KIND_ICONS: Record<RunKind, string> = {
   static: "analytics",
   dynamic: "query_stats",
   compare: "compare_arrows",
   refactor: "auto_fix_high",
 };
 
-const PAGE_SIZE = 50;
-// Bumped on every (re)load so a slow response for an old filter can't overwrite a newer one.
-let loadSeq = 0;
+// ---- state (page, size and filters live in the URL so a refresh or shared link keeps the view) ----
+function kindFromQuery(): "" | RunKind {
+  const k = Array.isArray(route.query.kind) ? route.query.kind[0] : route.query.kind;
+  return KINDS.includes(k as RunKind) ? (k as RunKind) : "";
+}
+function sizeFromQuery(): number {
+  const size = queryInt(route.query.size, DEFAULT_PAGE_SIZE);
+  return (PAGE_SIZE_OPTIONS as readonly number[]).includes(size) ? size : DEFAULT_PAGE_SIZE;
+}
 
-async function fetchPage(offset: number) {
-  return request<RunSummary[]>("/workspace-history", {
+const page = ref(queryInt(route.query.page, 1));
+const pageSize = ref(sizeFromQuery());
+const kindFilter = ref<"" | RunKind>(kindFromQuery());
+const showDeleted = ref(route.query.deleted === "true");
+
+const runs = ref<RunSummary[]>([]);
+const total = ref(0);
+const loading = ref(true); // first load / filter change: show the skeleton
+const refreshing = ref(false); // after a delete/restore: keep the table, dim it
+const error = ref("");
+const busyId = ref<string | null>(null);
+const purgeTarget = ref<RunSummary | null>(null);
+const kindCounts = ref<Record<RunKind, number> | null>(null);
+
+// How long the "Deleted - Undo" toast stays up after a delete.
+const UNDO_WINDOW_MS = 8000;
+
+const kindOptions = computed<SelectOption<"" | RunKind>[]>(() => [
+  { value: "", label: !showDeleted.value && kindCounts.value ? `All types (${Object.values(kindCounts.value).reduce((a, b) => a + b, 0)})` : "All types" },
+  ...KINDS.map((k) => ({ value: k, label: !showDeleted.value && kindCounts.value ? `${KIND_LABELS[k]} (${kindCounts.value[k]})` : KIND_LABELS[k] })),
+]);
+
+function syncUrl() {
+  router.replace({
     query: {
-      limit: PAGE_SIZE,
-      ...(offset ? { offset } : {}),
+      ...(page.value > 1 ? { page: String(page.value) } : {}),
+      ...(pageSize.value !== DEFAULT_PAGE_SIZE ? { size: String(pageSize.value) } : {}),
       ...(kindFilter.value ? { kind: kindFilter.value } : {}),
       ...(showDeleted.value ? { deleted: "true" } : {}),
     },
   });
 }
 
-async function load() {
+// ---- loading ----
+// Bumped on every request so a slow response for an old page or filter can't overwrite a newer one.
+let loadSeq = 0;
+
+async function load(options: { silent?: boolean } = {}) {
   const seq = ++loadSeq;
-  loading.value = true;
+  if (options.silent) refreshing.value = true;
+  else loading.value = true;
   error.value = "";
   try {
-    const page = await fetchPage(0);
+    const result = await request<RunPage>("/workspace-history/page", {
+      query: {
+        page: page.value,
+        pageSize: pageSize.value,
+        ...(kindFilter.value ? { kind: kindFilter.value } : {}),
+        ...(showDeleted.value ? { deleted: "true" } : {}),
+      },
+    });
     if (seq !== loadSeq) return;
-    runs.value = page;
-    hasMore.value = page.length === PAGE_SIZE;
+    // A stale link or a deleted last row can leave us past the end: jump to the real last page.
+    if (result.items.length === 0 && result.total > 0 && page.value > result.totalPages) {
+      page.value = clampPage(page.value, result.totalPages);
+      syncUrl();
+      return load(options);
+    }
+    runs.value = result.items;
+    total.value = result.total;
   } catch (err) {
     if (seq !== loadSeq) return;
     error.value = err instanceof Error ? err.message : "Failed to load workspace history";
   } finally {
-    if (seq === loadSeq) loading.value = false;
+    if (seq === loadSeq) {
+      loading.value = false;
+      refreshing.value = false;
+    }
   }
 }
 
-async function loadMore() {
-  const seq = loadSeq;
-  loadingMore.value = true;
+// Per-type counts for the filter. A failure just means the counts are left out.
+async function loadKindCounts() {
   try {
-    const page = await fetchPage(runs.value.length);
-    if (seq !== loadSeq) return;
-    const known = new Set(runs.value.map((r) => r.id));
-    runs.value = [...runs.value, ...page.filter((r) => !known.has(r.id))];
-    hasMore.value = page.length === PAGE_SIZE;
-  } catch (err) {
-    toast.push(err instanceof Error ? err.message : "Couldn't load more runs", { tone: "error" });
-  } finally {
-    loadingMore.value = false;
+    kindCounts.value = (await request<Analytics>("/workspace-history/analytics")).byKind;
+  } catch {
+    kindCounts.value = null;
   }
 }
 
-onMounted(load);
+onMounted(() => {
+  load();
+  loadKindCounts();
+});
+
+function setPage(next: number) {
+  page.value = next;
+  syncUrl();
+  load({ silent: true });
+}
+
+function setPageSize(next: number) {
+  pageSize.value = next;
+  page.value = 1;
+  syncUrl();
+  load({ silent: true });
+}
+
 watch([kindFilter, showDeleted], () => {
   purgeTarget.value = null;
+  page.value = 1;
+  syncUrl();
   load();
 });
 
@@ -113,12 +171,12 @@ async function deleteRun(run: RunSummary) {
   busyId.value = run.id;
   try {
     await request(`/workspace-history/${run.id}`, { method: "DELETE" });
-    runs.value = runs.value.filter((r) => r.id !== run.id);
     toast.push(`Deleted ${KIND_LABELS[run.kind].toLowerCase()} · ${run.sourceAFilename}`, {
       actionLabel: "Undo",
       onAction: () => restoreRun(run.id),
       duration: UNDO_WINDOW_MS,
     });
+    await Promise.all([load({ silent: true }), loadKindCounts()]);
   } catch (err) {
     toast.push(err instanceof Error ? err.message : "Failed to delete workspace run", { tone: "error" });
   } finally {
@@ -130,10 +188,8 @@ async function restoreRun(id: string) {
   busyId.value = id;
   try {
     await request(`/workspace-history/${id}/restore`, { method: "POST" });
-    runs.value = runs.value.filter((r) => r.id !== id);
     toast.push("Run restored", { tone: "success", duration: 3000 });
-    // Restored from the toast while viewing live runs: bring it back into the list.
-    if (!showDeleted.value) await load();
+    await Promise.all([load({ silent: true }), loadKindCounts()]);
   } catch (err) {
     toast.push(err instanceof Error ? err.message : "Failed to restore workspace run", { tone: "error" });
   } finally {
@@ -147,8 +203,8 @@ async function purgeRun() {
   busyId.value = target.id;
   try {
     await request(`/workspace-history/${target.id}/permanent`, { method: "DELETE" });
-    runs.value = runs.value.filter((r) => r.id !== target.id);
     toast.push("Run permanently deleted", { tone: "success", duration: 3000 });
+    await Promise.all([load({ silent: true }), loadKindCounts()]);
   } catch (err) {
     toast.push(err instanceof Error ? err.message : "Failed to permanently delete workspace run", { tone: "error" });
   } finally {
@@ -156,12 +212,14 @@ async function purgeRun() {
     purgeTarget.value = null;
   }
 }
+
+const whenOf = (run: RunSummary) => new Date((showDeleted.value ? run.deletedAt : null) ?? run.createdAt).toLocaleString();
 </script>
 
 <template>
-  <div class="max-w-[900px] mx-auto space-y-6">
-    <div class="flex items-start justify-between gap-4">
-      <div>
+  <div class="mx-auto max-w-5xl space-y-6">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+      <div class="min-w-0">
         <h1 class="font-display-lg text-display-lg text-on-surface mb-1">Workspace History</h1>
         <p class="text-body-sm text-on-surface-variant">
           Every static, dynamic, comparison, and refactor run is auto-saved here. Click a run to reopen its code in the workspace.
@@ -181,7 +239,7 @@ async function purgeRun() {
         <span class="font-label-caps text-label-caps text-on-surface-variant uppercase tracking-wider">Filter:</span>
         <AppSelect
           v-model="kindFilter"
-          :options="KIND_OPTIONS"
+          :options="kindOptions"
           aria-label="Filter by run type"
           button-class="rounded-lg border border-outline-variant bg-surface-container px-3 py-1.5 hover:bg-surface-container-high"
         />
@@ -203,11 +261,12 @@ async function purgeRun() {
           Recently deleted
         </button>
       </div>
+      <ListCount v-if="!loading && !error" :count="total" :label="showDeleted ? 'deleted runs' : 'runs'" :singular="showDeleted ? 'deleted run' : 'run'" :filtered="Boolean(kindFilter)" />
     </div>
 
-    <div v-if="error" class="flex items-center gap-3" role="alert">
-      <ErrorTerminal class="flex-1" :message="error" />
-      <button class="shrink-0 px-3 py-2 rounded-lg border border-outline-variant text-body-sm font-medium text-on-surface hover:bg-surface-container-high" @click="load">
+    <div v-if="error" class="flex flex-wrap items-center gap-3" role="alert">
+      <ErrorTerminal class="min-w-0 flex-1" :message="error" />
+      <button class="shrink-0 px-3 py-2 rounded-lg border border-outline-variant text-body-sm font-medium text-on-surface hover:bg-surface-container-high" @click="load()">
         Try again
       </button>
     </div>
@@ -222,12 +281,19 @@ async function purgeRun() {
 
     <div v-else-if="runs.length === 0 && !error" class="bg-surface-container border border-outline-variant rounded-xl p-8 text-center">
       <p class="text-body-sm text-on-surface-variant">
-        {{ showDeleted ? "No deleted runs." : "No workspace runs yet. Run a static/dynamic analysis, comparison, or refactor from the Workspace to see it here." }}
+        {{
+          showDeleted
+            ? "No deleted runs."
+            : kindFilter
+              ? `No ${KIND_LABELS[kindFilter].toLowerCase()} runs yet.`
+              : "No workspace runs yet. Run a static/dynamic analysis, comparison, or refactor from the Workspace to see it here."
+        }}
       </p>
     </div>
 
-    <div v-else-if="runs.length" class="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden">
-      <table class="w-full text-left">
+    <div v-else-if="runs.length" class="bg-surface-container-lowest border border-outline-variant rounded-xl overflow-hidden transition-opacity" :class="refreshing ? 'opacity-60' : ''" :aria-busy="refreshing">
+      <!-- Tablet and desktop: table -->
+      <table class="hidden w-full text-left md:table">
         <thead>
           <tr class="bg-surface-container text-secondary font-label-caps text-label-caps uppercase tracking-wider">
             <th class="p-3 pl-4">Type</th>
@@ -253,26 +319,18 @@ async function purgeRun() {
             <td class="p-3 font-code-sm text-code-sm text-on-surface-variant">
               {{ run.sourceAFilename }}<span v-if="run.sourceBFilename"> · {{ run.sourceBFilename }}</span>
             </td>
-            <td class="p-3 text-body-sm text-on-surface-variant">{{ new Date((showDeleted ? run.deletedAt : null) ?? run.createdAt).toLocaleString() }}</td>
+            <td class="p-3 text-body-sm text-on-surface-variant">{{ whenOf(run) }}</td>
             <td class="p-3 pr-4 text-right" @click.stop>
               <div class="flex items-center justify-end gap-3">
                 <template v-if="showDeleted">
-                  <button
-                    :disabled="busyId === run.id"
-                    class="text-primary hover:underline text-label-caps font-label-caps disabled:opacity-60"
-                    @click="restoreRun(run.id)"
-                  >
+                  <button :disabled="busyId === run.id" class="text-primary hover:underline text-label-caps font-label-caps disabled:opacity-60" @click="restoreRun(run.id)">
                     {{ busyId === run.id ? "Restoring…" : "Restore" }}
                   </button>
                   <button class="text-label-caps font-label-caps text-error hover:underline" @click="purgeTarget = run">Delete forever</button>
                 </template>
                 <template v-else>
                   <NuxtLink :to="`/workspace/history/${run.id}`" class="text-primary hover:underline text-label-caps font-label-caps">View</NuxtLink>
-                  <button
-                    :disabled="busyId === run.id"
-                    class="text-label-caps font-label-caps text-error hover:underline disabled:opacity-60"
-                    @click="deleteRun(run)"
-                  >
+                  <button :disabled="busyId === run.id" class="text-label-caps font-label-caps text-error hover:underline disabled:opacity-60" @click="deleteRun(run)">
                     {{ busyId === run.id ? "Deleting…" : "Delete" }}
                   </button>
                 </template>
@@ -281,11 +339,38 @@ async function purgeRun() {
           </tr>
         </tbody>
       </table>
-      <div v-if="hasMore" class="flex justify-center p-3 border-t border-outline-variant">
-        <button :disabled="loadingMore" class="px-4 py-1.5 rounded-lg border border-outline-variant text-body-sm font-medium text-on-surface hover:bg-surface-container-high disabled:opacity-60 flex items-center gap-2" @click="loadMore">
-          <span v-if="loadingMore" class="material-symbols-outlined animate-spin text-[16px]">progress_activity</span>
-          {{ loadingMore ? "Loading…" : "Load more" }}
-        </button>
+
+      <!-- Phone: one card per run -->
+      <ul class="divide-y divide-outline-variant md:hidden">
+        <li v-for="run in runs" :key="run.id" class="space-y-2 p-4">
+          <div class="flex items-start justify-between gap-3">
+            <span class="flex items-center gap-2 text-body-sm font-medium text-on-surface">
+              <span class="material-symbols-outlined text-[18px] text-primary">{{ KIND_ICONS[run.kind] }}</span>
+              {{ KIND_LABELS[run.kind] }}
+            </span>
+            <span class="shrink-0 text-[12px] text-on-surface-variant">{{ whenOf(run) }}</span>
+          </div>
+          <p class="break-all font-code-sm text-code-sm text-on-surface-variant">{{ run.sourceAFilename }}<span v-if="run.sourceBFilename"> · {{ run.sourceBFilename }}</span></p>
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <template v-if="showDeleted">
+              <button :disabled="busyId === run.id" class="min-h-10 rounded-lg border border-outline-variant px-3 text-body-sm text-primary disabled:opacity-60" @click="restoreRun(run.id)">
+                {{ busyId === run.id ? "Restoring…" : "Restore" }}
+              </button>
+              <button class="min-h-10 rounded-lg border border-error px-3 text-body-sm text-error" @click="purgeTarget = run">Delete forever</button>
+            </template>
+            <template v-else>
+              <button class="min-h-10 rounded-lg border border-outline-variant px-3 text-body-sm text-primary" @click="openInWorkspace(run.id)">Open in workspace</button>
+              <NuxtLink :to="`/workspace/history/${run.id}`" class="inline-flex min-h-10 items-center rounded-lg border border-outline-variant px-3 text-body-sm text-primary">View</NuxtLink>
+              <button :disabled="busyId === run.id" class="min-h-10 rounded-lg border border-error px-3 text-body-sm text-error disabled:opacity-60" @click="deleteRun(run)">
+                {{ busyId === run.id ? "Deleting…" : "Delete" }}
+              </button>
+            </template>
+          </div>
+        </li>
+      </ul>
+
+      <div class="border-t border-outline-variant">
+        <AppPagination :page="page" :page-size="pageSize" :total="total" :label="showDeleted ? 'deleted runs' : 'runs'" :loading="refreshing" @update:page="setPage" @update:page-size="setPageSize" />
       </div>
     </div>
 

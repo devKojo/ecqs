@@ -19,6 +19,7 @@ import { computeCyclomaticComplexity } from "@infra/signals/complexity-signals";
 import { computeTestingSignal } from "@infra/signals/testing-signals";
 import { computeReliabilitySignal } from "@infra/signals/reliability-signals";
 import { scanOwaspPatterns, type OwaspFinding } from "@infra/security/owasp-patterns";
+import { apiHazardPenalty, scanApiHazards } from "@infra/security/api-hazards";
 import type { DependencyVulnerabilityResult } from "@infra/security/osv-client";
 import { checkRepoWideDependencyVulnerabilities, analyzeRepoWideDependencyGraph } from "@infra/sampling/repo-wide-scan";
 import { ANALYSIS_VERSION, SAMPLING_VERSION } from "@shared/pipeline-versions";
@@ -58,6 +59,7 @@ async function analyzeSample(files: SampledFile[], repoWide: RepoWideSignals) {
 
   const secrets = detectSecrets(files);
   const owaspFindings: OwaspFinding[] = scanOwaspPatterns(files);
+  const apiHazards = scanApiHazards(files);
   const documentation = computeDocumentationCoverage(files);
   const maintainability = computeMaintainabilitySignal(files);
   const architecture = computeArchitectureSignal(files);
@@ -75,6 +77,7 @@ async function analyzeSample(files: SampledFile[], repoWide: RepoWideSignals) {
     eslintFindings,
     secrets,
     owaspFindings,
+    apiHazards,
     dependencyVulnerabilities,
     metrics: [
       { name: "eslintErrorDensity", value: errorCount / loc100 },
@@ -93,6 +96,7 @@ async function analyzeSample(files: SampledFile[], repoWide: RepoWideSignals) {
       { name: "loggingCoveragePercent", value: reliability.loggingCoveragePercent },
       { name: "secretsFound", value: secrets.length },
       { name: "owaspFindingsCount", value: owaspFindings.length },
+      { name: "apiHazardPenalty", value: apiHazardPenalty(apiHazards) },
       { name: "dependencyVulnCriticalCount", value: severityCounts.critical },
       { name: "dependencyVulnHighCount", value: severityCounts.high },
       { name: "dependencyVulnMediumCount", value: severityCounts.medium },
@@ -145,6 +149,7 @@ export const staticWorker = new Worker<AnalysisJobData>(
           security: {
             owaspFindings: analysis.owaspFindings,
             secrets: analysis.secrets,
+            apiHazards: analysis.apiHazards,
             dependencyVulnerabilities: analysis.dependencyVulnerabilities,
           },
           signals: Object.fromEntries(analysis.metrics.map((m) => [m.name, m.value])),

@@ -11,6 +11,7 @@ import { scoreHotspots, selectHotspotFiles } from "@infra/sampling/hotspot-scori
 import type { SampledFile } from "@infra/signals/sample-parser";
 import { detectSecrets } from "@infra/signals/security-signals";
 import { scanOwaspPatterns } from "@infra/security/owasp-patterns";
+import { scanApiHazards } from "@infra/security/api-hazards";
 import { reviewCodeWithArchitecture } from "@infra/ai/code-review-chain";
 import type { AnalysisJobData } from "@queues/analysis-job.types";
 
@@ -77,7 +78,7 @@ export const aiWorker = new Worker<AnalysisJobData>(
         // AI review drawing its own separate sample.
         const secrets = detectSecrets(files);
         const owaspFindings = scanOwaspPatterns(files);
-        const hotspotScores = scoreHotspots(files, secrets, owaspFindings);
+        const hotspotScores = scoreHotspots(files, secrets, owaspFindings, scanApiHazards(files));
         const hotspotFiles = selectHotspotFiles(files, hotspotScores);
 
         // Quality review and architectural anti-pattern review (spec §7) are

@@ -53,6 +53,28 @@ export interface EcqsMethodology {
   componentDescriptions: Record<string, string>;
   metricDescriptions: Record<string, string>;
 }
+export type ApiHazardSeverity = "critical" | "high" | "medium" | "low";
+export type ApiHazardCategory = "deprecated" | "insecure-api" | "weak-crypto" | "unsafe-memory" | "insecure-config";
+
+// A use of a deprecated, removed or insecure API found by syntax-specific rules (see api-hazard-rules.ts).
+export interface ApiHazardFinding {
+  ruleId: string;
+  category: ApiHazardCategory;
+  severity: ApiHazardSeverity;
+  cweId: string;
+  file: string;
+  line: number;
+  column: number;
+  snippet: string;
+  title: string;
+  message: string;
+  remediation: string;
+  replacement?: string;
+  deprecatedSince?: string;
+  removedIn?: string;
+  confidence: "high" | "medium";
+}
+
 export interface StaticResult {
   supported: boolean;
   findings: StaticFinding[];
@@ -60,6 +82,8 @@ export interface StaticResult {
     owaspFindings: OwaspFinding[];
     secrets: SecretFinding[];
     dependencyVulnerabilities: DependencyVulnerabilityResult[];
+    // Absent on runs saved before API-hazard scanning existed.
+    apiHazards?: ApiHazardFinding[];
   };
   signals: {
     avgCyclomaticComplexity: number;

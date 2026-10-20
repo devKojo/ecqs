@@ -1,6 +1,13 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@infra/database/prisma";
-import type { SaveWorkspaceRunInput, WorkspaceAnalyticsDTO, WorkspaceRunDTO, WorkspaceRunKind, WorkspaceRunSummaryDTO } from "./workspace-history.types";
+import type {
+  SaveWorkspaceRunInput,
+  WorkspaceAnalyticsDTO,
+  WorkspaceRunDTO,
+  WorkspaceRunKind,
+  WorkspaceRunPageDTO,
+  WorkspaceRunSummaryDTO,
+} from "./workspace-history.types";
 
 function toDTO(row: {
   id: string;
@@ -39,35 +46,63 @@ export async function saveWorkspaceRun(input: SaveWorkspaceRunInput): Promise<{ 
   return { id: row.id };
 }
 
-export async function listWorkspaceRuns(options: {
+interface ListFilter {
   userId: string;
   kind?: WorkspaceRunKind;
-  limit?: number;
-  offset?: number;
   deleted?: boolean;
-}): Promise<WorkspaceRunSummaryDTO[]> {
+}
+
+function listWhere(options: ListFilter): Prisma.WorkspaceRunWhereInput {
+  return {
+    userId: options.userId,
+    deletedAt: options.deleted ? { not: null } : null,
+    ...(options.kind ? { kind: options.kind } : {}),
+  };
+}
+
+function listOrder(options: ListFilter): Prisma.WorkspaceRunOrderByWithRelationInput[] {
+  // The id tie-breaker keeps paging stable when several runs share a timestamp.
+  return options.deleted ? [{ deletedAt: "desc" }, { id: "asc" }] : [{ createdAt: "desc" }, { id: "asc" }];
+}
+
+function toSummary(row: { id: string; kind: string; sourceA: Prisma.JsonValue; sourceB: Prisma.JsonValue; createdAt: Date; deletedAt: Date | null }): WorkspaceRunSummaryDTO {
+  const sourceA = row.sourceA as unknown as { filename: string } | null;
+  const sourceB = row.sourceB as unknown as { filename: string } | null;
+  return {
+    id: row.id,
+    kind: row.kind as WorkspaceRunKind,
+    sourceAFilename: sourceA?.filename ?? "unknown",
+    sourceBFilename: sourceB?.filename ?? null,
+    createdAt: row.createdAt.toISOString(),
+    deletedAt: row.deletedAt?.toISOString() ?? null,
+  };
+}
+
+export async function listWorkspaceRuns(options: ListFilter & { limit?: number; offset?: number }): Promise<WorkspaceRunSummaryDTO[]> {
   const rows = await prisma.workspaceRun.findMany({
-    where: {
-      userId: options.userId,
-      deletedAt: options.deleted ? { not: null } : null,
-      ...(options.kind ? { kind: options.kind } : {}),
-    },
-    orderBy: options.deleted ? { deletedAt: "desc" } : { createdAt: "desc" },
+    where: listWhere(options),
+    orderBy: listOrder(options),
     take: options.limit ?? 50,
     skip: options.offset ?? 0,
   });
-  return rows.map((row) => {
-    const sourceA = row.sourceA as unknown as { filename: string } | null;
-    const sourceB = row.sourceB as unknown as { filename: string } | null;
-    return {
-      id: row.id,
-      kind: row.kind as WorkspaceRunKind,
-      sourceAFilename: sourceA?.filename ?? "unknown",
-      sourceBFilename: sourceB?.filename ?? null,
-      createdAt: row.createdAt.toISOString(),
-      deletedAt: row.deletedAt?.toISOString() ?? null,
-    };
-  });
+  return rows.map(toSummary);
+}
+
+// One page of runs plus the total across all pages, so the UI can show "Showing 26-50 of 137" and
+// numbered pages. Page and total are read in one transaction so they agree with each other.
+export async function listWorkspaceRunsPage(options: ListFilter & { page: number; pageSize: number }): Promise<WorkspaceRunPageDTO> {
+  const where = listWhere(options);
+  const [total, rows] = await prisma.$transaction([
+    prisma.workspaceRun.count({ where }),
+    prisma.workspaceRun.findMany({ where, orderBy: listOrder(options), take: options.pageSize, skip: (options.page - 1) * options.pageSize }),
+  ]);
+  return {
+    items: rows.map(toSummary),
+    total,
+    page: options.page,
+    pageSize: options.pageSize,
+    totalPages: Math.max(1, Math.ceil(total / options.pageSize)),
+  };
 }
 
 export async function getWorkspaceRun(id: string, userId: string): Promise<WorkspaceRunDTO | null> {
@@ -139,6 +174,10 @@ export function summarizeWorkspaceRuns(rows: RunScoreRow[], now: Date = new Date
     bestScore: scores.length ? Math.max(...scores) : null,
     latestScore: scores.length ? scores[scores.length - 1]! : null,
     previousScore: scores.length > 1 ? scores[scores.length - 2]! : null,
+    // `scored` is oldest-first, so the last run holding the top score is the most recent one.
+    bestRunId: scores.length ? [...scored].reverse().find((r) => r.score === Math.max(...scores))!.id : null,
+    latestRunId: scored.length ? scored[scored.length - 1]!.id : null,
+    previousRunId: scored.length > 1 ? scored[scored.length - 2]!.id : null,
     trend: scored.slice(-TREND_POINTS).map((r) => ({ id: r.id, createdAt: r.createdAt.toISOString(), score: r.score })),
     activity,
   };

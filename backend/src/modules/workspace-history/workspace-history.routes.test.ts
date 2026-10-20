@@ -60,6 +60,44 @@ describe("workspace-history routes", () => {
     expect(workspaceHistoryService.listWorkspaceRuns).toHaveBeenCalledWith({ limit: 50, offset: 50, userId });
   });
 
+  describe("GET /page", () => {
+    const pageResult = { items: [], total: 137, page: 2, pageSize: 25, totalPages: 6 };
+
+    it("returns a page with the total count, defaulting to page 1 of 25", async () => {
+      vi.mocked(workspaceHistoryService.listWorkspaceRunsPage).mockResolvedValue({ ...pageResult, page: 1 });
+
+      const res = await request(buildApp()).get("/api/workspace-history/page").set("Authorization", auth);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ ...pageResult, page: 1 });
+      expect(workspaceHistoryService.listWorkspaceRunsPage).toHaveBeenCalledWith({ page: 1, pageSize: 25, userId });
+    });
+
+    it("passes page, page size and filters through for the authenticated user only", async () => {
+      vi.mocked(workspaceHistoryService.listWorkspaceRunsPage).mockResolvedValue(pageResult);
+
+      await request(buildApp()).get("/api/workspace-history/page?page=2&pageSize=50&kind=static&deleted=true").set("Authorization", auth);
+
+      expect(workspaceHistoryService.listWorkspaceRunsPage).toHaveBeenCalledWith({ page: 2, pageSize: 50, kind: "static", deleted: true, userId });
+    });
+
+    it.each([["page=0"], ["page=-1"], ["page=abc"], ["pageSize=7"], ["pageSize=1000"], ["kind=nope"]])("rejects %s", async (query) => {
+      const res = await request(buildApp()).get(`/api/workspace-history/page?${query}`).set("Authorization", auth);
+      expect(res.status).toBe(400);
+    });
+
+    it("requires a bearer token", async () => {
+      const res = await request(buildApp()).get("/api/workspace-history/page");
+      expect(res.status).toBe(401);
+    });
+
+    it("is not mistaken for a run id", async () => {
+      vi.mocked(workspaceHistoryService.listWorkspaceRunsPage).mockResolvedValue(pageResult);
+      await request(buildApp()).get("/api/workspace-history/page").set("Authorization", auth);
+      expect(workspaceHistoryService.getWorkspaceRun).not.toHaveBeenCalled();
+    });
+  });
+
   it("GET / rejects a negative offset", async () => {
     const res = await request(buildApp()).get("/api/workspace-history?offset=-1").set("Authorization", auth);
     expect(res.status).toBe(400);
@@ -79,6 +117,9 @@ describe("workspace-history routes", () => {
       bestScore: 90,
       latestScore: 90,
       previousScore: 70,
+      bestRunId: "run-best",
+      latestRunId: "run-latest",
+      previousRunId: "run-previous",
       trend: [],
       activity: [],
     };

@@ -65,11 +65,11 @@ function forceVisible(node: HTMLElement) {
 }
 
 // Runs inside html2canvas's cloned document (never the live page).
-function prepareClone(doc: Document, root: HTMLElement, chartImages: (string | null)[]) {
+function prepareClone(doc: Document, root: HTMLElement, chartImages: (string | null)[], extraCss = "") {
   doc.documentElement.classList.remove("dark");
 
   const style = doc.createElement("style");
-  style.textContent = PRINT_CSS;
+  style.textContent = PRINT_CSS + extraCss;
   doc.head.appendChild(style);
 
   // Ancestors (modal bodies, scroll panes, fixed overlays) must not clip or constrain the report.
@@ -101,11 +101,11 @@ function prepareClone(doc: Document, root: HTMLElement, chartImages: (string | n
 // the clone so they match the layout that gets captured. Starts from the report's
 // children (descending through single-child wrappers) and splits any block taller than a
 // page into its own children, so a long section can still break at its inner boundaries.
-function collectBlocks(root: HTMLElement, pagePx: number): Block[] {
+function collectBlocks(root: HTMLElement, pagePx: number, scale = CAPTURE_SCALE): Block[] {
   const rootTop = root.getBoundingClientRect().top;
   const toBlock = (node: Element): Block => {
     const rect = node.getBoundingClientRect();
-    return { top: (rect.top - rootTop) * CAPTURE_SCALE, bottom: (rect.bottom - rootTop) * CAPTURE_SCALE };
+    return { top: (rect.top - rootTop) * scale, bottom: (rect.bottom - rootTop) * scale };
   };
 
   let container: Element = root;
@@ -127,7 +127,9 @@ function collectBlocks(root: HTMLElement, pagePx: number): Block[] {
 
 // End of the page that starts at `start`: normally start + capacity, pulled up to the top
 // of any block that would otherwise be sliced in two.
-function pageEnd(start: number, capacity: number, blocks: Block[]): number {
+function pageEnd(start: number, capacity: number, blocks: Block[], scale = CAPTURE_SCALE): number {
+  const headingMax = (HEADING_MAX_HEIGHT_PX / CAPTURE_SCALE) * scale;
+  const headingReach = (HEADING_REACH_PX / CAPTURE_SCALE) * scale;
   let end = start + capacity;
   for (const block of blocks) {
     const straddles = block.top < end && block.bottom > end;
@@ -140,8 +142,8 @@ function pageEnd(start: number, capacity: number, blocks: Block[]): number {
   const heading = blocks.find(
     (block) =>
       block.bottom <= end &&
-      end - block.bottom <= HEADING_REACH_PX &&
-      block.bottom - block.top <= HEADING_MAX_HEIGHT_PX &&
+      end - block.bottom <= headingReach &&
+      block.bottom - block.top <= headingMax &&
       block.top - start >= capacity * MIN_PAGE_FILL_RATIO
   );
   return heading ? heading.top : end;
@@ -245,5 +247,134 @@ export async function exportElementToPdf(options: PdfExportOptions): Promise<voi
   } catch (err) {
     console.error("PDF export failed", err);
     toast.push("Couldn't create the PDF. Please try again.", { tone: "error" });
+  }
+}
+
+export interface SectionsPdfOptions {
+  /** Captured one after another and laid out continuously, so a long document never becomes one giant canvas. */
+  elements: HTMLElement[];
+  filename: string;
+  title: string;
+  subtitleLines?: string[];
+  /** Extra CSS applied inside the captured copy only. */
+  extraCss?: string;
+  /** Adjusts the captured copy of one element (e.g. swaps dark-theme diagrams for light ones). */
+  beforeCapture?: (clonedRoot: HTMLElement, index: number) => void;
+  onProgress?: (done: number, total: number) => void;
+}
+
+// 1.5 keeps the largest chapter well inside browsers' canvas size limits while staying sharp on paper.
+const SECTIONS_SCALE = 1.5;
+// A chapter starts on a fresh page unless at least this share of the current page is still free.
+const MIN_SPACE_FOR_NEW_SECTION = 0.3;
+const SECTION_GAP = 14;
+
+async function buildSectionsPdf({ elements, filename, title, subtitleLines = [], extraCss = "", beforeCapture, onProgress }: SectionsPdfOptions): Promise<void> {
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas"), import("jspdf")]);
+  await document.fonts?.ready;
+
+  const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const contentWidth = pageWidth - MARGIN * 2;
+  const pageBottom = pageHeight - MARGIN - FOOTER_HEIGHT;
+  const contentHeight = pageBottom - MARGIN;
+  const headerHeight = 18 + 20 + subtitleLines.length * 13 + 14;
+
+  // canvas px -> pt (the report is always REPORT_WIDTH css px wide at SECTIONS_SCALE)
+  const pt = contentWidth / (REPORT_WIDTH * SECTIONS_SCALE);
+
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(8);
+  pdf.setTextColor(79, 70, 229);
+  pdf.text("ECQS ENTERPRISE", MARGIN, MARGIN + 6);
+  pdf.setFontSize(17);
+  pdf.setTextColor(20, 20, 20);
+  pdf.text(title, MARGIN, MARGIN + 26);
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(9);
+  pdf.setTextColor(110, 110, 110);
+  subtitleLines.forEach((line, i) => pdf.text(line, MARGIN, MARGIN + 41 + i * 13));
+  pdf.setDrawColor(210, 210, 220);
+  pdf.line(MARGIN, MARGIN + headerHeight - 6, pageWidth - MARGIN, MARGIN + headerHeight - 6);
+
+  let cursor = MARGIN + headerHeight; // y (pt) where the next slice goes on the current page
+
+  for (let index = 0; index < elements.length; index++) {
+    onProgress?.(index, elements.length);
+    const el = elements[index]!;
+    let blocks: Block[] = [];
+
+    // Start a new page when too little room is left for this chapter's opening.
+    if (pageBottom - cursor < contentHeight * MIN_SPACE_FOR_NEW_SECTION && cursor > MARGIN) {
+      pdf.addPage();
+      cursor = MARGIN;
+    }
+
+    const canvas = await html2canvas(el, {
+      backgroundColor: "#ffffff",
+      scale: SECTIONS_SCALE,
+      useCORS: true,
+      logging: false,
+      windowWidth: WINDOW_WIDTH,
+      onclone: (clonedDoc, clonedRoot) => {
+        prepareClone(clonedDoc, clonedRoot, [], extraCss);
+        beforeCapture?.(clonedRoot, index);
+        blocks = collectBlocks(clonedRoot, contentHeight / pt, SECTIONS_SCALE);
+      },
+    });
+
+    const pt2 = contentWidth / canvas.width; // guards against a capture that came back at another width
+    let rendered = 0;
+    while (rendered < canvas.height) {
+      const capacityPx = (pageBottom - cursor) / pt2;
+      const end = Math.min(pageEnd(rendered, capacityPx, blocks, SECTIONS_SCALE), canvas.height);
+      const sliceHeightPx = Math.max(1, Math.floor(end - rendered));
+
+      const slice = document.createElement("canvas");
+      slice.width = canvas.width;
+      slice.height = sliceHeightPx;
+      const ctx = slice.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, slice.width, slice.height);
+        ctx.drawImage(canvas, 0, rendered, canvas.width, sliceHeightPx, 0, 0, canvas.width, sliceHeightPx);
+      }
+      pdf.addImage(slice.toDataURL("image/jpeg", JPEG_QUALITY), "JPEG", MARGIN, cursor, contentWidth, sliceHeightPx * pt2);
+
+      rendered += sliceHeightPx;
+      cursor += sliceHeightPx * pt2;
+      if (rendered < canvas.height) {
+        pdf.addPage();
+        cursor = MARGIN;
+      }
+    }
+    cursor += SECTION_GAP;
+    canvas.width = canvas.height = 0; // release the bitmap before the next chapter
+  }
+  onProgress?.(elements.length, elements.length);
+
+  const totalPages = pdf.getNumberOfPages();
+  for (let page = 1; page <= totalPages; page++) {
+    pdf.setPage(page);
+    pdf.setFontSize(8);
+    pdf.setTextColor(140, 140, 150);
+    pdf.text(`ECQS Enterprise · ${title}`, MARGIN, pageHeight - 20);
+    pdf.text(`Page ${page} of ${totalPages}`, pageWidth - MARGIN, pageHeight - 20, { align: "right" });
+  }
+
+  pdf.save(filename);
+}
+
+export async function exportSectionsToPdf(options: SectionsPdfOptions): Promise<boolean> {
+  const toast = useToast();
+  try {
+    await buildSectionsPdf(options);
+    toast.push(`Saved ${options.filename}`, { tone: "success", duration: 3000 });
+    return true;
+  } catch (err) {
+    console.error("PDF export failed", err);
+    toast.push("Couldn't create the PDF. Please try again.", { tone: "error" });
+    return false;
   }
 }

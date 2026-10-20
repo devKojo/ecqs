@@ -29,6 +29,10 @@ Limits referenced below come from the code: source file ≤ 200 KB (200,000 char
 | Upload from URL | | |
 | Workspace History | | |
 | Source selection for analysis & refactor actions | | |
+| Table counts | | |
+| Deprecated and insecure API findings | | |
+| Responsive layout (phone, tablet, desktop) | | |
+| Documentation pages | | |
 
 ---
 
@@ -102,6 +106,11 @@ Limits referenced below come from the code: source file ≤ 200 KB (200,000 char
 | DSH-09 | Recent workspace runs | Click "View" on a run | Opens `/workspace/history/:id` | |
 | DSH-10 | Navigation links | Click "Open Workspace →" and "Workspace History →" | Navigate to the correct pages | |
 | DSH-11 | Data isolation | Compare dashboards of two users | Each sees only own data | |
+| DSH-12 | Latest score link | Click "View result" on the Latest Score card | Opens `/workspace/history/:id` of the run that produced that score | |
+| DSH-13 | Best score link | Click "View result" and "Open source" on the Best Score card | Result page of the best run; the workspace opens with that run's code and result. Ties go to the most recent run | |
+| DSH-14 | Links with no scored runs | New user / no static runs | No links are shown on the score cards; "—" displayed, no errors | |
+| DSH-15 | Workspace runs count | Account with more than 10 runs | Table header shows "Showing 10 of N runs" and a "View all N →" link to History | |
+| DSH-16 | Touch row actions | View the runs table at phone/tablet width | The "View" action is visible without hovering | |
 
 ## 6. Workspace
 
@@ -113,10 +122,17 @@ Limits referenced below come from the code: source file ≤ 200 KB (200,000 char
 | WSP-04 | State persists across refresh | Enter code, refresh | State restored from sessionStorage | |
 | WSP-05 | Clear workspace | Use clear action | Sources and results emptied; weight profile retained | |
 | WSP-06 | Switch input modes | Switch between Paste / File / ZIP / URL | Each mode shows its UI; existing code is not lost unexpectedly | |
-| WSP-07 | Result clearing on edit | Run analysis, edit source | Stale results handled as designed (cleared or flagged) | |
+| WSP-07 | Result clearing on edit | Run analysis, then type in / paste into / replace that source | That side's result, editor markers and any error disappear immediately; the other side's result stays | |
 | WSP-08 | Theme toggle | Toggle light/dark | Workspace, editors and charts remain legible | |
 | WSP-09 | Responsive layout | Narrow the window | Layout remains usable | |
 | WSP-10 | Code > 200,000 chars | Submit analysis with oversize code | Request rejected (400) with clear message | |
+| WSP-11 | Clear on paste/upload/URL/ZIP | Run analysis, then load new content into the same side by paste, file, ZIP or URL | That side's results are cleared in every case | |
+| WSP-12 | Clear on language change | Run analysis, then change the manual language of that side | That side's results are cleared | |
+| WSP-13 | Comparison cleared by either side | Run Compare, then edit Source A or Source B | Comparison result is removed and the drawer closes if nothing else is in it | |
+| WSP-14 | Refactor suggestion survives its own edits | Generate a refactor, use Resolve in Editor, Accept/Keep, Undo/Redo | Static/dynamic/comparison results are cleared, but the suggestion stays | |
+| WSP-15 | Editing the other side | Generate a refactor for A, then edit B | The refactor suggestion for A stays; editing A clears it | |
+| WSP-16 | Restore does not clear | Run analysis, refresh the page; open a saved run from History | Code and results are both restored (nothing is cleared) | |
+| WSP-17 | Cleared results stay in History | Run analysis, edit the code | The earlier run is still listed in History and can be reopened | |
 
 ## 7. Static Analysis
 
@@ -197,6 +213,11 @@ Applies to repository analysis results (`/analyses/:id/results`, `/status`, `/re
 | WGT-12 | Profile used in analysis | Select profile in workspace, run static/compare | Score computed with that profile | |
 | WGT-13 | Isolation | Log in as another user | Cannot see or modify first user's profiles | |
 | WGT-14 | Profile deleted while selected | Delete a profile selected in the workspace | Workspace falls back to default without error | |
+| WGT-15 | One column per weight | Open Settings → Weight Profiles (tablet/desktop) | Columns Name, MS, AIS, SS, TS, DS, PS, Total, Actions; each weight in its own cell; headers show the full name on hover | |
+| WGT-16 | Total column | Compare Total for each profile | Each total reads 100%; a profile off 100% is highlighted | |
+| WGT-17 | Fractional weights | Create a profile with 12.5% | Shown as 12.5% (not rounded); Edit shows 12.5 | |
+| WGT-18 | Phone layout | View at phone width | Each profile is a card with the six weights in a grid, total and actions | |
+| WGT-19 | Profile count | Create/delete profiles | "N profiles" count updates | |
 
 ## 12. Compare Sources: code comparison
 
@@ -337,10 +358,20 @@ Applies to repository analysis results (`/analyses/:id/results`, `/status`, `/re
 | HST-08 | Restore deleted | Restore from deleted view | Returns to live list | |
 | HST-09 | Permanent delete | Purge a deleted run, confirm | Run removed permanently | |
 | HST-10 | Analytics endpoint | `GET /workspace-history/analytics` | Returns analytics (not treated as run id) | |
-| HST-11 | Pagination | Create many runs | Pagination/scroll loads all | |
+| HST-11 | Pagination | Create 31+ runs, open History | Rows are paged (25 by default) with numbered pages, a rows-per-page selector and "Showing 1–25 of N runs" | |
 | HST-12 | Isolation | Request another user's run id | 404/403 | |
 | HST-13 | Empty state | New user | Empty-state message | |
 | HST-14 | Auth required | No token | 401 | |
+| HST-15 | Total count | Open History | Count badge and footer show the same total ("31 runs" / "of 31 runs") | |
+| HST-16 | Page navigation | Click page 2, Next, Previous, a page number | Correct rows and range ("Showing 26–31 of 31 runs"); current page highlighted; Prev/Next disabled at the ends | |
+| HST-17 | Rows per page | Change to 10 / 50 / 100 | List reloads from page 1 with the new size; page count updates | |
+| HST-18 | URL state | Go to page 2 with a filter, refresh, copy the link to another tab | Same page, size and filter are restored from `?page=&size=&kind=&deleted=` | |
+| HST-19 | Stale page | Open `?page=99` | Lands on the real last page, no error | |
+| HST-20 | Delete last row of last page | Delete the only row on the last page | Moves back to the previous page; counts update; Undo restores the run | |
+| HST-21 | Filter counts | Open the type filter | Options show counts ("Static Analysis (28)"); selecting one resets to page 1 and the count reads "N of …" correctly | |
+| HST-22 | Deleted view | Switch to Recently deleted | Count and pagination apply to deleted runs; filter counts are hidden | |
+| HST-23 | Paged API | `GET /workspace-history/page?pageSize=7` | 400; page 0 → 400; valid request returns `items`, `total`, `page`, `pageSize`, `totalPages` | |
+| HST-24 | Phone layout | View at phone width | Runs shown as cards with Open in workspace / View / Delete | |
 
 ## 21. Source selection for analysis & refactor actions
 
@@ -356,3 +387,78 @@ Applies to repository analysis results (`/analyses/:id/results`, `/status`, `/re
 | SSL-08 | Selection reset on clear | Clear workspace | Refactor side returns to A | |
 | SSL-09 | Results labelled by source | Run on both | Results titled "Source A"/"Source B" | |
 | SSL-10 | Compare uses both | Click Compare | Uses A and B regardless of single-side selection | |
+
+## 22. Table counts
+
+| ID | Scenario | Steps | Expected Result | Status |
+|---|---|---|---|---|
+| CNT-01 | History | Open `/workspace/history` | Count badge next to the filters and "Showing x–y of N" in the footer | |
+| CNT-02 | Dashboard runs table | Open dashboard | "Showing 10 of N runs" (or "N runs" when all are shown) | |
+| CNT-03 | Weight profiles | Open Weight Profiles | "N profiles" badge | |
+| CNT-04 | Static report: security | Open a static result | Security section header shows "N findings" (OWASP + secrets + dependencies + API hazards) | |
+| CNT-05 | Static report: ESLint | Open a static result for JS/TS | Header shows "N findings" with "E errors · W warnings" | |
+| CNT-06 | Project submissions / admin lists | Open a project, Users and All Analyses pages | Each table shows its count | |
+| CNT-07 | Singular wording | A list with exactly one item | "1 run" / "1 profile" / "1 finding" | |
+| CNT-08 | Empty list | A list with no items | Empty-state message; no misleading count | |
+| CNT-09 | Filtered findings | Filter API hazards by category | "x of N findings match" | |
+
+## 23. Deprecated and insecure API findings
+
+| ID | Scenario | Steps | Expected Result | Status |
+|---|---|---|---|---|
+| SEC-01 | Removed API (JS) | Run static on `crypto.createCipher("aes192","pw")` | HIGH "Weak crypto" finding, CWE-327, deprecated since / removed in versions, replacement `crypto.createCipheriv()` | |
+| SEC-02 | Deprecated constructor (JS) | `new Buffer("x")` | MEDIUM "Deprecated" finding (DEP0005) with `Buffer.from()` / `Buffer.alloc()` | |
+| SEC-03 | Deprecated function (JS) | `fs.exists("/tmp/a", cb)` | LOW "Deprecated" finding (DEP0034) | |
+| SEC-04 | Weak PRNG with secret name | `const token = Math.random()` | MEDIUM "Insecure API" finding marked "needs review" | |
+| SEC-05 | No false positive | `const x = Math.random()` (no secret-like name) | No finding | |
+| SEC-06 | Python | `datetime.utcnow()`, `hashlib.md5(...)`, `requests.get(u, verify=False)`, `tempfile.mktemp()` | One finding each with the right severity, CWE and replacement | |
+| SEC-07 | Java | `Thread.stop()`, `new Integer(1)`, `MessageDigest.getInstance("MD5")` | Findings reported | |
+| SEC-08 | Go | `ioutil.ReadAll`, `InsecureSkipVerify: true` | Findings reported | |
+| SEC-09 | C/C++ | `gets(buf)`, `strcpy`, `sprintf`, `std::auto_ptr` | Findings reported, unsafe-memory category | |
+| SEC-10 | C# | `new BinaryFormatter()`, `MD5.Create()` | Findings reported | |
+| SEC-11 | Clean code | A snippet with none of the above | "No … Deprecated/Insecure APIs Detected" state; no hazards list | |
+| SEC-12 | Editor markers | Run static on SEC-01 code | Squiggle on the offending line with the finding title and fix; cleared when the code is edited | |
+| SEC-13 | Category filter | Run on code with several categories; click a category chip | List narrows; count reads "x of N findings match"; "All" restores | |
+| SEC-14 | Score effect | Compare the Security score with and without a HIGH finding | Security score drops (a HIGH finding lowers it by about 2.5 points); `apiHazardPenalty` appears in the breakdown | |
+| SEC-15 | Saved run | Open the run from History | Hazards section shown with the same findings | |
+| SEC-16 | Repo analysis | Analyse a repo containing hazards (flag on) | `apiHazardPenalty` metric stored; Security score reflects it | |
+| SEC-17 | No double counting | Code with `shell=True` / `Runtime.exec` | Reported once (by the OWASP scanner), not also as an API hazard | |
+
+## 24. Responsive layout (phone, tablet, desktop)
+
+Test at 360 px, 390 px, 768 px, 820 px, 1023 px and 1280 px.
+
+| ID | Scenario | Steps | Expected Result | Status |
+|---|---|---|---|---|
+| RSP-01 | Navigation | Open any signed-in page below 1024 px | Hamburger button; sidebar opens as a drawer with all main links and closes on navigation | |
+| RSP-02 | Desktop | Open at 1280 px | Permanent sidebar and top navigation; unchanged from before | |
+| RSP-03 | No horizontal scroll | Visit dashboard, workspace, history, history detail, weight profiles, docs, login, register at each width | The page never scrolls sideways | |
+| RSP-04 | Workspace editors | Open the workspace below 1024 px | Editors stacked; action buttons wrap and are all reachable; the compare button explains when disabled | |
+| RSP-05 | Results drawer | Run Compare/Refactor below 1024 px | Drawer is full width; can be closed; the page behind stays usable after closing | |
+| RSP-06 | Drawer resize by touch | Drag the drawer handle with touch/pen at 1024 px+ | Width changes (pointer events) | |
+| RSP-07 | Tables | History and weight profiles at phone width | Cards instead of tables; admin/project tables scroll inside their own container | |
+| RSP-08 | Dashboard | Dashboard at each width | Stat cards reflow; charts fit; row actions visible without hover | |
+| RSP-09 | Forms and modals | Weight profile form, confirm dialogs, language selector | Fit the screen; no clipped buttons | |
+| RSP-10 | Docs page | `/docs` at phone width | Contents disclosure, scrollable tables/diagrams, search usable | |
+| RSP-11 | Toasts | Trigger a toast at each width | Visible, not covered by the action bar | |
+| RSP-12 | Virtual keyboard | Focus an editor/input on a phone | Layout follows the visible viewport (dvh) | |
+| RSP-13 | Tap targets | Primary buttons and links on phone | At least 40 px high | |
+
+## 25. Documentation pages
+
+| ID | Scenario | Steps | Expected Result | Status |
+|---|---|---|---|---|
+| DOC-01 | Platform page | Open `/docs` | Technical documentation with contents, search and diagrams; no Repo Analysis chapter | |
+| DOC-02 | Repo Analysis page | Open `/docs/repo-analysis` (or the tab) | Separate page with the pipeline, sampling, repo-only signals, indices, API and limits; banner says it is not in this release | |
+| DOC-03 | Switching pages | Use the Platform / Repo Analysis tabs | Active tab is highlighted; title and contents change | |
+| DOC-04 | Cross-page links | Click a link to the other page, including a section link | Opens the other page at that section | |
+| DOC-05 | Copy formula | Hover a block formula, click the copy button | LaTeX source is on the clipboard and a toast confirms | |
+| DOC-06 | Copy inline formula | Click an inline formula | LaTeX source is copied; selecting text instead does not copy | |
+| DOC-07 | Copy diagram source | Hover a diagram, click Source | Mermaid source is copied | |
+| DOC-08 | Copy diagram SVG | Click SVG on a drawn diagram | SVG markup is copied | |
+| DOC-09 | Touch devices | View on a phone | Copy buttons are visible without hover | |
+| DOC-10 | Export PDF | Click Export PDF on `/docs` | Progress shows chapter by chapter; an A4 PDF downloads with title, version, page numbers, tables, formulas and diagrams readable | |
+| DOC-11 | Export in dark theme | Export while the dark theme is active | PDF is light and diagrams have dark text on a light background | |
+| DOC-12 | Export Repo Analysis | Click Export PDF on `/docs/repo-analysis` | A separate PDF downloads | |
+| DOC-13 | Export failure | Make the export fail (e.g. block the library) | An error toast appears and the button recovers | |
+

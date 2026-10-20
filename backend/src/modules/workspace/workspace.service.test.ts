@@ -80,6 +80,25 @@ describe("analyzeStatic ecqs report", () => {
     expect(["Fair", "Needs Attention"]).toContain(risky.ecqs.breakdown.owaspFindingsCount!.interpretation);
   });
 
+  it("reports deprecated/insecure API usage and lowers security for it", async () => {
+    const clean = await analyzeStatic("function add(a, b) { return a + b; }", "javascript");
+    const risky = await analyzeStatic(["const c = crypto.createCipher('aes192', pw);", "fs.exists(p, cb);"].join("\n"), "javascript");
+
+    expect(clean.security.apiHazards).toEqual([]);
+    expect(clean.ecqs.breakdown.apiHazardPenalty!.value).toBe(0);
+
+    expect(risky.security.apiHazards.map((h) => h.ruleId).sort()).toEqual(["js-crypto-createcipher", "js-fs-exists"]);
+    // createCipher is high (15) and fs.exists is low (3).
+    expect(risky.ecqs.breakdown.apiHazardPenalty!.value).toBe(18);
+    expect(risky.ecqs.breakdown.security!.value).toBeLessThan(clean.ecqs.breakdown.security!.value);
+    expect(risky.ecqs.methodology.metricDescriptions.apiHazardPenalty).toBeTruthy();
+  });
+
+  it("finds API hazards in non-JavaScript snippets too", async () => {
+    const result = await analyzeStatic(["import imp", "now = datetime.utcnow()", ""].join("\n"), "python");
+    expect(result.security.apiHazards.map((h) => h.ruleId).sort()).toEqual(["py-datetime-utcnow", "py-module-imp"]);
+  });
+
   it("includes an interpretation on every breakdown entry", async () => {
     const result = await analyzeStatic("function f() { return 1; }", "javascript");
     for (const entry of Object.values(result.ecqs.breakdown)) {

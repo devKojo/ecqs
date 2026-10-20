@@ -35,7 +35,7 @@ export interface RenderedDocs {
   meta: DocsMeta;
 }
 
-// GitHub-compatible slug, so links written as `#69-specification-vs-implementation` resolve.
+// GitHub-compatible slug, so links written as `#68-specification-vs-implementation` resolve.
 export function slugify(text: string): string {
   return text
     .toLowerCase()
@@ -78,12 +78,25 @@ function extractMath(source: string): { text: string; items: MathItem[] } {
   return { text, items };
 }
 
-function renderMath(item: MathItem): string {
+function renderKatex(item: MathItem): string {
   try {
     return katex.renderToString(item.source, { displayMode: item.display, throwOnError: false, strict: "ignore", trust: false });
   } catch {
     return `<code>${escapeHtml(item.source)}</code>`;
   }
+}
+
+// The LaTeX source travels with the rendered formula (`data-tex`) so the page can copy it.
+// A block formula gets a copy button; an inline one copies when clicked.
+const copyButton = (kind: string, label: string, text: string) =>
+  `<button type="button" class="doc-copy" data-pdf-hide data-copy="${kind}" title="${label}" aria-label="${label}"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span>${text}</button>`;
+
+function renderMathBlock(item: MathItem): string {
+  return `<div class="doc-math-block" data-tex="${escapeHtml(item.source)}">${copyButton("tex", "Copy LaTeX", "")}<div class="doc-math">${renderKatex(item)}</div></div>`;
+}
+
+function renderMathInline(item: MathItem): string {
+  return `<span class="doc-math-inline" data-tex="${escapeHtml(item.source)}" title="Click to copy LaTeX">${renderKatex(item)}</span>`;
 }
 
 function inlineText(token: Token | undefined): string {
@@ -195,7 +208,8 @@ export function renderDocs(source: string): RenderedDocs {
     const lang = token.info.trim().split(/\s+/)[0] ?? "";
     if (lang === "mermaid") {
       const index = diagrams.push(token.content) - 1;
-      return `<div class="doc-diagram" data-index="${index}" role="img" aria-label="Diagram"><pre class="doc-diagram-source"><code>${escapeHtml(token.content)}</code></pre></div>\n`;
+      const tools = `<div class="doc-tools" data-pdf-hide>${copyButton("mermaid", "Copy diagram source (Mermaid)", "Source")}${copyButton("svg", "Copy diagram as SVG", "SVG")}</div>`;
+      return `<figure class="doc-figure" data-index="${index}">${tools}<div class="doc-diagram" data-index="${index}" role="img" aria-label="Diagram"><pre class="doc-diagram-source"><code>${escapeHtml(token.content)}</code></pre></div></figure>\n`;
     }
     return `<pre class="doc-code"><code${lang ? ` class="language-${escapeHtml(lang)}"` : ""}>${escapeHtml(token.content)}</code></pre>\n`;
   };
@@ -205,12 +219,17 @@ export function renderDocs(source: string): RenderedDocs {
 
   // Links: in-page anchors stay links, http(s) opens in a new tab, and links to repository files
   // (which don't exist on the platform) are shown as plain references instead of dead links.
-  const linkKinds: ("anchor" | "external" | "ref")[] = [];
+  const linkKinds: ("anchor" | "app" | "external" | "ref")[] = [];
   md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
     const token = tokens[idx]!;
     const href = String(token.attrGet("href") ?? "");
     if (href.startsWith("#")) {
       linkKinds.push("anchor");
+      return self.renderToken(tokens, idx, options);
+    }
+    if (/^\/(?!\/)/.test(href)) {
+      // A page of the platform itself (e.g. /docs/repo-analysis); the page navigates with the router.
+      linkKinds.push("app");
       return self.renderToken(tokens, idx, options);
     }
     if (/^https?:\/\//i.test(href)) {
@@ -225,9 +244,17 @@ export function renderDocs(source: string): RenderedDocs {
   md.renderer.rules.link_close = (tokens, idx, options, _env, self) => (linkKinds.pop() === "ref" ? "</span>" : self.renderToken(tokens, idx, options));
 
   const rendered = md.render(text);
-  const html = rendered
-    .replace(MATH_PARAGRAPH_RE, (_m, n: string) => `<div class="doc-math">${renderMath(items[Number(n)]!)}</div>`)
-    .replace(MATH_TOKEN_RE, (_m, n: string) => renderMath(items[Number(n)]!));
+  const withMath = rendered
+    .replace(MATH_PARAGRAPH_RE, (_m, n: string) => renderMathBlock(items[Number(n)]!))
+    .replace(MATH_TOKEN_RE, (_m, n: string) => renderMathInline(items[Number(n)]!));
+
+  // Each chapter (everything from one h2 to the next) is its own <section>, so the PDF export can
+  // capture them one at a time instead of rendering the whole document as a single huge image.
+  const html = withMath
+    .split(/(?=<h2 )/)
+    .filter((part) => part.trim())
+    .map((part) => `<section class="doc-chapter">${part}</section>`)
+    .join("\n");
 
   return { html, toc, sections, diagrams, meta };
 }

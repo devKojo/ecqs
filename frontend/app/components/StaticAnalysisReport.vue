@@ -6,6 +6,24 @@ interface StaticFinding {
   severity: "warning" | "error";
   message: string;
 }
+type ApiHazardSeverity = "critical" | "high" | "medium" | "low";
+type ApiHazardCategory = "deprecated" | "insecure-api" | "weak-crypto" | "unsafe-memory" | "insecure-config";
+interface ApiHazardFinding {
+  ruleId: string;
+  category: ApiHazardCategory;
+  severity: ApiHazardSeverity;
+  cweId: string;
+  line: number;
+  column: number;
+  snippet: string;
+  title: string;
+  message: string;
+  remediation: string;
+  replacement?: string;
+  deprecatedSince?: string;
+  removedIn?: string;
+  confidence: "high" | "medium";
+}
 interface OwaspFinding {
   owaspCategory: string;
   cweId: string;
@@ -49,6 +67,7 @@ export interface StaticResult {
     owaspFindings: OwaspFinding[];
     secrets: SecretFinding[];
     dependencyVulnerabilities: DependencyVulnerabilityResult[];
+    apiHazards?: ApiHazardFinding[];
   };
   signals: {
     avgCyclomaticComplexity: number;
@@ -99,6 +118,7 @@ const METRIC_METADATA: Record<string, { label: string; unit?: "%" | "count" }> =
   docCoveragePercent: { label: "Documentation Coverage", unit: "%" },
   secretsFound: { label: "Hardcoded Secrets Found", unit: "count" },
   owaspFindingsCount: { label: "OWASP Pattern Findings", unit: "count" },
+  apiHazardPenalty: { label: "Deprecated / Insecure API Penalty", unit: "pts" },
   godClassCandidates: { label: "God Class Candidates", unit: "count" },
   circularDependencyCount: { label: "Circular Dependencies", unit: "count" },
   dependencyVulnCriticalCount: { label: "Critical Dependency CVEs", unit: "count" },
@@ -109,6 +129,35 @@ const METRIC_METADATA: Record<string, { label: string; unit?: "%" | "count" }> =
 // Flattens each vulnerable dependency's advisories into one row per
 // (package, advisory) pair, so the security table can list them alongside
 // OWASP/secret findings instead of a separate nested block.
+// ---- deprecated / insecure API findings ----
+const HAZARD_CATEGORY_LABELS: Record<ApiHazardCategory, string> = {
+  deprecated: "Deprecated",
+  "insecure-api": "Insecure API",
+  "weak-crypto": "Weak crypto",
+  "unsafe-memory": "Unsafe memory",
+  "insecure-config": "Insecure config",
+};
+const HAZARD_SEVERITY_CLASS: Record<ApiHazardSeverity, string> = {
+  critical: "bg-error text-on-error",
+  high: "bg-error/80 text-on-error",
+  medium: "bg-tertiary text-on-tertiary",
+  low: "bg-surface-container-highest text-on-surface-variant",
+};
+
+const hazards = computed(() => props.result.security.apiHazards ?? []);
+const hazardFilter = ref<"all" | ApiHazardCategory>("all");
+const hazardCategoryCounts = computed(() => {
+  const counts = new Map<ApiHazardCategory, number>();
+  for (const h of hazards.value) counts.set(h.category, (counts.get(h.category) ?? 0) + 1);
+  return [...counts.entries()];
+});
+const visibleHazards = computed(() => (hazardFilter.value === "all" ? hazards.value : hazards.value.filter((h) => h.category === hazardFilter.value)));
+const securityFindingCount = computed(
+  () => props.result.security.owaspFindings.length + props.result.security.secrets.length + dependencyVulnRows.value.length + hazards.value.length
+);
+
+const eslintErrorCount = computed(() => props.result.findings.filter((f) => f.severity === "error").length);
+
 const dependencyVulnRows = computed(() =>
   props.result.security.dependencyVulnerabilities.flatMap((dep) =>
     dep.vulnerabilities.map((v) => ({ package: dep.package, version: dep.version, ecosystem: dep.ecosystem, ...v }))
@@ -425,19 +474,22 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
       class="w-full px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider flex items-center justify-between hover:bg-surface-container-high transition-colors"
       @click="emit('toggle-section', 'security')"
     >
-      <span>Security (OWASP + secrets)</span>
+      <span class="flex flex-wrap items-center gap-2">
+        Security (OWASP + secrets)
+        <ListCount :count="securityFindingCount" label="findings" singular="finding" />
+      </span>
       <span class="material-symbols-outlined text-[16px]">{{ sectionOpen.security ? "expand_less" : "expand_more" }}</span>
     </button>
     <template v-if="sectionOpen.security">
       <div
-        v-if="result.security.owaspFindings.length === 0 && result.security.secrets.length === 0 && dependencyVulnRows.length === 0"
+        v-if="securityFindingCount === 0"
         class="flex flex-col items-center justify-center py-8 px-4 text-center"
       >
         <div class="w-12 h-12 rounded-full bg-secondary-container flex items-center justify-center mb-2">
           <span class="material-symbols-outlined text-[24px] text-primary">check_circle</span>
         </div>
-        <h4 class="font-headline-md text-[15px] font-bold text-on-surface">No OWASP Patterns, Secrets, or Dependency CVEs Detected</h4>
-        <p class="font-body-sm text-body-sm text-secondary mt-1">This snippet contains no matched injection sinks, high-entropy credential strings, or known-vulnerable dependencies.</p>
+        <h4 class="font-headline-md text-[15px] font-bold text-on-surface">No OWASP Patterns, Secrets, Dependency CVEs, or Deprecated/Insecure APIs Detected</h4>
+        <p class="font-body-sm text-body-sm text-secondary mt-1">This snippet contains no matched injection sinks, high-entropy credential strings, known-vulnerable dependencies, or deprecated and insecure API calls.</p>
       </div>
       <div v-else class="p-4 flex flex-col gap-3">
         <div class="bg-error-container/30 p-3 rounded-xl flex items-center gap-3">
@@ -445,10 +497,10 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
             <span class="material-symbols-outlined text-[20px]">key_off</span>
           </div>
           <p class="font-body-sm text-body-sm text-on-surface">
-            <strong>{{ result.security.owaspFindings.length + result.security.secrets.length + dependencyVulnRows.length }} security finding(s)</strong> identified — review and remediate before merging.
+            <strong>{{ securityFindingCount }} security finding(s)</strong> identified — review and remediate before merging.
           </p>
         </div>
-        <div class="overflow-x-auto rounded-xl bg-surface-container-low">
+        <div v-if="securityFindingCount > hazards.length" class="overflow-x-auto rounded-xl bg-surface-container-low">
           <table class="w-full text-left font-body-sm text-body-sm">
             <thead>
               <tr class="bg-surface-container text-secondary font-label-caps text-label-caps uppercase tracking-wider">
@@ -486,6 +538,55 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
             </tbody>
           </table>
         </div>
+
+        <div v-if="hazards.length" class="flex flex-col gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <h5 class="font-label-caps text-label-caps uppercase tracking-wider text-on-surface-variant">Deprecated &amp; insecure APIs</h5>
+            <ListCount :count="visibleHazards.length" :total="hazards.length" :filtered="hazardFilter !== 'all'" label="findings" singular="finding" />
+          </div>
+          <div class="flex flex-wrap gap-1.5" role="group" aria-label="Filter by category">
+            <button
+              type="button"
+              class="rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors"
+              :class="hazardFilter === 'all' ? 'border-primary bg-primary/15 text-primary' : 'border-outline-variant text-on-surface-variant hover:bg-surface-container-high'"
+              :aria-pressed="hazardFilter === 'all'"
+              @click="hazardFilter = 'all'"
+            >
+              All ({{ hazards.length }})
+            </button>
+            <button
+              v-for="[category, count] in hazardCategoryCounts"
+              :key="category"
+              type="button"
+              class="rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors"
+              :class="hazardFilter === category ? 'border-primary bg-primary/15 text-primary' : 'border-outline-variant text-on-surface-variant hover:bg-surface-container-high'"
+              :aria-pressed="hazardFilter === category"
+              @click="hazardFilter = category"
+            >
+              {{ HAZARD_CATEGORY_LABELS[category] }} ({{ count }})
+            </button>
+          </div>
+          <ul class="divide-y divide-outline-variant overflow-hidden rounded-xl bg-surface-container-low">
+            <li v-for="(h, i) in visibleHazards" :key="`hazard-${h.ruleId}-${h.line}-${i}`" class="flex flex-col gap-1.5 p-3">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-code-md text-code-md font-semibold text-primary">L{{ h.line }}</span>
+                <span class="rounded px-2 py-0.5 text-[10px] font-bold uppercase" :class="HAZARD_SEVERITY_CLASS[h.severity]">{{ h.severity }}</span>
+                <span class="rounded bg-surface-container px-2 py-0.5 text-[11px]">{{ HAZARD_CATEGORY_LABELS[h.category] }}</span>
+                <span class="rounded bg-surface-container px-2 py-0.5 font-code-sm text-[11px]">{{ h.cweId }}</span>
+                <span v-if="h.deprecatedSince" class="rounded border border-outline-variant px-2 py-0.5 text-[11px] text-on-surface-variant">Deprecated since {{ h.deprecatedSince }}</span>
+                <span v-if="h.removedIn" class="rounded border border-error/60 px-2 py-0.5 text-[11px] text-error">Removed in {{ h.removedIn }}</span>
+                <span v-if="h.confidence === 'medium'" class="text-[11px] text-on-surface-variant" title="Heuristic match - verify before acting">· needs review</span>
+              </div>
+              <p class="font-body-sm text-body-sm font-medium text-on-surface">{{ h.title }}</p>
+              <p class="font-body-sm text-body-sm text-on-surface-variant">{{ h.message }}</p>
+              <p class="font-body-sm text-body-sm text-on-surface">
+                <span class="font-medium">Fix:</span> {{ h.remediation }}
+                <code v-if="h.replacement" class="ml-1 rounded bg-surface-container-high px-1.5 py-0.5 font-code-sm text-[11px]">{{ h.replacement }}</code>
+              </p>
+              <pre class="max-w-full overflow-x-auto rounded bg-surface-container-lowest px-2 py-1 font-code-sm text-[11px] text-on-surface-variant">{{ h.snippet }}</pre>
+            </li>
+          </ul>
+        </div>
       </div>
     </template>
   </div>
@@ -495,7 +596,13 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
       class="w-full px-4 py-1.5 bg-surface-container-low text-label-caps font-label-caps text-on-surface-variant uppercase tracking-wider flex items-center justify-between hover:bg-surface-container-high transition-colors border-b border-outline-variant"
       @click="emit('toggle-section', 'eslint')"
     >
-      <span>ESLint Findings</span>
+      <span class="flex flex-wrap items-center gap-2">
+        ESLint Findings
+        <template v-if="result.supported">
+          <ListCount :count="result.findings.length" label="findings" singular="finding" />
+          <span v-if="result.findings.length" class="text-[11px] normal-case tracking-normal">{{ eslintErrorCount }} error{{ eslintErrorCount === 1 ? "" : "s" }} · {{ result.findings.length - eslintErrorCount }} warning{{ result.findings.length - eslintErrorCount === 1 ? "" : "s" }}</span>
+        </template>
+      </span>
       <span class="material-symbols-outlined text-[16px]">{{ sectionOpen.eslint ? "expand_less" : "expand_more" }}</span>
     </button>
     <template v-if="sectionOpen.eslint">
