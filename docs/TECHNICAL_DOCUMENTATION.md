@@ -94,7 +94,7 @@ flowchart LR
 | API | Node.js, Express, `helmet`, `cors`, Zod |
 | Data | Prisma 5 on PostgreSQL; BullMQ on Redis (3 attempts, 5 s exponential back-off) |
 | Analysis | Tree-sitter (one grammar per language, behind `LanguageProfile`); ESLint `Linter` + `@typescript-eslint/parser` (JS/TS only) |
-| Sandbox | Docker via `dockerode`, image `ecqs-dynamic-sandbox` (Node 20, JDK, Python, Go, gcc, .NET) |
+| Sandbox | Docker via `dockerode`, image `ecqs-dynamic-sandbox` (Node 20, JDK, Python, Go, gcc, .NET, PHP) |
 | LLM | LangChain `ChatGroq`, `openai/gpt-oss-120b` (`LLM_MODEL` overrides), Zod structured output |
 | Storage / auth | AWS S3 or compatible (`S3_ENDPOINT`); JWT (1 h), `bcryptjs` (10 rounds) |
 
@@ -298,6 +298,7 @@ A literal is flagged at length ≥ 20 and $H \ge 4.0$ bits/char (a heuristic, §
 | Java | `java snippet.java` |
 | C / C++ | `gcc` / `g++`, then run |
 | C# | scaffolded project, `dotnet run` |
+| PHP | `php snippet.php` |
 
 - **Limits:** no network, 512 MB, 1 vCPU, 128 PIDs, 10,000 output characters, container removed afterwards.
 - **Timeout:** wrapped in `timeout <N>s`; exit 124/137 → `timedOut: true`; a hang guard (+15 s) kills stuck containers.

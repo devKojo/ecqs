@@ -189,6 +189,7 @@ describe("getSupportedLanguages", () => {
 
     expect(info.dynamicExecutionLanguages).toContain("javascript");
     expect(info.dynamicExecutionLanguages).toContain("python");
+    expect(info.dynamicExecutionLanguages).toContain("php");
   });
 });
 
