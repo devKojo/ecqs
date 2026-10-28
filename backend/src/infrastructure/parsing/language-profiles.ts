@@ -359,6 +359,55 @@ function csharpProfile(): LanguageProfile {
   };
 }
 
+function phpProfile(): LanguageProfile {
+  return {
+    functionNodeTypes: ["function_definition", "method_declaration", "anonymous_function", "arrow_function"],
+    classNodeTypes: ["class_declaration", "interface_declaration", "trait_declaration"],
+    methodNodeTypes: ["method_declaration"],
+    commentNodeTypes: ["comment"],
+    stringNodeTypes: ["string", "encapsed_string"],
+    importNodeTypes: ["namespace_use_declaration", "require_expression", "require_once_expression", "include_expression", "include_once_expression"],
+    callNodeTypes: ["function_call_expression", "member_call_expression", "scoped_call_expression"],
+    tryNodeTypes: ["try_statement"],
+    catchNodeTypes: ["catch_clause"],
+
+    isBranchNode(node) {
+      return ["if_statement", "else_if_clause", "for_statement", "foreach_statement", "while_statement", "do_statement", "catch_clause", "case_statement", "conditional_expression"].includes(
+        node.type
+      );
+    },
+    isLogicalOperator(node) {
+      return node.type === "binary_expression" && (anonChildTextIn(node, LOGICAL_TOKENS) || anonChildTextIn(node, new Set(["and", "or", "xor"])));
+    },
+    // PHP has no async/await in the language itself.
+    isAsyncConstruct() {
+      return false;
+    },
+    // require/include "./x.php" targets a path; `use Foo\Bar` names a namespace, not a file.
+    resolveImportTarget(node) {
+      if (node.type === "namespace_use_declaration") return null;
+      const str = firstDescendantOfType(node, ["string", "encapsed_string"]);
+      if (!str) return null;
+      const target = stripQuotes(str.text);
+      return target.startsWith(".") ? target : null;
+    },
+    calleeName(callNode) {
+      const fn = callNode.childForFieldName("function") ?? callNode.childForFieldName("name");
+      if (callNode.type === "member_call_expression") {
+        const object = callNode.childForFieldName("object");
+        const name = callNode.childForFieldName("name");
+        return object && name ? `${object.text}->${name.text}` : (name?.text ?? null);
+      }
+      return fn?.text ?? null;
+    },
+    // PHPDoc block (/** ... */) directly before the declaration.
+    hasLeadingDoc(declarationNode) {
+      const sibling = leadingCommentSibling(declarationNode);
+      return !!sibling && sibling.type === "comment" && sibling.text.startsWith("/**");
+    },
+  };
+}
+
 const PROFILES: Record<CanonicalLanguage, LanguageProfile> = {
   javascript: jsFamilyProfile(),
   jsx: jsFamilyProfile(),
@@ -370,6 +419,7 @@ const PROFILES: Record<CanonicalLanguage, LanguageProfile> = {
   c: cProfile(),
   cpp: cppProfile(),
   csharp: csharpProfile(),
+  php: phpProfile(),
 };
 
 export function profileFor(language: CanonicalLanguage): LanguageProfile {

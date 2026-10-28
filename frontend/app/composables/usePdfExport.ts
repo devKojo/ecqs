@@ -54,6 +54,13 @@ const PRINT_CSS = `
   .sticky, .fixed { position: static !important; }
   pre, code { white-space: pre-wrap !important; word-break: break-word !important; }
   html, body { background: #ffffff !important; }
+  /* html2canvas lays text out glyph by glyph: tracking and ligatures make it measure wider than the browser did,
+     which overlaps or clips words. Neutral spacing keeps every line exactly as wide as it was laid out. */
+  *, *::before, *::after { letter-spacing: normal !important; font-variant-ligatures: none !important; font-kerning: none !important; text-rendering: auto !important; }
+  .truncate { overflow: visible !important; text-overflow: clip !important; white-space: normal !important; }
+  /* Icon fonts rely on ligatures (the word "check_circle" becomes a glyph); without them the raw name is drawn. */
+  .material-symbols-outlined { display: none !important; }
+  img, canvas, svg { max-width: 100%; }
 `;
 
 function forceVisible(node: HTMLElement) {
@@ -62,6 +69,21 @@ function forceVisible(node: HTMLElement) {
   node.style.setProperty("height", "auto", "important");
   node.style.setProperty("position", "static", "important");
   node.style.setProperty("transform", "none", "important");
+}
+
+// Pixel size of a PNG data URL, read from its IHDR chunk (width/height are bytes 16-23).
+function pngSize(dataUrl: string): { width: number; height: number } | null {
+  const match = /^data:image\/png;base64,([A-Za-z0-9+/=]+)/.exec(dataUrl);
+  if (!match) return null;
+  try {
+    const bytes = atob(match[1]!.slice(0, 44));
+    const read = (offset: number) => ((bytes.charCodeAt(offset) << 24) | (bytes.charCodeAt(offset + 1) << 16) | (bytes.charCodeAt(offset + 2) << 8) | bytes.charCodeAt(offset + 3)) >>> 0;
+    const width = read(16);
+    const height = read(20);
+    return width > 0 && height > 0 ? { width, height } : null;
+  } catch {
+    return null;
+  }
 }
 
 // Runs inside html2canvas's cloned document (never the live page).
@@ -85,14 +107,27 @@ function prepareClone(doc: Document, root: HTMLElement, chartImages: (string | n
   root.style.setProperty("max-width", "none", "important");
   root.style.setProperty("margin", "0", "important");
 
-  // Swap each live chart canvas for its light-palette render.
+  // Swap each live chart canvas for its light-palette render. html2canvas ignores object-fit, so an image
+  // squeezed into a differently-shaped box comes out stretched: size it explicitly, keeping its own aspect ratio
+  // and fitting it to the chart's box (centered).
   root.querySelectorAll<HTMLElement>(`[${CHART_PRINT_ATTRIBUTE}]`).forEach((container, index) => {
     const src = chartImages[index];
     const canvas = container.querySelector("canvas");
     if (!src || !canvas) return;
+    const natural = pngSize(src);
+    const box = container.getBoundingClientRect();
+    const boxHeight = box.height || 300;
+    const boxWidth = box.width || REPORT_WIDTH;
+    let width = boxWidth;
+    let height = boxHeight;
+    if (natural) {
+      const ratio = natural.width / natural.height;
+      width = Math.min(boxWidth, boxHeight * ratio);
+      height = width / ratio;
+    }
     const img = doc.createElement("img");
     img.src = src;
-    img.style.cssText = "display:block;width:100%;height:100%;object-fit:contain";
+    img.style.cssText = `display:block;margin:0 auto;width:${Math.round(width)}px;height:${Math.round(height)}px`;
     canvas.replaceWith(img);
   });
 }
@@ -175,6 +210,8 @@ async function buildAndSavePdf({ el, filename, title, subtitleLines = [] }: PdfE
     useCORS: true,
     logging: false,
     windowWidth: WINDOW_WIDTH,
+    scrollX: 0,
+    scrollY: 0,
     onclone: (clonedDoc, clonedRoot) => {
       prepareClone(clonedDoc, clonedRoot, chartImages);
       blocks = collectBlocks(clonedRoot, nextPagePx);
@@ -317,6 +354,8 @@ async function buildSectionsPdf({ elements, filename, title, subtitleLines = [],
       useCORS: true,
       logging: false,
       windowWidth: WINDOW_WIDTH,
+      scrollX: 0,
+      scrollY: 0,
       onclone: (clonedDoc, clonedRoot) => {
         prepareClone(clonedDoc, clonedRoot, [], extraCss);
         beforeCapture?.(clonedRoot, index);

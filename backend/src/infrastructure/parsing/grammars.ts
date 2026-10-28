@@ -1,6 +1,6 @@
 import type Parser from "tree-sitter";
 
-export type CanonicalLanguage = "javascript" | "typescript" | "tsx" | "jsx" | "python" | "java" | "go" | "c" | "cpp" | "csharp";
+export type CanonicalLanguage = "javascript" | "typescript" | "tsx" | "jsx" | "python" | "java" | "go" | "c" | "cpp" | "csharp" | "php";
 
 // Lazily require()d so a missing/failed-to-build native grammar for one
 // language doesn't prevent the others from loading.
@@ -15,6 +15,7 @@ const GRAMMAR_LOADERS: Record<CanonicalLanguage, () => unknown> = {
   c: () => require("tree-sitter-c"),
   cpp: () => require("tree-sitter-cpp"),
   csharp: () => require("tree-sitter-c-sharp"),
+  php: () => require("tree-sitter-php").php, // the full grammar: handles <?php blocks interleaved with HTML
 };
 
 const grammarCache = new Map<CanonicalLanguage, unknown | null>();

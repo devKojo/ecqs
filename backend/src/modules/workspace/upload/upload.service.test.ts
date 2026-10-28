@@ -78,7 +78,7 @@ describe("storeUpload", () => {
 
   it.each([
     ["an empty file", file("a.js", ""), 400],
-    ["an oversized source file", file("big.js", "x".repeat(200_001)), 413],
+    ["an oversized source file", file("big.js", "x".repeat(200_001)), 400],
     ["a binary file", file("a.js", new Uint8Array([104, 0, 105])), undefined],
     ["something that isn't a ZIP", file("fake.zip", "not a zip at all"), undefined],
     ["a ZIP with no supported files", file("empty.zip", zipSync({ "logo.png": new Uint8Array([1, 2, 3]) })), 400],

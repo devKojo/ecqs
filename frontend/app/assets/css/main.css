@@ -121,3 +121,16 @@ body {
   background-color: rgb(var(--color-outline-variant));
   border-radius: 9999px;
 }
+
+/* Phones: keep headings and long unbroken strings (URLs, file names) inside the viewport. */
+@media (max-width: 640px) {
+  .text-display-lg,
+  .text-display {
+    font-size: 24px;
+    line-height: 32px;
+  }
+  h1,
+  h2 {
+    overflow-wrap: anywhere;
+  }
+}

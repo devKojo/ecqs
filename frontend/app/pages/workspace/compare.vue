@@ -740,8 +740,39 @@ const dynamicTarget = ref<RunTarget>("both");
 const targetSides = (target: RunTarget): ("A" | "B")[] => (target === "both" ? ALL_SIDES : [target]);
 const MAX_SOURCE_CHARS = 200_000;
 const overLimit = (side: "A" | "B") => (side === "A" ? sourceA : sourceB).code.length > MAX_SOURCE_CHARS;
-// A side is runnable if it has code and fits the server's limit.
-const hasCode = (side: "A" | "B") => (side === "A" ? sourceA : sourceB).code.trim().length > 0 && !overLimit(side);
+
+// Languages the analysers can actually handle (the server's list), plus jsx/tsx which share their base extractors.
+// Until the list has loaded nothing is flagged, so a slow response never disables the buttons.
+const analysableLanguages = computed(() => {
+  const keys = new Set(supportedLanguages.value?.staticAnalysisLanguages.map((l) => l.key) ?? []);
+  if (keys.size) ["jsx", "tsx"].forEach((k) => keys.add(k));
+  return keys;
+});
+// A dependency manifest (package.json, requirements.txt, ...) is analysed whatever its language is.
+function isManifest(side: "A" | "B"): boolean {
+  const source = side === "A" ? sourceA : sourceB;
+  const name = baseName(source.filename).toLowerCase();
+  const known = supportedLanguages.value?.dependencyManifests ?? [];
+  if (known.some((m) => (m.filename.startsWith("*") ? name.endsWith(m.filename.slice(1).toLowerCase()) : name === m.filename.toLowerCase()))) return true;
+  return /^\s*\{[\s\S]*"(?:dev|peer|optional)?[dD]ependencies"\s*:/.test(source.code);
+}
+// Non-null when the side's language can't be analysed: shown under the editor and used to disable the actions.
+function unsupportedLanguage(side: "A" | "B"): string | null {
+  const source = side === "A" ? sourceA : sourceB;
+  const language = source.manualLanguage ?? source.language;
+  if (!language || !source.code.trim() || analysableLanguages.value.size === 0) return null;
+  if (analysableLanguages.value.has(language.toLowerCase()) || isManifest(side)) return null;
+  return language;
+}
+const unsupportedMessage = (side: "A" | "B") => {
+  const language = unsupportedLanguage(side);
+  if (!language) return "";
+  const supported = supportedLanguages.value?.staticAnalysisLanguages.map((l) => l.label.replace(/ \(.*\)$/, "")).join(", ") ?? "";
+  return `${language} isn't supported for analysis yet, so Source ${side} can't be analysed. Supported languages: ${supported}. You can pick a different language from the language badge if it was detected wrongly.`;
+};
+
+// A side is runnable if it has code, fits the server's limit and is in a language we can analyse.
+const hasCode = (side: "A" | "B") => (side === "A" ? sourceA : sourceB).code.trim().length > 0 && !overLimit(side) && !unsupportedLanguage(side);
 const canRun = (target: RunTarget) => targetSides(target).some(hasCode);
 const limitHint = (side: "A" | "B") => `Source ${side} is over the ${MAX_SOURCE_CHARS.toLocaleString()}-character limit - shorten it first`;
 
@@ -754,15 +785,25 @@ function runHint(target: RunTarget): string {
   if (canRun(target)) return "";
   const tooLong = targetSides(target).find(overLimit);
   if (tooLong) return limitHint(tooLong);
+  const unsupported = targetSides(target).find((s) => unsupportedLanguage(s));
+  if (unsupported) return unsupportedMessage(unsupported);
   return target === "both" ? "Add code to Source A or B first" : `Source ${target} is empty - add code first`;
 }
 const refactorHint = computed(() =>
-  hasCode(refactorSide.value) ? "" : overLimit(refactorSide.value) ? limitHint(refactorSide.value) : `Source ${refactorSide.value} is empty - add code first`
+  hasCode(refactorSide.value)
+    ? ""
+    : overLimit(refactorSide.value)
+      ? limitHint(refactorSide.value)
+      : unsupportedLanguage(refactorSide.value)
+        ? unsupportedMessage(refactorSide.value)
+        : `Source ${refactorSide.value} is empty - add code first`
 );
 const compareHint = computed(() => {
   if (bothLoaded.value) return "";
   const tooLong = ALL_SIDES.find(overLimit);
   if (tooLong) return limitHint(tooLong);
+  const unsupported = ALL_SIDES.find((s) => unsupportedLanguage(s));
+  if (unsupported) return unsupportedMessage(unsupported);
   if (!anyLoaded.value) return "Add code to both sources to compare";
   return `Source ${hasCode("A") ? "B" : "A"} is empty - add code to compare`;
 });
@@ -819,7 +860,7 @@ async function runCompare() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4 -m-margin p-margin pb-6 lg:pb-24 min-h-[calc(100dvh-64px)]">
+  <div class="flex flex-col gap-4 -m-4 p-4 sm:-m-margin sm:p-margin pb-6 lg:pb-24 min-h-[calc(100dvh-64px)]">
     <div class="flex flex-wrap items-start justify-between gap-4">
       <div>
         <h1 class="font-display-lg text-display-lg text-on-surface mb-1">Code Comparison Workspace</h1>
@@ -1023,6 +1064,10 @@ async function runCompare() {
           @language-detected="onLanguageDetected('A', $event)"
           @pasted="setMode('paste')"
         />
+        <p v-if="unsupportedMessage('A')" role="alert" class="flex items-start gap-2 rounded-lg border border-error bg-error-container/20 px-3 py-2 text-body-sm text-error">
+          <span class="material-symbols-outlined text-[18px] shrink-0">block</span>
+          <span>{{ unsupportedMessage('A') }}</span>
+        </p>
       </div>
 
       <!-- Drag to change how the row is split between the two editors. -->
@@ -1078,6 +1123,10 @@ async function runCompare() {
           @language-detected="onLanguageDetected('B', $event)"
           @pasted="setMode('paste')"
         />
+        <p v-if="unsupportedMessage('B')" role="alert" class="flex items-start gap-2 rounded-lg border border-error bg-error-container/20 px-3 py-2 text-body-sm text-error">
+          <span class="material-symbols-outlined text-[18px] shrink-0">block</span>
+          <span>{{ unsupportedMessage('B') }}</span>
+        </p>
       </div>
      </div>
 
@@ -1302,7 +1351,7 @@ async function runCompare() {
           <section v-if="compareResult" ref="compareSectionRef" class="bg-surface-container border border-outline-variant rounded-lg p-4">
             <div class="flex items-center justify-between gap-3 mb-2">
               <span class="bg-primary text-on-primary text-label-caps font-label-caps px-3 py-1 rounded-full uppercase tracking-wider">
-                Winner: {{ compareResult.winner === "tie" ? "Tie" : `Source ${compareResult.winner}` }}
+                Winner: {{ compareOutcome(compareResult).label }}
               </span>
               <button
                 data-pdf-hide

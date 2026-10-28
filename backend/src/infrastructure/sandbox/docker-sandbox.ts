@@ -83,9 +83,15 @@ interface RunOptions {
   mounts?: BindMount[];
   /** Defaults to SANDBOX_TIMEOUT_SECONDS. */
   timeoutSeconds?: number;
+  /**
+   * Run untrusted pasted code: the container's root filesystem is read-only and the only writable places are
+   * in-memory tmpfs mounts (the working directory and /tmp), so code can neither modify the image nor leave
+   * anything behind, and cannot reach host files because nothing is bind-mounted.
+   */
+  isolated?: boolean;
 }
 
-async function runInSandbox({ env, script, outputLimit, network = true, mounts = [], timeoutSeconds = TIMEOUT_SECONDS }: RunOptions): Promise<SandboxRunResult> {
+async function runInSandbox({ env, script, outputLimit, network = true, mounts = [], timeoutSeconds = TIMEOUT_SECONDS, isolated = false }: RunOptions): Promise<SandboxRunResult> {
   let container: Docker.Container;
   try {
     await ensureImage();
@@ -95,7 +101,7 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
     // GIT_TERMINAL_PROMPT=0 makes git fail fast instead of hanging on a
     // credential prompt for private/nonexistent repos (belt-and-braces
     // alongside Tty: false below, which already denies it a real terminal).
-    Env: [...Object.entries(env).map(([k, v]) => `${k}=${v}`), "GIT_TERMINAL_PROMPT=0"],
+    Env: [...Object.entries(env).map(([k, v]) => `${k}=${v}`), "GIT_TERMINAL_PROMPT=0", ...(isolated ? ["HOME=/tmp", "DOTNET_CLI_HOME=/tmp", "GOCACHE=/tmp/go-cache", "GOPATH=/tmp/go"] : [])],
     Tty: false,
     WorkingDir: "/workspace",
     HostConfig: {
@@ -103,6 +109,19 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
       NanoCpus: 1_000_000_000,
       PidsLimit: 128,
       NetworkMode: network ? "bridge" : "none",
+      // No Linux capabilities and no privilege escalation (setuid binaries) for anything running in the sandbox.
+      CapDrop: ["ALL"],
+      SecurityOpt: ["no-new-privileges"],
+      ...(isolated
+        ? {
+            ReadonlyRootfs: true,
+            // noexec is deliberately absent: compiled snippets (gcc/go/dotnet) execute from the working directory.
+            Tmpfs: {
+              "/workspace": "rw,nosuid,size=64m,uid=10001",
+              "/tmp": "rw,nosuid,size=128m,uid=10001",
+            },
+          }
+        : {}),
       AutoRemove: false,
       Binds: mounts.map((m) => `${m.hostPath}:${m.containerPath}${m.readOnly ? ":ro" : ""}`),
     },
@@ -149,6 +168,10 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
       durationMs: Date.now() - startedAt,
       timedOut,
     };
+  } catch (err) {
+    // The daemon went away between creating and starting the container.
+    if (isDockerUnreachable(err)) throw new SandboxUnavailableError();
+    throw err;
   } finally {
     await container.remove({ force: true }).catch(() => {});
   }
@@ -307,6 +330,7 @@ export async function runSnippet(code: string, language: string): Promise<Sandbo
     script: SNIPPET_SCRIPT,
     outputLimit: 10_000,
     network: false,
+    isolated: true,
     timeoutSeconds: SNIPPET_TIMEOUT_SECONDS,
   });
 }

@@ -6,6 +6,8 @@ interface AnalysisDetailDTO {
   id: string;
   submissionId: string;
   status: string;
+  // Why the analysis failed, in plain language (only set when status is FAILED).
+  failureReason?: string | null;
   createdAt: string;
   results: { id: string; kind: string; payload: unknown }[];
   metrics: { id: string; name: string; value: number }[];
@@ -58,9 +60,15 @@ onUnmounted(() => {
       </div>
 
       <div class="bg-surface-container border border-outline-variant rounded p-md">
-        <div v-if="analysis.status === 'FAILED'" class="flex items-center gap-3 text-error">
-          <span class="material-symbols-outlined">error</span>
-          <span class="text-body-md font-medium">Analysis failed</span>
+        <div v-if="analysis.status === 'FAILED'" class="flex items-start gap-3 text-error" role="alert">
+          <span class="material-symbols-outlined mt-0.5">error</span>
+          <div class="space-y-1">
+            <p class="text-body-md font-medium">Analysis failed</p>
+            <p class="text-body-sm text-on-surface-variant">{{ analysis.failureReason || "Something went wrong while analysing this repository. Please try again in a moment." }}</p>
+            <NuxtLink to="/submissions/new" class="inline-flex items-center gap-1 text-body-sm font-medium text-primary hover:underline">
+              <span class="material-symbols-outlined text-[16px]">refresh</span>Start a new analysis
+            </NuxtLink>
+          </div>
         </div>
         <div v-else class="flex items-center justify-between">
           <div v-for="(stage, i) in STAGES" :key="stage" class="flex-1 flex flex-col items-center relative">

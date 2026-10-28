@@ -234,7 +234,7 @@ sequenceDiagram
 
 ### 5.2 Signal extraction
 
-AST extractors share `infrastructure/parsing`: one Tree-sitter tree per file, with a `LanguageProfile` naming node types for JS/TS, Python, Java, Go, C, C++ and C#.
+AST extractors share `infrastructure/parsing`: one Tree-sitter tree per file, with a `LanguageProfile` naming node types for JS/TS, Python, Java, Go, C, C++, C# and PHP. A syntax error in any of them (tree-sitter `ERROR`/`MISSING` nodes; ESLint's parser for JS/TS) is reported as a `syntax-error` finding. A language outside this list is refused with a 400 rather than analysed as plain text.
 
 #### 5.2.1 Cyclomatic complexity: `complexity-signals.ts`
 

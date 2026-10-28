@@ -5,8 +5,12 @@ export interface SampledFile {
 
 const EXTENSION_LANGUAGE: Record<string, string> = {
   ts: "typescript",
+  mts: "typescript",
+  cts: "typescript",
   tsx: "tsx",
   js: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
   jsx: "jsx",
   py: "python",
   java: "java",
@@ -19,6 +23,7 @@ const EXTENSION_LANGUAGE: Record<string, string> = {
   hpp: "cpp",
   hxx: "cpp",
   cs: "csharp",
+  php: "php",
 };
 
 export function languageForPath(filePath: string): string | null {

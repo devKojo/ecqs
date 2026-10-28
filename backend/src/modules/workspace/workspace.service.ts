@@ -44,11 +44,28 @@ const EXTENSION_FOR_LANGUAGE: Record<string, string> = {
   c: "c",
   cpp: "cpp",
   csharp: "cs",
+  php: "php",
 };
 
 function toSampledFile(code: string, language: string): SampledFile {
   const ext = EXTENSION_FOR_LANGUAGE[language.toLowerCase()] ?? "txt";
   return { path: `snippet.${ext}`, content: code };
+}
+
+// Raised for a language the static-analysis pipeline has no extractors for: analysing it anyway would score
+// the code as plain text and return a meaningless result.
+export class UnsupportedLanguageError extends Error {
+  constructor(language: string) {
+    super(
+      `${language} isn't supported for analysis yet. Supported languages: ${STATIC_ANALYSIS_LANGUAGES.map((l) => l.key).join(", ")}.`
+    );
+  }
+}
+
+export function isStaticLanguageSupported(language: string): boolean {
+  const key = language.toLowerCase();
+  // jsx / tsx are listed under their base language but are valid identifiers for the same extractors.
+  return key === "jsx" || key === "tsx" || STATIC_ANALYSIS_LANGUAGES.some((l) => l.key === key);
 }
 
 export interface SupportedLanguagesInfo {
@@ -62,14 +79,15 @@ export interface SupportedLanguagesInfo {
 // listed under their base language rather than as separate entries, since
 // they get the exact same signal extractors).
 const STATIC_ANALYSIS_LANGUAGES: { key: string; label: string }[] = [
-  { key: "javascript", label: "JavaScript (.js, .jsx)" },
-  { key: "typescript", label: "TypeScript (.ts, .tsx)" },
+  { key: "javascript", label: "JavaScript (.js, .jsx, .mjs, .cjs)" },
+  { key: "typescript", label: "TypeScript (.ts, .tsx, .mts, .cts)" },
   { key: "python", label: "Python" },
   { key: "java", label: "Java" },
   { key: "go", label: "Go" },
   { key: "c", label: "C (.c, .h)" },
   { key: "cpp", label: "C++ (.cpp, .hpp)" },
   { key: "csharp", label: "C# (.cs)" },
+  { key: "php", label: "PHP (.php)" },
 ];
 
 const MANIFEST_LABELS: Record<ManifestEcosystem, string> = {
@@ -161,13 +179,22 @@ const BALANCED_DEFAULT_WEIGHTS: WeightMap = { ms: 0.25, ais: 0.2, ss: 0.2, ts: 0
 
 // Resolves the weights a workspace run is scored with: the chosen profile, or
 // the one marked default in Weight Profiles when none is chosen. An unknown
-// profile id is surfaced to the caller; any other lookup failure falls back to
-// the balanced defaults.
+// (e.g. since-deleted) profile id falls back to the default profile; any other
+// lookup failure falls back to the balanced defaults.
 export async function resolveWorkspaceWeights(userId: string, weightProfileId?: string): Promise<WeightMap> {
   try {
     return await resolveWeights(userId, weightProfileId);
   } catch (err) {
-    if (err instanceof WeightProfileNotFoundError && weightProfileId) throw err;
+    if (err instanceof WeightProfileNotFoundError && weightProfileId) {
+      // The profile was deleted (or never existed) after being selected: score with the default profile instead
+      // of failing the run.
+      try {
+        return await resolveWeights(userId);
+      } catch (fallbackErr) {
+        console.error("Failed to resolve the default weight profile, using balanced defaults", fallbackErr);
+        return BALANCED_DEFAULT_WEIGHTS;
+      }
+    }
     console.error("Failed to resolve weight profile, using balanced defaults", err);
     return BALANCED_DEFAULT_WEIGHTS;
   }
@@ -308,6 +335,10 @@ export async function analyzeStatic(
   filename?: string,
   weights: WeightMap = BALANCED_DEFAULT_WEIGHTS
 ): Promise<StaticAnalysisWithSignalsResult> {
+  // A dependency manifest (package.json, requirements.txt, ...) is analysed for vulnerable dependencies whatever its
+  // "language" (json, text, ...) is.
+  const manifest = detectManifest(code, filename);
+  if (!manifest && !isStaticLanguageSupported(language)) throw new UnsupportedLanguageError(language);
   const eslintResult = runStaticAnalysis(code, language);
   const files = [toSampledFile(code, language)];
 
@@ -317,7 +348,6 @@ export async function analyzeStatic(
   const reliability = computeReliabilitySignal(files);
   const architecture = computeArchitectureSignal(files);
 
-  const manifest = detectManifest(code, filename);
   const dependencyVulnerabilities = manifest ? await checkDependencies(manifest) : [];
   const severityCounts = { critical: 0, high: 0, medium: 0 };
   for (const dep of dependencyVulnerabilities) {
@@ -383,10 +413,13 @@ export async function analyzeDynamic(code: string, language: string): Promise<Dy
 }
 
 export async function generateSnippetRefactor(code: string, language: string, filename: string): Promise<SnippetRefactorResult> {
+  if (!isStaticLanguageSupported(language)) throw new UnsupportedLanguageError(language);
   return refactorSnippet(code, language, filename);
 }
 
 export interface WorkspaceComparisonResult extends SnippetComparison {
+  // ECQS score of Source A minus Source B (positive when A scores higher).
+  scoreDelta: number;
   // Reuses each side's own ECQS report (workspace.service.ts's own
   // analyzeStatic, the same scoring the Static Analysis panel uses) rather
   // than a second AI judgement of "quality" — the ECQS score already is an
@@ -407,14 +440,26 @@ export interface WorkspaceComparisonWithFullStatic extends WorkspaceComparisonRe
 }
 
 export async function compareSources(input: CompareSnippetsInput, weights: WeightMap = BALANCED_DEFAULT_WEIGHTS): Promise<WorkspaceComparisonWithFullStatic> {
+  // Reject an unsupported language before spending an AI call on it.
+  for (const source of [input.sourceA, input.sourceB]) {
+    if (!isStaticLanguageSupported(source.language)) throw new UnsupportedLanguageError(source.language);
+  }
   const [comparison, staticA, staticB] = await Promise.all([
     compareSnippets(input.sourceA, input.sourceB),
     analyzeStatic(input.sourceA.code, input.sourceA.language, input.sourceA.filename, weights),
     analyzeStatic(input.sourceB.code, input.sourceB.language, input.sourceB.filename, weights),
   ]);
 
+  // The headline winner is the side with the higher ECQS score, not the AI's own verdict: the score is the
+  // objective measure the rest of the page shows, so the two can never disagree. The AI's reasoning still
+  // supplies the summary and differences.
+  const scoreDelta = Math.round((staticA.ecqs.score - staticB.ecqs.score) * 10) / 10;
+  const winner: "A" | "B" | "tie" = scoreDelta > 0 ? "A" : scoreDelta < 0 ? "B" : "tie";
+
   return {
     ...comparison,
+    winner,
+    scoreDelta,
     refactorQuality: { A: staticA.ecqs, B: staticB.ecqs },
     fullStaticResult: { A: staticA, B: staticB },
   };

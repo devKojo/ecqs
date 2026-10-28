@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
-import { UnsafeUrlError, FetchFailedError } from "@infra/net/safe-fetch";
+import { UnsafeUrlError, FetchFailedError, SourceTooLargeError } from "@infra/net/safe-fetch";
 import { SandboxUnavailableError } from "@infra/sandbox/docker-sandbox";
+import { AiUnavailableError } from "@infra/ai/code-review-chain";
 import { saveWorkspaceRun } from "@modules/workspace-history/workspace-history.service";
 import type { WorkspaceRunKind, WorkspaceRunSource } from "@modules/workspace-history/workspace-history.types";
 import {
@@ -19,6 +20,7 @@ import {
   generateSnippetRefactor,
   getSupportedLanguages,
   resolveWorkspaceWeights,
+  UnsupportedLanguageError,
 } from "./workspace.service";
 
 // Auto-save is best-effort: a persistence failure (e.g. the DB being
@@ -41,10 +43,23 @@ async function saveRunSafely(
   }
 }
 
-// An unknown weightProfileId is a client error, not a server failure.
-function handleWeightProfileError(err: unknown, res: Response, next: NextFunction) {
+// Failures a user can understand and act on get their own status and a friendly sentence; everything else is
+// left to the app-wide handler (which never leaks internals).
+function handleWorkspaceError(err: unknown, res: Response, next: NextFunction) {
+  if (err instanceof UnsupportedLanguageError) {
+    res.status(400).json({ error: err.message, code: "UnsupportedLanguage" });
+    return;
+  }
   if (err instanceof WeightProfileNotFoundError) {
     res.status(404).json({ error: err.message });
+    return;
+  }
+  if (err instanceof AiUnavailableError) {
+    res.status(502).json({ error: err.message, code: "AiUnavailable" });
+    return;
+  }
+  if (err instanceof SandboxUnavailableError) {
+    res.status(503).json({ error: err.message, code: "SandboxUnavailable" });
     return;
   }
   next(err);
@@ -60,7 +75,7 @@ export async function fetchSourceHandler(req: Request, res: Response, next: Next
     const result = await fetchSource(input.url);
     res.json(result);
   } catch (err) {
-    if (err instanceof UnsafeUrlError) {
+    if (err instanceof UnsafeUrlError || err instanceof SourceTooLargeError) {
       res.status(400).json({ error: err.message });
       return;
     }
@@ -81,7 +96,7 @@ export async function staticAnalysisHandler(req: Request, res: Response, next: N
     const runId = await saveRunSafely("static", req.user!.sub, source, null, result);
     res.json({ ...result, runId });
   } catch (err) {
-    handleWeightProfileError(err, res, next);
+    handleWorkspaceError(err, res, next);
   }
 }
 
@@ -93,11 +108,7 @@ export async function dynamicAnalysisHandler(req: Request, res: Response, next: 
     const runId = await saveRunSafely("dynamic", req.user!.sub, source, null, result);
     res.json({ ...result, runId });
   } catch (err) {
-    if (err instanceof SandboxUnavailableError) {
-      res.status(503).json({ error: err.message });
-      return;
-    }
-    next(err);
+    handleWorkspaceError(err, res, next);
   }
 }
 
@@ -109,7 +120,7 @@ export async function refactorSnippetHandler(req: Request, res: Response, next: 
     const runId = await saveRunSafely("refactor", req.user!.sub, source, null, result);
     res.status(201).json({ ...result, runId });
   } catch (err) {
-    next(err);
+    handleWorkspaceError(err, res, next);
   }
 }
 
@@ -128,6 +139,6 @@ export async function compareSnippetsHandler(req: Request, res: Response, next: 
 
     res.json({ ...withStaticLinks, runId: compareRunId });
   } catch (err) {
-    handleWeightProfileError(err, res, next);
+    handleWorkspaceError(err, res, next);
   }
 }

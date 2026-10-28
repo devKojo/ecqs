@@ -16,7 +16,11 @@ const error = ref("");
 
 const rules = computed(() => passwordRules(password.value));
 const strengthScore = computed(() => rules.value.filter((r) => r.met).length);
-const fullNameError = computed(() => (fullName.value ? validateFullName(fullName.value) : null));
+const submitted = ref(false);
+// Field errors appear inline under the field once it has been typed in or the form has been submitted - an empty
+// name or a malformed email is explained where it happens, not in a generic banner.
+const fullNameError = computed(() => (submitted.value || fullName.value ? validateFullName(fullName.value) : null));
+const emailError = computed(() => (submitted.value || email.value ? validateEmail(email.value) : null));
 
 const strengthLabels = ["Weak", "Fair", "Good", "Strong"];
 const strengthBarColors = ["bg-error", "bg-tertiary", "bg-primary", "bg-primary"];
@@ -26,14 +30,10 @@ async function onSubmit() {
   error.value = "";
 
   if (loading.value) return; // no double submit
-  const nameError = validateFullName(fullName.value);
-  if (nameError) {
-    error.value = nameError;
-    return;
-  }
-  const emailError = validateEmail(email.value);
-  if (emailError) {
-    error.value = emailError;
+  submitted.value = true;
+  if (validateFullName(fullName.value) || validateEmail(email.value)) {
+    await nextTick();
+    document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
     return;
   }
   const unmet = rules.value.find((r) => !r.met);
@@ -116,9 +116,12 @@ async function onSubmit() {
                   placeholder="name@company.com"
                   type="email"
                   autocomplete="email"
-                  class="w-full pl-10 pr-4 py-2.5 bg-surface border border-outline-variant rounded-lg font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                  :aria-invalid="Boolean(emailError)"
+                  class="w-full pl-10 pr-4 py-2.5 bg-surface border rounded-lg font-body-md text-body-md focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                  :class="emailError ? 'border-error' : 'border-outline-variant'"
                 >
               </div>
+              <p v-if="emailError" class="font-body-sm text-body-sm text-error">{{ emailError }}</p>
             </div>
 
             <div class="flex flex-col gap-1.5">

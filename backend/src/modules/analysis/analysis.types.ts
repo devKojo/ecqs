@@ -20,6 +20,8 @@ export interface AnalysisDetailDTO {
   id: string;
   submissionId: string;
   status: string;
+  // Set when status is FAILED: a user-friendly explanation of why.
+  failureReason: string | null;
   createdAt: Date;
   results: AnalysisResultDTO[];
   metrics: AnalysisMetricDTO[];

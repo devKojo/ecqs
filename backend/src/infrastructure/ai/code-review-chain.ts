@@ -27,6 +27,25 @@ function truncateForAi(code: string): string {
   return code.length > MAX_AI_SNIPPET_CHARS ? `${code.slice(0, MAX_AI_SNIPPET_CHARS)}\n...[truncated]` : code;
 }
 
+// The AI provider could not produce a usable answer (not configured, rate limited, timed out, or returned
+// something that doesn't match the expected shape). Carries a user-safe message; the cause is only logged.
+export class AiUnavailableError extends Error {
+  constructor() {
+    super("The AI service couldn't complete this request right now. Nothing was changed - please try again in a moment.");
+  }
+}
+
+// Runs one AI call so any failure surfaces as a single friendly error and never as a partial result: callers only
+// ever see a fully-validated answer or an AiUnavailableError.
+async function guardAi<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (err) {
+    console.error("AI request failed", err);
+    throw new AiUnavailableError();
+  }
+}
+
 let client: ChatGroq | null = null;
 
 function getClient(): ChatGroq {
@@ -117,19 +136,23 @@ export type SnippetRefactorResult = { suggestions: SnippetRefactorSuggestion[] }
 const SNIPPET_REFACTOR_SYSTEM_PROMPT = `You are a senior software engineer reviewing a single pasted code snippet as part of the Enterprise Code Quality Signal (ECQS) platform. Identify EVERY distinct issue in the snippet in one pass (bugs, security problems, and significant readability/maintainability problems) - up to ${MAX_SNIPPET_SUGGESTIONS} of them, most severe first - and propose one focused fix for each. For every issue quote the exact offending part as "before" (verbatim, so it can be located in the original) and give a corrected "after". Keep each change minimal and independent of the others. Do not invent issues: if the snippet is clean, return an empty list.`;
 
 export async function refactorSnippet(code: string, language: string, filename: string): Promise<SnippetRefactorResult> {
-  const model = getClient().withStructuredOutput(snippetRefactorSchema);
+  return guardAi(async () => {
+    const model = getClient().withStructuredOutput(snippetRefactorSchema);
 
-  const result = await model.invoke([
-    { role: "system", content: SNIPPET_REFACTOR_SYSTEM_PROMPT },
-    {
-      role: "user",
-      content: `File: ${filename}
+    const result = snippetRefactorSchema.parse(
+      await model.invoke([
+        { role: "system", content: SNIPPET_REFACTOR_SYSTEM_PROMPT },
+        {
+          role: "user",
+          content: `File: ${filename}
 Language: ${language}
 
 ${truncateForAi(code)}`,
-    },
-  ]);
-  return { suggestions: result.suggestions.slice(0, MAX_SNIPPET_SUGGESTIONS) };
+        },
+      ])
+    );
+    return { suggestions: result.suggestions.slice(0, MAX_SNIPPET_SUGGESTIONS) };
+  });
 }
 
 const comparisonSchema = z.object({
@@ -153,15 +176,19 @@ interface ComparisonSource {
 }
 
 export async function compareSnippets(sourceA: ComparisonSource, sourceB: ComparisonSource): Promise<SnippetComparison> {
-  const model = getClient().withStructuredOutput(comparisonSchema);
+  return guardAi(async () => {
+    const model = getClient().withStructuredOutput(comparisonSchema);
 
-  return model.invoke([
-    { role: "system", content: COMPARISON_SYSTEM_PROMPT },
-    {
-      role: "user",
-      content: `Source A (${sourceA.filename}, ${sourceA.language}):\n${truncateForAi(sourceA.code)}\n\nSource B (${sourceB.filename}, ${sourceB.language}):\n${truncateForAi(sourceB.code)}`,
-    },
-  ]);
+    return comparisonSchema.parse(
+      await model.invoke([
+        { role: "system", content: COMPARISON_SYSTEM_PROMPT },
+        {
+          role: "user",
+          content: `Source A (${sourceA.filename}, ${sourceA.language}):\n${truncateForAi(sourceA.code)}\n\nSource B (${sourceB.filename}, ${sourceB.language}):\n${truncateForAi(sourceB.code)}`,
+        },
+      ])
+    );
+  });
 }
 
 const architectureAntiPatternSchema = z.object({

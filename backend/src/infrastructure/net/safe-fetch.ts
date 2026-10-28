@@ -2,10 +2,16 @@ import dns from "node:dns/promises";
 import net from "node:net";
 
 const FETCH_TIMEOUT_MS = 10_000;
-const MAX_CONTENT_LENGTH = 300_000;
+// Same cap the analysis endpoints enforce (MAX_CODE_LENGTH in workspace.types.ts), so what loads is always analysable.
+const MAX_CONTENT_LENGTH = 200_000;
 
 export class UnsafeUrlError extends Error {}
 export class FetchFailedError extends Error {}
+export class SourceTooLargeError extends Error {
+  constructor() {
+    super("That file is too long. Source code is limited to 200,000 characters per source.");
+  }
+}
 
 function isPrivateIPv4(ip: string): boolean {
   const parts = ip.split(".").map(Number);
@@ -159,18 +165,19 @@ export async function fetchRawSource(rawUrl: string): Promise<FetchedSource> {
     }
 
     const contentLength = response.headers.get("content-length");
-    if (contentLength && Number(contentLength) > MAX_CONTENT_LENGTH) {
-      throw new FetchFailedError("File is too large");
+    if (contentLength && Number(contentLength) > MAX_CONTENT_LENGTH * 4) {
+      throw new SourceTooLargeError();
     }
 
     const text = await response.text();
-    const content = text.length > MAX_CONTENT_LENGTH ? text.slice(0, MAX_CONTENT_LENGTH) : text;
+    if (text.length > MAX_CONTENT_LENGTH) throw new SourceTooLargeError();
+    const content = text;
 
     const filename = decodeURIComponent(url.pathname.split("/").filter(Boolean).pop() || "source.txt");
 
     return { filename, content };
   } catch (err) {
-    if (err instanceof UnsafeUrlError || err instanceof FetchFailedError) throw err;
+    if (err instanceof UnsafeUrlError || err instanceof FetchFailedError || err instanceof SourceTooLargeError) throw err;
     throw new FetchFailedError(err instanceof Error ? err.message : "Fetch failed");
   } finally {
     clearTimeout(timeout);
