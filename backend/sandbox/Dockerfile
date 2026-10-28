@@ -14,7 +14,7 @@ FROM node:20-slim
 # build and cold `docker pull`.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates python3 python3-pip \
-        default-jdk maven build-essential wget \
+        default-jdk maven build-essential wget php-cli\
     && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir --break-system-packages pytest

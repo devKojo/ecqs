@@ -4,7 +4,8 @@ import Docker from "dockerode";
 
 const docker = new Docker();
 
-const SANDBOX_IMAGE = "ecqs-dynamic-sandbox:latest";
+// Bump the tag whenever sandbox/Dockerfile changes: an image already built under the old tag is never rebuilt.
+const SANDBOX_IMAGE = "ecqs-dynamic-sandbox:2";
 const SANDBOX_BUILD_CONTEXT = path.resolve(__dirname, "../../../sandbox");
 const TIMEOUT_SECONDS = Number(process.env.SANDBOX_TIMEOUT_SECONDS) || 120;
 const MEMORY_MB = Number(process.env.SANDBOX_MEMORY_MB) || 512;
@@ -278,6 +279,7 @@ const SNIPPET_RUNTIMES: Record<string, { ext: string; run: (file: string) => str
   // project is scaffolded around the pasted source (see csproj const below)
   // rather than shelling out to `dotnet new`, which would need to hit
   // NuGet/template caches on every run.
+  php: { ext: "php", run: (f) => `php "${f}"` },
   csharp: { ext: "cs", run: (f) => `mkdir -p csproj && mv "${f}" csproj/Program.cs && printf '%s' "$CSPROJ" > csproj/snippet.csproj && cd csproj && dotnet run --configuration Release` },
 };
 
