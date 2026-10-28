@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@infra/database/prisma";
 import { collectSourceSample } from "@infra/sandbox/docker-sandbox";
 import { suggestRefactor, suggestRefactorsForConcerns } from "@infra/ai/code-review-chain";
+import { FAILURE_RESULT_KIND, friendlyFailureReason } from "./analysis-failure";
 import type { AnalysisDetailDTO, AnalysisSummaryDTO, RefactorResultDTO } from "./analysis.types";
 
 const MAX_CONCERNS_PER_REQUEST = 10;
@@ -25,6 +26,12 @@ export class SourceUnavailableError extends Error {
   }
 }
 
+function failureReasonFrom(results: { kind: string; payload: unknown }[]): string {
+  const failure = results.find((r) => r.kind === FAILURE_RESULT_KIND);
+  const reason = (failure?.payload as { reason?: unknown } | undefined)?.reason;
+  return typeof reason === "string" && reason ? reason : friendlyFailureReason(null);
+}
+
 export async function getAnalysisDetail(id: string): Promise<AnalysisDetailDTO | null> {
   const analysis = await prisma.analysis.findUnique({ where: { id } });
   if (!analysis) return null;
@@ -38,8 +45,9 @@ export async function getAnalysisDetail(id: string): Promise<AnalysisDetailDTO |
     id: analysis.id,
     submissionId: analysis.submissionId,
     status: analysis.status,
+    failureReason: analysis.status === "FAILED" ? failureReasonFrom(results) : null,
     createdAt: analysis.createdAt,
-    results: results.map((r) => ({ id: r.id, kind: r.kind, payload: r.payload })),
+    results: results.filter((r) => r.kind !== FAILURE_RESULT_KIND).map((r) => ({ id: r.id, kind: r.kind, payload: r.payload })),
     metrics: metrics.map((m) => ({ id: m.id, name: m.name, value: m.value })),
   };
 }

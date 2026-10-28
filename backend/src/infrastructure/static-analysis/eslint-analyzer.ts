@@ -1,4 +1,6 @@
 import { Linter } from "eslint";
+import { isParseableLanguage } from "@infra/parsing/parser";
+import { findSyntaxErrors } from "./syntax-check";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const tsParser = require("@typescript-eslint/parser");
 
@@ -36,6 +38,8 @@ const CORE_RULES: Linter.RulesRecord = {
 const linter = new Linter();
 linter.defineParser("ts-parser", tsParser);
 
+// Languages ESLint can lint (rule findings). Every language the platform parses (tree-sitter) is "supported" by
+// the static-analysis pipeline as a whole - see STATIC_ANALYSIS_LANGUAGES in workspace.service.ts.
 const SUPPORTED_LANGUAGES = new Set(["javascript", "typescript", "jsx", "tsx"]);
 
 export function isStaticAnalysisLanguageSupported(language: string): boolean {
@@ -45,7 +49,9 @@ export function isStaticAnalysisLanguageSupported(language: string): boolean {
 export function runStaticAnalysis(code: string, language: string): StaticAnalysisResult {
   const lang = language.toLowerCase();
   if (!SUPPORTED_LANGUAGES.has(lang)) {
-    return { supported: false, findings: [] };
+    // No ESLint for this language, but a syntax error is still a finding (tree-sitter grammar).
+    const syntaxFindings = findSyntaxErrors(code, lang);
+    return { supported: isParseableLanguage(lang), findings: syntaxFindings };
   }
 
   const isTs = lang === "typescript" || lang === "tsx";

@@ -18,17 +18,20 @@ export async function handleUnauthorized(): Promise<void> {
 export function useApi() {
   const config = useRuntimeConfig();
   const auth = useAuthStore();
+  const { track } = useRequestActivity();
 
   async function request<T>(path: string, options: Parameters<typeof $fetch>[1] = {}): Promise<T> {
     try {
-      return await $fetch<T>(path, {
-        baseURL: config.public.apiBase,
-        ...options,
-        headers: {
-          ...(options?.headers as Record<string, string> | undefined),
-          ...(auth.token ? { Authorization: `Bearer ${auth.token}` } : {}),
-        },
-      });
+      return await track(() =>
+        $fetch<T>(path, {
+          baseURL: config.public.apiBase,
+          ...options,
+          headers: {
+            ...(options?.headers as Record<string, string> | undefined),
+            ...(auth.token ? { Authorization: `Bearer ${auth.token}` } : {}),
+          },
+        })
+      );
     } catch (err: unknown) {
       const status = apiErrorStatus(err);
       const apiError: ApiError = new Error(friendlyApiMessage(err));

@@ -282,7 +282,7 @@ watch(
 
 <template>
   <div>
-  <div class="mb-lg flex justify-between items-end">
+  <div class="mb-lg flex flex-wrap justify-between items-end gap-3">
     <div>
       <h1 class="font-display-lg text-display-lg text-on-surface mb-2">Enterprise Dashboard</h1>
       <p class="text-body-sm text-on-surface-variant">Real-time code quality metrics and analysis history.</p>

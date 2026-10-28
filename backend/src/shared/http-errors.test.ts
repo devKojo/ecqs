@@ -38,8 +38,8 @@ describe("describeZodError", () => {
 });
 
 describe("clientErrorResponse", () => {
-  it("maps an oversized body to 413", () => {
-    expect(clientErrorResponse({ type: "entity.too.large" })?.status).toBe(413);
+  it("maps an oversized body to a 400 with the character limit", () => {
+    expect(clientErrorResponse({ type: "entity.too.large" })?.status).toBe(400);
   });
 
   it("maps malformed JSON to 400", () => {

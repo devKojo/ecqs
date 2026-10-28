@@ -15,6 +15,7 @@ useHead({
 <template>
   <div>
     <NuxtRouteAnnouncer />
+    <GlobalLoading />
     <NuxtLayout>
       <NuxtPage />
     </NuxtLayout>

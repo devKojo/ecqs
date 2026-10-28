@@ -35,6 +35,10 @@ export function createApp() {
   app.use("/api/workspace-history", workspaceHistoryRouter);
   app.use("/api/weight-profiles", weightProfilesRouter);
 
+  app.use((_req: Request, res: Response) => {
+    res.status(404).json({ error: "We couldn't find what you were looking for.", code: "NotFound" });
+  });
+
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ZodError) {
       res.status(400).json({ error: describeZodError(err), code: "ValidationError", details: err.flatten() });

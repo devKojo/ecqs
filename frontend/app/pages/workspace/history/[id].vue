@@ -85,6 +85,7 @@ interface DynamicRunResult {
 }
 interface CompareRunResult {
   winner: "A" | "B" | "tie";
+  scoreDelta?: number;
   summary: string;
   differences: string[];
   refactorQuality: { A: EcqsReport; B: EcqsReport };
@@ -291,7 +292,7 @@ async function deleteRun() {
 
       <div v-else-if="compareResult" class="bg-surface-container border border-outline-variant rounded-lg p-6">
         <span class="bg-primary text-on-primary text-label-caps font-label-caps px-3 py-1 rounded-full uppercase tracking-wider">
-          Winner: {{ compareResult.winner === "tie" ? "Tie" : `Source ${compareResult.winner}` }}
+          Winner: {{ compareOutcome(compareResult).label }}
         </span>
         <p class="text-body-md text-on-surface mt-3 mb-3">{{ compareResult.summary }}</p>
         <ul class="space-y-1 mb-4">

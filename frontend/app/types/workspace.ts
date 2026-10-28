@@ -132,6 +132,8 @@ export interface EcqsReport {
 }
 export interface CompareResult {
   winner: "A" | "B" | "tie";
+  // Source A's ECQS score minus Source B's.
+  scoreDelta?: number;
   summary: string;
   differences: string[];
   refactorQuality: { A: EcqsReport; B: EcqsReport };

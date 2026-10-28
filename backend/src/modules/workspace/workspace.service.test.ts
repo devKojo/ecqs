@@ -11,7 +11,8 @@ vi.mock("@infra/security/osv-client", async (importOriginal) => {
 });
 
 import { checkDependencies } from "@infra/security/osv-client";
-import { analyzeStatic, getSupportedLanguages } from "./workspace.service";
+import { compareSnippets } from "@infra/ai/code-review-chain";
+import { analyzeStatic, compareSources, getSupportedLanguages, UnsupportedLanguageError } from "./workspace.service";
 
 const COMPONENT_KEYS = ["maintainability", "architecturalIntegrity", "security", "testing", "documentation", "performance"];
 
@@ -142,7 +143,8 @@ describe("analyzeStatic ecqs report", () => {
   });
 
   it("does not treat arbitrary JSON without a dependencies/devDependencies field as a manifest", async () => {
-    await analyzeStatic(JSON.stringify({ foo: "bar" }), "json", "source_a.txt");
+    // Arbitrary JSON isn't an analysable language either, so it is refused before any dependency check runs.
+    await expect(analyzeStatic(JSON.stringify({ foo: "bar" }), "json", "source_a.txt")).rejects.toBeInstanceOf(UnsupportedLanguageError);
     expect(checkDependencies).not.toHaveBeenCalled();
   });
 
@@ -175,7 +177,7 @@ describe("getSupportedLanguages", () => {
   it("lists every static-analysis language and its dependency manifest", () => {
     const info = getSupportedLanguages();
     const languageKeys = info.staticAnalysisLanguages.map((l) => l.key);
-    expect(languageKeys).toEqual(["javascript", "typescript", "python", "java", "go", "c", "cpp", "csharp"]);
+    expect(languageKeys).toEqual(["javascript", "typescript", "python", "java", "go", "c", "cpp", "csharp", "php"]);
 
     const ecosystems = info.dependencyManifests.map((m) => m.ecosystem);
     expect(ecosystems.sort()).toEqual(["Go", "Maven", "NuGet", "PyPI", "npm"].sort());
@@ -187,5 +189,75 @@ describe("getSupportedLanguages", () => {
 
     expect(info.dynamicExecutionLanguages).toContain("javascript");
     expect(info.dynamicExecutionLanguages).toContain("python");
+  });
+});
+
+describe("analyzeStatic language handling", () => {
+  it("reports a syntax error in a non-JavaScript language", async () => {
+    const result = await analyzeStatic("def broken(:\n    return 1\n", "python");
+    const syntax = result.findings.filter((f) => f.ruleId === "syntax-error");
+    expect(syntax.length).toBeGreaterThan(0);
+    expect(syntax[0]!.severity).toBe("error");
+    expect(syntax[0]!.line).toBe(1);
+  });
+
+  it("reports a syntax error in JavaScript", async () => {
+    const result = await analyzeStatic("function ( {", "javascript");
+    expect(result.findings.some((f) => f.severity === "error")).toBe(true);
+  });
+
+  it("reports no syntax error for valid code", async () => {
+    const result = await analyzeStatic("def ok():\n    return 1\n", "python");
+    expect(result.findings.filter((f) => f.ruleId === "syntax-error")).toHaveLength(0);
+  });
+
+  it("analyses PHP and flags a PHP syntax error", async () => {
+    const ok = await analyzeStatic("<?php\nfunction add($a, $b) { return $a + $b; }\n", "php");
+    expect(ok.supported).toBe(true);
+    expect(ok.findings.filter((f) => f.ruleId === "syntax-error")).toHaveLength(0);
+
+    const broken = await analyzeStatic("<?php\nfunction add($a, $b { return $a + $b; }\n", "php");
+    expect(broken.findings.some((f) => f.ruleId === "syntax-error")).toBe(true);
+  });
+
+  it.each(["ruby", "rust", "plaintext"])("refuses to analyse unsupported language %s", async (language) => {
+    await expect(analyzeStatic("puts 'hi'", language)).rejects.toBeInstanceOf(UnsupportedLanguageError);
+  });
+});
+
+describe("compareSources winner", () => {
+  const CLEAN = "/** Adds. */\nfunction add(a, b) {\n  return a + b;\n}\n";
+  const MESSY = "var x = 1\nvar x = 2\nif (x == 2) { eval('x') }\nfunction f(){ debugger }\n";
+
+  it("names the higher-scoring side the winner even when the AI preferred the other", async () => {
+    vi.mocked(compareSnippets).mockResolvedValue({ winner: "B", summary: "s", differences: [] });
+    const result = await compareSources({
+      sourceA: { code: CLEAN, language: "javascript", filename: "a.js" },
+      sourceB: { code: MESSY, language: "javascript", filename: "b.js" },
+    });
+    expect(result.refactorQuality.A.score).toBeGreaterThan(result.refactorQuality.B.score);
+    expect(result.winner).toBe("A");
+    expect(result.scoreDelta).toBeGreaterThan(0);
+  });
+
+  it("reports a tie with a zero delta when both sides score the same", async () => {
+    vi.mocked(compareSnippets).mockResolvedValue({ winner: "A", summary: "s", differences: [] });
+    const result = await compareSources({
+      sourceA: { code: CLEAN, language: "javascript", filename: "a.js" },
+      sourceB: { code: CLEAN, language: "javascript", filename: "b.js" },
+    });
+    expect(result.winner).toBe("tie");
+    expect(result.scoreDelta).toBe(0);
+  });
+
+  it("refuses an unsupported language before calling the AI", async () => {
+    vi.mocked(compareSnippets).mockClear();
+    await expect(
+      compareSources({
+        sourceA: { code: "puts 1", language: "ruby", filename: "a.rb" },
+        sourceB: { code: CLEAN, language: "javascript", filename: "b.js" },
+      })
+    ).rejects.toBeInstanceOf(UnsupportedLanguageError);
+    expect(compareSnippets).not.toHaveBeenCalled();
   });
 });

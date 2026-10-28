@@ -99,7 +99,7 @@ export async function storeUpload(userId: string, file: IncomingFile): Promise<S
   if (file.buffer.length > maxBytes) {
     throw new UploadRejectedError(
       `${kind === "zip" ? "ZIP archives" : "Source files"} can be at most ${formatLimit(maxBytes)}. Please choose a smaller file.`,
-      413
+      kind === "zip" ? 413 : 400
     );
   }
 

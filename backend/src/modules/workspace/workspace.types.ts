@@ -5,7 +5,10 @@ export const fetchSourceSchema = z.object({
 });
 
 const MAX_CODE_LENGTH = 200_000;
-const codeSchema = z.string().min(1).max(MAX_CODE_LENGTH);
+const codeSchema = z
+  .string()
+  .min(1, "Source code can't be empty")
+  .max(MAX_CODE_LENGTH, `Source code is too long. It is limited to ${MAX_CODE_LENGTH.toLocaleString("en-US")} characters per source.`);
 
 const weightProfileIdSchema = z.string().uuid().optional();
 

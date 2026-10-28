@@ -26,7 +26,7 @@ function logout() {
 <template>
   <div class="bg-background font-body-sm text-on-background min-h-screen selection:bg-primary-container selection:text-on-primary-container">
     <AppToaster />
-    <header class="fixed top-0 left-0 w-full z-50 flex justify-between items-center px-margin h-16 bg-surface-container border-b border-outline-variant">
+    <header class="fixed top-0 left-0 w-full z-50 flex justify-between items-center px-4 sm:px-margin h-16 bg-surface-container border-b border-outline-variant">
       <div class="flex items-center gap-3 lg:gap-8">
         <button
           type="button"
@@ -108,7 +108,7 @@ function logout() {
       </nav>
     </aside>
 
-    <main class="lg:ml-64 mt-16 p-margin h-[calc(100dvh-64px)] overflow-y-auto custom-scrollbar bg-background">
+    <main class="lg:ml-64 mt-16 p-4 sm:p-margin h-[calc(100dvh-64px)] overflow-y-auto overflow-x-hidden custom-scrollbar bg-background">
       <slot />
     </main>
   </div>

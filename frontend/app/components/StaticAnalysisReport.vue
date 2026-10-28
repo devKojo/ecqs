@@ -597,7 +597,7 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
       @click="emit('toggle-section', 'eslint')"
     >
       <span class="flex flex-wrap items-center gap-2">
-        ESLint Findings
+        Lint &amp; Syntax Findings
         <template v-if="result.supported">
           <ListCount :count="result.findings.length" label="findings" singular="finding" />
           <span v-if="result.findings.length" class="text-[11px] normal-case tracking-normal">{{ eslintErrorCount }} error{{ eslintErrorCount === 1 ? "" : "s" }} · {{ result.findings.length - eslintErrorCount }} warning{{ result.findings.length - eslintErrorCount === 1 ? "" : "s" }}</span>
@@ -607,14 +607,14 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
     </button>
     <template v-if="sectionOpen.eslint">
       <div v-if="!result.supported" class="p-4 text-body-sm text-on-surface-variant">
-        ESLint findings are not available for this language (tree-sitter signals above still apply).
+        Lint and syntax findings are not available for this language.
       </div>
       <div v-else-if="result.findings.length === 0" class="flex flex-col items-center justify-center py-8 px-4 text-center">
         <div class="w-12 h-12 rounded-full bg-secondary-container flex items-center justify-center mb-2">
           <span class="material-symbols-outlined text-[24px] text-primary">check_circle</span>
         </div>
-        <h4 class="font-headline-md text-[15px] font-bold text-on-surface">No ESLint Issues Found</h4>
-        <p class="font-body-sm text-body-sm text-secondary mt-1">This snippet adheres cleanly to the core ESLint ruleset checked.</p>
+        <h4 class="font-headline-md text-[15px] font-bold text-on-surface">No Lint or Syntax Issues Found</h4>
+        <p class="font-body-sm text-body-sm text-secondary mt-1">This snippet parses cleanly and passes the core lint rules checked.</p>
       </div>
       <div v-else class="overflow-x-auto">
         <table class="w-full text-left font-body-sm text-body-sm">

@@ -108,6 +108,13 @@ const JAVA_MARKER = new RegExp(
     `|\\bcatch\\s*\\(\\s*(${JAVA_STDLIB_EXCEPTIONS})\\b`,
   "m"
 );
+// Idioms that mark Java without a println/main/import to go on: annotations, `String[]`, `boolean`, `final`
+// fields and Java-only generics/collections. (`public class X {` alone is shared with C#, so it is only used
+// once C# has been ruled out - see WEAK_JAVA_MARKER.)
+const WEAK_JAVA_MARKER =
+  /@Override\b|\bString\s*\[\s*\]|\b(?:private|protected|public)\s+(?:static\s+)?final\s+\w|\bboolean\b|\bnew\s+(?:ArrayList|HashMap|HashSet|LinkedList)\s*<|\b(?:List|Map|Set)\s*<[^>\n]+>\s+\w+\s*=|\bpublic\s+(?:abstract\s+)?(?:class|interface|enum)\s+\w+(?:\s+extends\s+\w+)?(?:\s+implements\s+[\w, ]+)?\s*\{/m;
+// C: preprocessor includes, printf/scanf, `int main(`, malloc/free - none of which Java or C# use.
+const C_MARKER = /^\s*#\s*include\s*[<"]|\b(?:printf|scanf|fprintf|sprintf)\s*\(|\bint\s+main\s*\(|\b(?:malloc|calloc|realloc|free)\s*\(|\btypedef\s+(?:struct|enum|union)\b/m;
 const CSHARP_MARKER = /\bConsole\s*\.\s*(Write|WriteLine)\s*\(|^\s*using\s+System(\.\w+)*\s*;/m;
 
 // hljs.highlightAuto also has no strong signal to break the C/C++ tie on
@@ -139,6 +146,8 @@ function sniffConfusableLanguage(code: string): string | null {
   if (JAVA_MARKER.test(code)) return "java";
   if (CSHARP_MARKER.test(code)) return "csharp";
   if (CPP_MARKER.test(code)) return "cpp";
+  if (C_MARKER.test(code)) return "c";
+  if (WEAK_JAVA_MARKER.test(code)) return "java";
   if (PYTHON_MARKER.test(code)) return "python";
   if (JS_MARKER.test(code)) return TS_MARKER.test(code) ? "typescript" : "javascript";
   // A type annotation / interface alone (no other JS idiom) is still TypeScript, not CSS.
@@ -162,9 +171,22 @@ const AUTO_DETECT_LANGUAGES = HLJS_LANGUAGES.filter((l) => l !== "php" && l !== 
 // snippets - e.g. a .ts file with only type annotations and no interfaces/generics/enums
 // scores higher as plain JavaScript, which then fails to parse server-side. When the
 // filename carries a recognized extension, trust it over content sniffing.
+//
+// The extension wins in all but a few cases where the content flatly contradicts it - Java code in a .c/.h file,
+// or C code in a .java file, which happens when a file is renamed or pasted under the wrong name. Only
+// unambiguous markers count (a `#include`, a `System.out.println`), never a hunch.
+function extensionContradicted(ext: string, code: string): string | null {
+  const mapped = EXTENSION_LANGUAGE_MAP[ext];
+  if ((mapped === "c" || mapped === "cpp") && JAVA_MARKER.test(code) && !/^\s*#\s*include/m.test(code)) return "java";
+  if (mapped === "java" && /^\s*#\s*include\s*[<"]/m.test(code) && !JAVA_MARKER.test(code)) return CPP_MARKER.test(code) ? "cpp" : "c";
+  // A .h header is C unless it uses C++-only constructs.
+  if (ext === "h" && (CPP_MARKER.test(code) || /class\s+\w+\s*[:{]|namespace\s+\w+/.test(code))) return "cpp";
+  return null;
+}
+
 export function detectLanguage(filename: string, code: string): string | null {
   const ext = filename.split(".").pop()?.toLowerCase();
-  if (ext && EXTENSION_LANGUAGE_MAP[ext]) return EXTENSION_LANGUAGE_MAP[ext];
+  if (ext && EXTENSION_LANGUAGE_MAP[ext]) return extensionContradicted(ext, code) ?? EXTENSION_LANGUAGE_MAP[ext];
   if (!code.trim()) return null;
   const sniffed = sniffConfusableLanguage(code);
   if (sniffed) return sniffed;

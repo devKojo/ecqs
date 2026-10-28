@@ -4,7 +4,7 @@ import { redisConnection } from "@infra/redis/connection";
 import { prisma } from "@infra/database/prisma";
 import { dynamicAnalysisQueue } from "@queues/dynamic.queue";
 import type { AnalysisJobData } from "@queues/analysis-job.types";
-import { acquireRepository, RepositoryAcquisitionError } from "@infra/sandbox/repo-acquisition";
+import { acquireRepository } from "@infra/sandbox/repo-acquisition";
 import { registerWorkspaceCleanupOnExhaustion } from "@infra/sandbox/workspace-cleanup";
 import { detectRepoProfile } from "@infra/sandbox/monorepo-detector";
 import { repoDir } from "@infra/sandbox/workspace-paths";
@@ -22,6 +22,8 @@ import { scanOwaspPatterns, type OwaspFinding } from "@infra/security/owasp-patt
 import { apiHazardPenalty, scanApiHazards } from "@infra/security/api-hazards";
 import type { DependencyVulnerabilityResult } from "@infra/security/osv-client";
 import { checkRepoWideDependencyVulnerabilities, analyzeRepoWideDependencyGraph } from "@infra/sampling/repo-wide-scan";
+import { markAnalysisFailed, NoAnalysableSourceError } from "@modules/analysis/analysis-failure";
+import { releaseWorkspace } from "@infra/sandbox/workspace-cleanup";
 import { ANALYSIS_VERSION, SAMPLING_VERSION } from "@shared/pipeline-versions";
 
 interface FindingWithFile extends StaticFinding {
@@ -134,7 +136,7 @@ export const staticWorker = new Worker<AnalysisJobData>(
       coverage = sampled.coverage as unknown as Prisma.InputJsonValue;
 
       if (files.length === 0) {
-        payload = { error: "Repository has no sampleable source files", repositoryCommit, coverage } as unknown as Prisma.InputJsonValue;
+        throw new NoAnalysableSourceError();
       } else {
         // Dependency CVE checks and the dependency graph both run repo-wide
         // (spec §15.1/§15.2) - independent of which 40 files got sampled.
@@ -163,8 +165,11 @@ export const staticWorker = new Worker<AnalysisJobData>(
         });
       }
     } catch (err) {
-      const detail = err instanceof RepositoryAcquisitionError ? err.message : err instanceof Error ? err.message : String(err);
-      payload = { error: "Could not collect a static analysis sample", detail };
+      // Nothing later in the pipeline can work without the repository: end the analysis with a reason the user can read.
+      console.error(`Static analysis failed for ${analysisId}`, err);
+      await markAnalysisFailed(analysisId, err);
+      await releaseWorkspace(analysisId);
+      return { jobId: job.id, status: "failed" };
     }
 
     await prisma.analysisResult.create({
