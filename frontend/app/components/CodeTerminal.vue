@@ -35,12 +35,13 @@ const highlightedHtml = computed(() => highlightCode(props.code, props.language 
         <span class="material-symbols-outlined text-[14px]" :class="copied ? 'text-primary' : ''">{{ copied ? "check" : "content_copy" }}</span>
       </button>
     </div>
-    <!-- eslint-disable-next-line vue/no-v-html -- hljs.highlight() HTML-escapes the source text before wrapping it in span tags, so pasted code can't inject markup here -->
+    <!-- eslint-disable vue/no-v-html -- highlightCode() always returns HTML-escaped markup (see detect-language.ts), so pasted code can't inject markup here -->
     <pre
       v-if="highlightedHtml"
       class="code-hljs p-3 font-code-sm text-code-sm text-neutral-200 overflow-auto whitespace-pre"
       :class="maxHeightClass ?? 'max-h-72'"
     ><code class="hljs !bg-transparent !p-0" v-html="highlightedHtml" /></pre>
+    <!-- eslint-enable vue/no-v-html -->
     <pre v-else class="p-3 font-code-sm text-code-sm text-neutral-200 overflow-auto whitespace-pre" :class="maxHeightClass ?? 'max-h-72'">{{ code }}</pre>
   </div>
 </template>
