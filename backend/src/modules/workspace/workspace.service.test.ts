@@ -7,10 +7,10 @@ vi.mock("@infra/ai/code-review-chain", () => ({
 
 vi.mock("@infra/security/osv-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@infra/security/osv-client")>();
-  return { ...actual, checkDependencies: vi.fn().mockResolvedValue([]) };
+  return { ...actual, checkDependenciesWithStatus: vi.fn().mockResolvedValue({ status: "ok", results: [] }) };
 });
 
-import { checkDependencies } from "@infra/security/osv-client";
+import { checkDependenciesWithStatus } from "@infra/security/osv-client";
 import { compareSnippets } from "@infra/ai/code-review-chain";
 import { analyzeStatic, compareSources, getSupportedLanguages, UnsupportedLanguageError } from "./workspace.service";
 
@@ -18,8 +18,8 @@ const COMPONENT_KEYS = ["maintainability", "architecturalIntegrity", "security",
 
 describe("analyzeStatic ecqs report", () => {
   beforeEach(() => {
-    vi.mocked(checkDependencies).mockClear();
-    vi.mocked(checkDependencies).mockResolvedValue([]);
+    vi.mocked(checkDependenciesWithStatus).mockClear();
+    vi.mocked(checkDependenciesWithStatus).mockResolvedValue({ status: "ok", results: [] });
   });
 
   it("gives a clean, well-documented snippet a high score", async () => {
@@ -111,18 +111,19 @@ describe("analyzeStatic ecqs report", () => {
   it("does not run a dependency CVE check for a non-package.json snippet", async () => {
     const result = await analyzeStatic("function f() { return 1; }", "javascript", "snippet.js");
     expect(result.security.dependencyVulnerabilities).toEqual([]);
-    expect(checkDependencies).not.toHaveBeenCalled();
+    expect(checkDependenciesWithStatus).not.toHaveBeenCalled();
   });
 
   it("runs a dependency CVE check when the filename is package.json", async () => {
-    vi.mocked(checkDependencies).mockResolvedValueOnce([
-      { package: "lodash", version: "4.17.15", ecosystem: "npm", vulnerabilities: [{ id: "GHSA-xxx", summary: "Prototype pollution", severity: "HIGH" }] },
-    ]);
+    vi.mocked(checkDependenciesWithStatus).mockResolvedValueOnce({
+      status: "ok",
+      results: [{ package: "lodash", version: "4.17.15", ecosystem: "npm", vulnerabilities: [{ id: "GHSA-xxx", summary: "Prototype pollution", severity: "HIGH" }] }],
+    });
     const pkgJson = JSON.stringify({ dependencies: { lodash: "4.17.15" } });
 
     const result = await analyzeStatic(pkgJson, "json", "package.json");
 
-    expect(checkDependencies).toHaveBeenCalledWith({ ecosystem: "npm", entries: [{ name: "lodash", version: "4.17.15" }] });
+    expect(checkDependenciesWithStatus).toHaveBeenCalledWith({ ecosystem: "npm", entries: [{ name: "lodash", version: "4.17.15" }] });
     expect(result.security.dependencyVulnerabilities[0]!.package).toBe("lodash");
     expect(result.ecqs.breakdown.dependencyVulnHighCount!.value).toBe(1);
     expect(result.ecqs.breakdown.security!.value).toBeLessThan(100);
@@ -131,7 +132,7 @@ describe("analyzeStatic ecqs report", () => {
   it("detects a package.json nested under a directory path too", async () => {
     const pkgJson = JSON.stringify({ dependencies: {} });
     await analyzeStatic(pkgJson, "json", "project/package.json");
-    expect(checkDependencies).toHaveBeenCalledWith({ ecosystem: "npm", entries: [] });
+    expect(checkDependenciesWithStatus).toHaveBeenCalledWith({ ecosystem: "npm", entries: [] });
   });
 
   it("runs a dependency CVE check when the content looks like a manifest, even under the default filename", async () => {
@@ -139,19 +140,19 @@ describe("analyzeStatic ecqs report", () => {
 
     await analyzeStatic(pkgJson, "json", "source_a.txt");
 
-    expect(checkDependencies).toHaveBeenCalledWith({ ecosystem: "npm", entries: [{ name: "lodash", version: "4.17.15" }] });
+    expect(checkDependenciesWithStatus).toHaveBeenCalledWith({ ecosystem: "npm", entries: [{ name: "lodash", version: "4.17.15" }] });
   });
 
   it("does not treat arbitrary JSON without a dependencies/devDependencies field as a manifest", async () => {
     // Arbitrary JSON isn't an analysable language either, so it is refused before any dependency check runs.
     await expect(analyzeStatic(JSON.stringify({ foo: "bar" }), "json", "source_a.txt")).rejects.toBeInstanceOf(UnsupportedLanguageError);
-    expect(checkDependencies).not.toHaveBeenCalled();
+    expect(checkDependenciesWithStatus).not.toHaveBeenCalled();
   });
 
   it("detects a requirements.txt (PyPI) manifest by content under any filename", async () => {
     const requirements = "flask==2.0.1\ndjango==3.2.0\n# a comment\n";
     await analyzeStatic(requirements, "python", "source_a.txt");
-    expect(checkDependencies).toHaveBeenCalledWith({
+    expect(checkDependenciesWithStatus).toHaveBeenCalledWith({
       ecosystem: "PyPI",
       entries: [
         { name: "flask", version: "2.0.1" },
@@ -163,13 +164,13 @@ describe("analyzeStatic ecqs report", () => {
   it("detects a go.mod (Go) manifest by content under any filename", async () => {
     const goMod = "module example.com/app\n\ngo 1.21\n\nrequire golang.org/x/text v0.3.0\n";
     await analyzeStatic(goMod, "go", "source_a.txt");
-    expect(checkDependencies).toHaveBeenCalledWith({ ecosystem: "Go", entries: [{ name: "golang.org/x/text", version: "v0.3.0" }] });
+    expect(checkDependenciesWithStatus).toHaveBeenCalledWith({ ecosystem: "Go", entries: [{ name: "golang.org/x/text", version: "v0.3.0" }] });
   });
 
   it("detects a pom.xml (Maven) manifest by content under any filename", async () => {
     const pom = `<project><dependencies><dependency><groupId>org.apache.commons</groupId><artifactId>commons-lang3</artifactId><version>3.9</version></dependency></dependencies></project>`;
     await analyzeStatic(pom, "java", "source_a.txt");
-    expect(checkDependencies).toHaveBeenCalledWith({ ecosystem: "Maven", entries: [{ name: "org.apache.commons:commons-lang3", version: "3.9" }] });
+    expect(checkDependenciesWithStatus).toHaveBeenCalledWith({ ecosystem: "Maven", entries: [{ name: "org.apache.commons:commons-lang3", version: "3.9" }] });
   });
 });
 

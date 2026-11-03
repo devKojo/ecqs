@@ -1,4 +1,5 @@
 import { categoryOf, normaliseMetric, type EcqsComponent } from "./signal-category-map";
+import type { ComponentStatus } from "./score-honesty";
 
 export interface RawMetric {
   name: string;
@@ -73,6 +74,29 @@ export function computeComponentScores(metrics: RawMetric[]): ComponentScores {
     testing: average("testing"),
     documentation: average("documentation"),
     performance: average("performance"),
+  };
+}
+
+const AIS_METRIC_NAMES = ["circularDependencyCount", "godClassCandidates", "aiAntiPatternCount"];
+
+// Which components actually had a signal behind them for these metrics, versus falling back to a constant
+// (70 for an averaged component with no signals, 100 for AIS with no architecture counts). Mirrors
+// computeComponentScores exactly so the two cannot drift; it does not change any score.
+export function computeComponentStatus(metrics: RawMetric[]): Record<keyof ComponentScores, ComponentStatus> {
+  const measured = new Set<EcqsComponent>();
+  for (const metric of metrics) {
+    const category = categoryOf(metric.name);
+    if (category && category !== "architecturalIntegrity" && normaliseMetric(metric.name, metric.value) !== null) measured.add(category);
+  }
+  const hasAis = metrics.some((m) => AIS_METRIC_NAMES.includes(m.name));
+  const status = (c: EcqsComponent): ComponentStatus => (measured.has(c) ? "MEASURED" : "DEFAULTED");
+  return {
+    maintainability: status("maintainability"),
+    architecturalIntegrity: hasAis ? "MEASURED" : "DEFAULTED",
+    security: status("security"),
+    testing: status("testing"),
+    documentation: status("documentation"),
+    performance: status("performance"),
   };
 }
 

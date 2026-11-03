@@ -5,7 +5,7 @@ import { compareSnippets, refactorSnippet, type SnippetComparison, type SnippetR
 import { scanOwaspPatterns, type OwaspFinding } from "@infra/security/owasp-patterns";
 import { apiHazardPenalty, scanApiHazards, type ApiHazardFinding } from "@infra/security/api-hazards";
 import {
-  checkDependencies,
+  checkDependenciesWithStatus,
   detectManifest,
   MANIFEST_FILENAMES,
   type DependencyVulnerabilityResult,
@@ -19,7 +19,9 @@ import { computeReliabilitySignal } from "@infra/signals/reliability-signals";
 import { computeArchitectureSignal } from "@infra/signals/architecture-signals";
 import type { SampledFile } from "@infra/signals/sample-parser";
 import type { StaticFinding } from "@infra/static-analysis/eslint-analyzer";
-import { computeComponentScores, computeEcqs, type RawMetric } from "@modules/scoring/scoring.service";
+import { computeComponentScores, computeComponentStatus, computeEcqs, type RawMetric } from "@modules/scoring/scoring.service";
+import { computeScoreHonesty, type ScoreHonesty } from "@modules/scoring/score-honesty";
+import { WORKSPACE_METRIC_VERSION, WORKSPACE_POLICY_ID } from "@shared/pipeline-versions";
 import { normaliseMetric } from "@modules/scoring/signal-category-map";
 import { resolveWeights, WeightProfileNotFoundError } from "@modules/weight-profiles/weight-profiles.service";
 import type { WeightMap } from "@modules/weight-profiles/weight-profiles.types";
@@ -134,11 +136,35 @@ export interface EcqsMethodology {
   metricDescriptions: Record<string, string>;
 }
 
+// Status of the dependency-CVE check (traceability spec 9.4 / 10.1): MEASURED only when a manifest was analysed and
+// OSV.dev answered. NOT_APPLICABLE (no manifest) and FAILED (OSV unreachable) never count as "no vulnerabilities".
+export interface DependencyCheckStatus {
+  status: "MEASURED" | "NOT_APPLICABLE" | "FAILED";
+  reason?: string;
+}
+
+// How the weights used for a run were chosen (traceability spec 11.3). FALLBACK_BALANCED means the requested or default
+// profile could not be used and the built-in Balanced weights stood in; the run still scores, but is flagged.
+export interface WeightResolution {
+  source: "PROFILE_ID" | "USER_DEFAULT" | "FALLBACK_BALANCED";
+  reason?: string;
+}
+
+// Additive provenance and honesty facts stored with every static result (traceability spec 10.4, Phase A).
+export interface EcqsAudit extends ScoreHonesty {
+  metricVersion: string;
+  policyId: string;
+  dependencyChecks: DependencyCheckStatus;
+  // Filled in by the controller, which is the only place the weight resolution is known.
+  weightResolution?: WeightResolution;
+}
+
 export interface EcqsReport {
   score: number;
   interpretation: string;
   methodology: EcqsMethodology;
   breakdown: Record<string, EcqsBreakdownEntry>;
+  audit?: EcqsAudit;
 }
 
 // The score-interpretation benchmark thresholds, returned on every report so
@@ -181,23 +207,37 @@ const BALANCED_DEFAULT_WEIGHTS: WeightMap = { ms: 0.25, ais: 0.2, ss: 0.2, ts: 0
 // the one marked default in Weight Profiles when none is chosen. An unknown
 // (e.g. since-deleted) profile id falls back to the default profile; any other
 // lookup failure falls back to the balanced defaults.
-export async function resolveWorkspaceWeights(userId: string, weightProfileId?: string): Promise<WeightMap> {
+export async function resolveWorkspaceWeightsDetailed(
+  userId: string,
+  weightProfileId?: string
+): Promise<{ weights: WeightMap; resolution: WeightResolution }> {
+  const requested: WeightResolution["source"] = weightProfileId ? "PROFILE_ID" : "USER_DEFAULT";
   try {
-    return await resolveWeights(userId, weightProfileId);
+    return { weights: await resolveWeights(userId, weightProfileId), resolution: { source: requested } };
   } catch (err) {
     if (err instanceof WeightProfileNotFoundError && weightProfileId) {
       // The profile was deleted (or never existed) after being selected: score with the default profile instead
       // of failing the run.
       try {
-        return await resolveWeights(userId);
+        return {
+          weights: await resolveWeights(userId),
+          resolution: { source: "USER_DEFAULT", reason: "The selected weight profile was not found; the default profile was used" },
+        };
       } catch (fallbackErr) {
         console.error("Failed to resolve the default weight profile, using balanced defaults", fallbackErr);
-        return BALANCED_DEFAULT_WEIGHTS;
+        return {
+          weights: BALANCED_DEFAULT_WEIGHTS,
+          resolution: { source: "FALLBACK_BALANCED", reason: "The selected and default weight profiles could not be loaded" },
+        };
       }
     }
     console.error("Failed to resolve weight profile, using balanced defaults", err);
-    return BALANCED_DEFAULT_WEIGHTS;
+    return { weights: BALANCED_DEFAULT_WEIGHTS, resolution: { source: "FALLBACK_BALANCED", reason: "The weight profile could not be loaded" } };
   }
+}
+
+export async function resolveWorkspaceWeights(userId: string, weightProfileId?: string): Promise<WeightMap> {
+  return (await resolveWorkspaceWeightsDetailed(userId, weightProfileId)).weights;
 }
 
 const COMPONENT_WEIGHT_KEY: Record<string, keyof WeightMap> = {
@@ -260,6 +300,7 @@ function buildEcqsReport(
   security: StaticAnalysisWithSignalsResult["security"],
   architecture: { godClassCandidates: number; circularDependencyCount: number },
   severityCounts: { critical: number; high: number; medium: number },
+  dependencyChecks: DependencyCheckStatus,
   totalLoc: number,
   profileWeights: WeightMap
 ): EcqsReport {
@@ -273,13 +314,25 @@ function buildEcqsReport(
     { name: "secretsFound", value: security.secrets.length },
     { name: "owaspFindingsCount", value: security.owaspFindings.length },
     { name: "apiHazardPenalty", value: apiHazardPenalty(security.apiHazards) },
-    { name: "dependencyVulnCriticalCount", value: severityCounts.critical },
-    { name: "dependencyVulnHighCount", value: severityCounts.high },
-    { name: "dependencyVulnMediumCount", value: severityCounts.medium },
+    // The dependency-CVE signals are scored only when the check really ran (manifest analysed and OSV answered).
+    // Otherwise they are left out, so a missing check is not scored as a clean 100 (workspace metric version 1.2.0).
+    ...(dependencyChecks.status === "MEASURED"
+      ? [
+          { name: "dependencyVulnCriticalCount", value: severityCounts.critical },
+          { name: "dependencyVulnHighCount", value: severityCounts.high },
+          { name: "dependencyVulnMediumCount", value: severityCounts.medium },
+        ]
+      : []),
   ];
 
   const componentScores = computeComponentScores(metrics);
   const score = computeEcqs(componentScores, profileWeights);
+  const audit: EcqsAudit = {
+    ...computeScoreHonesty(computeComponentStatus(metrics), componentScores, profileWeights),
+    metricVersion: WORKSPACE_METRIC_VERSION,
+    policyId: WORKSPACE_POLICY_ID,
+    dependencyChecks,
+  };
 
   const breakdown: Record<string, EcqsBreakdownEntry> = {};
   for (const [component, value] of Object.entries(componentScores)) {
@@ -316,6 +369,7 @@ function buildEcqsReport(
       metricDescriptions: ECQS_METRIC_DESCRIPTIONS,
     },
     breakdown,
+    audit,
   };
 }
 
@@ -348,7 +402,13 @@ export async function analyzeStatic(
   const reliability = computeReliabilitySignal(files);
   const architecture = computeArchitectureSignal(files);
 
-  const dependencyVulnerabilities = manifest ? await checkDependencies(manifest) : [];
+  const dependencyOutcome = manifest ? await checkDependenciesWithStatus(manifest) : null;
+  const dependencyVulnerabilities = dependencyOutcome?.results ?? [];
+  const dependencyChecks: DependencyCheckStatus = !dependencyOutcome
+    ? { status: "NOT_APPLICABLE", reason: "No dependency manifest in this input" }
+    : dependencyOutcome.status === "failed"
+      ? { status: "FAILED", reason: dependencyOutcome.reason }
+      : { status: "MEASURED" };
   const severityCounts = { critical: 0, high: 0, medium: 0 };
   for (const dep of dependencyVulnerabilities) {
     for (const vuln of dep.vulnerabilities) severityCounts[severityBucket(vuln.severity)] += 1;
@@ -381,6 +441,7 @@ export async function analyzeStatic(
       security,
       { godClassCandidates: architecture.godClassCandidates, circularDependencyCount: architecture.circularDependencyCount },
       severityCounts,
+      dependencyChecks,
       totalLoc,
       weights
     ),

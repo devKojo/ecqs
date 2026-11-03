@@ -10,6 +10,8 @@ export interface WorkspaceRunSource {
 }
 
 export interface SaveWorkspaceRunInput {
+  /** Optional caller-generated id (the controller creates it before analysis so it can be returned and logged). */
+  id?: string;
   kind: WorkspaceRunKind;
   userId: string;
   sourceA: WorkspaceRunSource;

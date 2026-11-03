@@ -30,6 +30,10 @@ beforeAll(() => {
 describe("workspace routes", () => {
   beforeEach(() => {
     vi.mocked(workspaceHistoryService.saveWorkspaceRun).mockResolvedValue({ id: "run-id" });
+    vi.mocked(workspaceService.resolveWorkspaceWeightsDetailed).mockResolvedValue({
+      weights: { ms: 0.25, ais: 0.2, ss: 0.2, ts: 0.15, ds: 0.1, ps: 0.1 },
+      resolution: { source: "USER_DEFAULT" },
+    });
   });
 
   it("rejects requests with no bearer token", async () => {
@@ -112,7 +116,49 @@ describe("workspace routes", () => {
       .set("Authorization", auth)
       .send({ code: "let x=1;", language: "javascript" });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ...result, runId: "run-id" });
+    expect(res.body).toEqual({
+      ...result,
+      runId: "run-id",
+      audit: expect.objectContaining({ status: "DURABLE", traceId: expect.any(String), rootHash: null }),
+    });
+    // The id handed to the insert is the one returned as the traceId (generated before the save).
+    const saved = vi.mocked(workspaceHistoryService.saveWorkspaceRun).mock.calls[0]![0];
+    expect(res.body.audit.traceId).toBe(saved.id);
+  });
+
+  it("POST /static-analysis marks the result NON_DURABLE when the save fails, and still returns the score", async () => {
+    vi.mocked(workspaceHistoryService.saveWorkspaceRun).mockRejectedValue(new Error("db down"));
+    vi.mocked(workspaceService.analyzeStatic).mockResolvedValue({
+      ecqs: { score: 77, audit: { policyId: "LEGACY_CONSTANTS_V1", metricVersion: "1.2.0", scoreStatus: "INCOMPLETE", measuredScore: 80, measuredWeightShare: 0.65, scoreInterval: { low: 52, high: 87 }, dependencyChecks: { status: "NOT_APPLICABLE" } } },
+    } as never);
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await request(buildApp())
+      .post("/api/workspace/static-analysis")
+      .set("Authorization", auth)
+      .send({ code: "let x=1;", language: "javascript" });
+    errSpy.mockRestore();
+
+    expect(res.status).toBe(200);
+    expect(res.body.runId).toBeNull();
+    expect(res.body.ecqs.score).toBe(77);
+    expect(res.body.audit).toMatchObject({ status: "NON_DURABLE", policyId: "LEGACY_CONSTANTS_V1", metricVersion: "1.2.0", scoreStatus: "INCOMPLETE", measuredWeightShare: 0.65 });
+  });
+
+  it("POST /static-analysis records how the weights were resolved, including a fallback", async () => {
+    vi.mocked(workspaceService.resolveWorkspaceWeightsDetailed).mockResolvedValue({
+      weights: { ms: 0.25, ais: 0.2, ss: 0.2, ts: 0.15, ds: 0.1, ps: 0.1 },
+      resolution: { source: "FALLBACK_BALANCED", reason: "The weight profile could not be loaded" },
+    });
+    vi.mocked(workspaceService.analyzeStatic).mockResolvedValue({ ecqs: { score: 50, audit: { policyId: "LEGACY_CONSTANTS_V1" } } } as never);
+
+    const res = await request(buildApp())
+      .post("/api/workspace/static-analysis")
+      .set("Authorization", auth)
+      .send({ code: "let x=1;", language: "javascript" });
+
+    expect(res.body.audit.weightResolution).toEqual({ source: "FALLBACK_BALANCED", reason: "The weight profile could not be loaded" });
+    expect(res.body.ecqs.audit.weightResolution.source).toBe("FALLBACK_BALANCED");
   });
 
   it("POST /dynamic-analysis returns execution results", async () => {
@@ -170,6 +216,7 @@ describe("workspace routes", () => {
       refactorQuality: { A: { score: 90 }, B: { score: 60 } },
       staticRunId: { A: "run-id", B: "run-id" },
       runId: "run-id",
+      audit: expect.objectContaining({ status: "DURABLE", traceId: expect.any(String) }),
     });
   });
 
