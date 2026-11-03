@@ -7,7 +7,9 @@ export type CanonicalLanguage = "javascript" | "typescript" | "tsx" | "jsx" | "p
 const GRAMMAR_LOADERS: Record<CanonicalLanguage, () => unknown> = {
   javascript: () => require("tree-sitter-javascript"),
   jsx: () => require("tree-sitter-javascript"), // JSX is a syntactic subset the JS grammar already parses
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
   typescript: () => require("tree-sitter-typescript").typescript,
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
   tsx: () => require("tree-sitter-typescript").tsx,
   python: () => require("tree-sitter-python"),
   java: () => require("tree-sitter-java"),
@@ -15,6 +17,7 @@ const GRAMMAR_LOADERS: Record<CanonicalLanguage, () => unknown> = {
   c: () => require("tree-sitter-c"),
   cpp: () => require("tree-sitter-cpp"),
   csharp: () => require("tree-sitter-c-sharp"),
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
   php: () => require("tree-sitter-php").php, // the full grammar: handles <?php blocks interleaved with HTML
 };
 
