@@ -19,3 +19,14 @@ export const ANALYSIS_VERSION = "1.0.0";
 export const SAMPLING_VERSION = "1.0.0";
 export const METRIC_VERSION = "1.1.0";
 export const WEIGHT_VERSION = "1.0.0";
+
+// Version of the Workspace (snippet) scoring policy. Separate from METRIC_VERSION because Repo Analysis scoring is
+// unchanged by it.
+// 1.1.0: baseline (METRIC_VERSION 1.1.0 behaviour): the three dependency-CVE signals were always scored, as zero
+//   counts (100) when the input had no manifest or the OSV lookup failed.
+// 1.2.0: those signals are scored only when a manifest was analysed and OSV answered; otherwise they are excluded
+//   from the Security mean and reported as NOT_APPLICABLE / FAILED. Security (and so ECQS) is lower for snippets
+//   with findings and no manifest, so 1.1.0 and 1.2.0 Workspace scores are not directly comparable.
+export const WORKSPACE_METRIC_VERSION = "1.2.0";
+// Missing-data policy for components with no measurement in the Workspace (AIS, TS): see the traceability spec 10.2.
+export const WORKSPACE_POLICY_ID = "LEGACY_CONSTANTS_V1";

@@ -85,14 +85,21 @@ model Report {
 // static/dynamic/compare/refactor run can be revisited later from
 // /workspace/history instead of being lost the moment the tab closes.
 model WorkspaceRun {
-  id        String   @id @default(uuid())
-  kind      String // static | dynamic | compare | refactor
-  userId    String? // nullable: rows saved before per-user isolation existed have no owner and are invisible to everyone
-  sourceA   Json?
-  sourceB   Json?
-  result    Json
-  createdAt DateTime  @default(now())
-  deletedAt DateTime? // soft delete: set => hidden from history, restorable until purged
+  id            String    @id @default(uuid())
+  kind          String // static | dynamic | compare | refactor
+  userId        String? // nullable: rows saved before per-user isolation existed have no owner and are invisible to everyone
+  sourceA       Json?
+  sourceB       Json?
+  result        Json
+  // Denormalised from result.ecqs (static runs only) so dashboard analytics do not have to parse the result JSON.
+  // Null on rows saved before this column existed until the migration backfill fills it.
+  score         Float?
+  // Workspace scoring-policy version the score was produced under (shared/pipeline-versions.ts WORKSPACE_METRIC_VERSION).
+  metricVersion String?
+  createdAt     DateTime  @default(now())
+  deletedAt     DateTime? // soft delete: set => hidden from history, restorable until purged
+
+  @@index([userId, deletedAt, createdAt])
 }
 
 // Weight Profile store (CodeLens spec §10.3 named ECQS weight profiles).

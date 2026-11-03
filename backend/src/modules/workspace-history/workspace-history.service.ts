@@ -34,9 +34,15 @@ function toDTO(row: {
 // Best-effort: a save failure never blocks the caller from seeing its
 // result, so callers should await this but swallow/log rejections.
 export async function saveWorkspaceRun(input: SaveWorkspaceRunInput): Promise<{ id: string }> {
+  const ecqs = (input.result as { ecqs?: { score?: unknown; audit?: { metricVersion?: unknown } } } | null)?.ecqs;
   const row = await prisma.workspaceRun.create({
     data: {
+      // The controller may generate the id up front so logs and the response can carry it before the insert.
+      ...(input.id ? { id: input.id } : {}),
       kind: input.kind,
+      // Denormalised from result.ecqs so analytics need not parse the (large) result JSON.
+      score: input.kind === "static" && typeof ecqs?.score === "number" && Number.isFinite(ecqs.score) ? ecqs.score : null,
+      metricVersion: typeof ecqs?.audit?.metricVersion === "string" ? ecqs.audit.metricVersion : null,
       userId: input.userId,
       sourceA: input.sourceA as unknown as Prisma.InputJsonValue,
       sourceB: (input.sourceB ?? null) as unknown as Prisma.InputJsonValue,
@@ -188,8 +194,10 @@ export function summarizeWorkspaceRuns(rows: RunScoreRow[], now: Date = new Date
 export async function getWorkspaceAnalytics(userId: string): Promise<WorkspaceAnalyticsDTO> {
   const rows = await prisma.$queryRaw<RunScoreRow[]>`
     SELECT "id", "kind", "createdAt",
-      CASE WHEN "kind" = 'static' AND jsonb_typeof("result"->'ecqs'->'score') = 'number'
-        THEN ("result"->'ecqs'->>'score')::double precision END AS "score"
+      CASE WHEN "kind" <> 'static' THEN NULL
+        ELSE COALESCE("score",
+          CASE WHEN jsonb_typeof("result"->'ecqs'->'score') = 'number' THEN ("result"->'ecqs'->>'score')::double precision END)
+      END AS "score"
     FROM "WorkspaceRun"
     WHERE "userId" = ${userId} AND "deletedAt" IS NULL
     ORDER BY "createdAt" DESC

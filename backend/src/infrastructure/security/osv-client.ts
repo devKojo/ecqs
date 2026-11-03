@@ -283,13 +283,28 @@ function dedupeAliasedVulns(vulnIds: string[], details: Map<string, VulnDetail>)
   });
 }
 
+// Outcome of a dependency-CVE lookup. `failed` means OSV could not be queried (HTTP error, timeout, network
+// failure), which is NOT the same as "queried and found nothing" - callers that score the result must not treat
+// a failed lookup as a clean one.
+export interface DependencyCheckOutcome {
+  status: "ok" | "failed";
+  results: DependencyVulnerabilityResult[];
+  reason?: string;
+}
+
 // Batches every declared dependency to OSV.dev's free public API (no key
 // required). Network failure or a malformed manifest degrades to an empty
-// result rather than failing the analysis — dependency CVE data is a
+// result rather than failing the analysis - dependency CVE data is a
 // nice-to-have security signal, not a hard requirement for scoring to proceed.
+// Repo Analysis keeps this empty-on-failure behaviour; the Workspace uses
+// checkDependenciesWithStatus so it can tell a failed lookup from a clean one.
 export async function checkDependencies(manifest: ManifestMatch): Promise<DependencyVulnerabilityResult[]> {
+  return (await checkDependenciesWithStatus(manifest)).results;
+}
+
+export async function checkDependenciesWithStatus(manifest: ManifestMatch): Promise<DependencyCheckOutcome> {
   const entries = manifest.entries.slice(0, MAX_MANIFEST_ENTRIES);
-  if (entries.length === 0) return [];
+  if (entries.length === 0) return { status: "ok", results: [] };
 
   const queries = entries.map(({ name, version }) => ({
     package: { name, ecosystem: manifest.ecosystem },
@@ -306,7 +321,7 @@ export async function checkDependencies(manifest: ManifestMatch): Promise<Depend
       body: JSON.stringify({ queries }),
       signal: controller.signal,
     });
-    if (!response.ok) return [];
+    if (!response.ok) return { status: "failed", results: [], reason: `OSV.dev responded with HTTP ${response.status}` };
 
     const body = (await response.json()) as { results?: { vulns?: { id: string }[] }[] };
     const results = body.results ?? [];
@@ -314,7 +329,7 @@ export async function checkDependencies(manifest: ManifestMatch): Promise<Depend
     const allIds = results.flatMap((r) => r.vulns?.map((v) => v.id) ?? []);
     const details = await fetchVulnDetails(allIds);
 
-    return entries
+    const found = entries
       .map(({ name, version }, i) => {
         const vulnIds = results[i]?.vulns?.map((v) => v.id) ?? [];
         const dedupedIds = dedupeAliasedVulns(vulnIds, details);
@@ -329,8 +344,9 @@ export async function checkDependencies(manifest: ManifestMatch): Promise<Depend
         };
       })
       .filter((r) => r.vulnerabilities.length > 0);
-  } catch {
-    return [];
+    return { status: "ok", results: found };
+  } catch (err) {
+    return { status: "failed", results: [], reason: err instanceof Error && err.name === "AbortError" ? "OSV.dev request timed out" : "OSV.dev could not be reached" };
   } finally {
     clearTimeout(timeout);
   }
