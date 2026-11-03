@@ -1,5 +1,5 @@
-import { categoryOf, normaliseMetric, type EcqsComponent } from "./signal-category-map";
 import type { ComponentStatus } from "./score-honesty";
+import { componentStatusOf, deriveComponents, weightedTotal } from "./derivation";
 
 export interface RawMetric {
   name: string;
@@ -32,83 +32,24 @@ function getMetric(metrics: RawMetric[], name: string, fallback = 0): number {
   return metrics.find((m) => m.name === name)?.value ?? fallback;
 }
 
-// AIS (spec §9.3/§10.4): AIS = 100 - (LayerViolations*5) - (CircularDeps*10)
-// - (GodClassCount*15) - (AntiPatternCount*8), floored at 0. Layer-violation
-// detection requires a declared architecture-layer map, which this app does
-// not collect, so that term is always 0 here (documented limitation, not a
-// silently-dropped penalty).
-function computeArchitecturalIntegrity(metrics: RawMetric[]): number {
-  const circularDeps = getMetric(metrics, "circularDependencyCount");
-  const godClasses = getMetric(metrics, "godClassCandidates");
-  const antiPatterns = getMetric(metrics, "aiAntiPatternCount");
-
-  const penalty = circularDeps * 10 + godClasses * 15 + antiPatterns * 8;
-  return clamp(100 - penalty);
-}
-
+// Component scores. The calculation lives in derivation.ts, which also records its working (the derivation tree the
+// trace is built from); this wrapper keeps the signature every caller already uses, so there is one engine and one
+// answer. AIS (spec §9.3/§10.4) is 100 - (CircularDeps*10) - (GodClassCount*15) - (AntiPatternCount*8), floored at 0;
+// the layer-violation term is always 0 because no architecture-layer map is collected. An averaged component with no
+// signal takes the neutral default of 70.
 export function computeComponentScores(metrics: RawMetric[]): ComponentScores {
-  const sums: Record<Exclude<EcqsComponent, "architecturalIntegrity">, { total: number; count: number }> = {
-    maintainability: { total: 0, count: 0 },
-    security: { total: 0, count: 0 },
-    testing: { total: 0, count: 0 },
-    documentation: { total: 0, count: 0 },
-    performance: { total: 0, count: 0 },
-  };
-
-  for (const metric of metrics) {
-    const category = categoryOf(metric.name);
-    if (!category || category === "architecturalIntegrity") continue;
-    const score = normaliseMetric(metric.name, metric.value);
-    if (score === null) continue;
-    sums[category].total += score;
-    sums[category].count += 1;
-  }
-
-  const average = (key: Exclude<EcqsComponent, "architecturalIntegrity">) =>
-    sums[key].count === 0 ? 70 : sums[key].total / sums[key].count; // 70 = neutral default when a category has no applicable signals (e.g. a non-JS/TS sample)
-
-  return {
-    maintainability: average("maintainability"),
-    architecturalIntegrity: computeArchitecturalIntegrity(metrics),
-    security: average("security"),
-    testing: average("testing"),
-    documentation: average("documentation"),
-    performance: average("performance"),
-  };
+  return deriveComponents(metrics).componentScores;
 }
-
-const AIS_METRIC_NAMES = ["circularDependencyCount", "godClassCandidates", "aiAntiPatternCount"];
 
 // Which components actually had a signal behind them for these metrics, versus falling back to a constant
-// (70 for an averaged component with no signals, 100 for AIS with no architecture counts). Mirrors
-// computeComponentScores exactly so the two cannot drift; it does not change any score.
+// (70 for an averaged component with no signals, 100 for AIS with no architecture counts). Read from the same
+// derivation as the scores, so the two cannot drift; it does not change any score.
 export function computeComponentStatus(metrics: RawMetric[]): Record<keyof ComponentScores, ComponentStatus> {
-  const measured = new Set<EcqsComponent>();
-  for (const metric of metrics) {
-    const category = categoryOf(metric.name);
-    if (category && category !== "architecturalIntegrity" && normaliseMetric(metric.name, metric.value) !== null) measured.add(category);
-  }
-  const hasAis = metrics.some((m) => AIS_METRIC_NAMES.includes(m.name));
-  const status = (c: EcqsComponent): ComponentStatus => (measured.has(c) ? "MEASURED" : "DEFAULTED");
-  return {
-    maintainability: status("maintainability"),
-    architecturalIntegrity: hasAis ? "MEASURED" : "DEFAULTED",
-    security: status("security"),
-    testing: status("testing"),
-    documentation: status("documentation"),
-    performance: status("performance"),
-  };
+  return componentStatusOf(deriveComponents(metrics));
 }
 
 export function computeEcqs(components: ComponentScores, weights: WeightProfileWeights): number {
-  return (
-    components.maintainability * weights.ms +
-    components.architecturalIntegrity * weights.ais +
-    components.security * weights.ss +
-    components.testing * weights.ts +
-    components.documentation * weights.ds +
-    components.performance * weights.ps
-  );
+  return weightedTotal(components, weights);
 }
 
 // MCI (spec §10.4): (MI_normalised * 0.4) + ((1 - DuplicationRate) * 0.3) + (LCOM_score * 0.3)

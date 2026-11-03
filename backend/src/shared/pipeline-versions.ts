@@ -9,7 +9,9 @@
 //   metrics get collected or how (a pipeline-shape change).
 // - SAMPLING_VERSION: the file-sampling algorithm itself changes (affects
 //   which files get selected for a given commit + seed).
-// - METRIC_VERSION: signal-category-map.ts's normalisation formulas change.
+// - METRIC_VERSION: a normalisation formula in signal-definitions.ts changes. The method registry
+//   (modules/scoring/method-registry.ts) hashes each formula; method-registry.test.ts fails until the method's
+//   semver is bumped and method-registry.lock.json regenerated, so a formula cannot change unnoticed.
 //   1.1.0: added the `apiHazardPenalty` security metric (deprecated/insecure API findings), which lowers
 //   Security - and so ECQS - for code that uses such APIs; scores under 1.0.0 are not directly comparable.
 // - WEIGHT_VERSION: the weight-profile *resolution* logic changes (not when
