@@ -140,7 +140,7 @@ backend/src
 
 `shared/pipeline-versions.ts` defines `ANALYSIS_VERSION`, `SAMPLING_VERSION`, `WEIGHT_VERSION` (1.0.0) and `METRIC_VERSION` (**1.1.0**). They are stored on `Analysis`, `Evaluation` and `ECQSScore` so that "same commit + same versions ⇒ same sample and score" is auditable.
 
-- Bump `METRIC_VERSION` whenever `signal-category-map.ts` changes a formula.
+- Bump `METRIC_VERSION` whenever a normalisation formula in `signal-definitions.ts` changes. The method registry hashes every formula, and `method-registry.test.ts` fails until the method's version is bumped and `method-registry.lock.json` is regenerated.
 - 1.1.0 added `apiHazardPenalty` (§5.2.5), so 1.0.0 and 1.1.0 scores are not directly comparable.
 
 ---
@@ -345,7 +345,7 @@ flowchart LR
     W --> E[ECQS]
 ```
 
-**Step 1: normalise** each metric $v$ with $\text{clamp}(x) = \min(100, \max(0, x))$ (`signal-category-map.ts`):
+**Step 1: normalise** each metric $v$ with $\text{clamp}(x) = \min(100, \max(0, x))$ (thresholds are data in `signal-definitions.ts`; `signal-category-map.ts` is the lookup built from them):
 
 | Comp. | Metric (unit) | $\sigma(v)$ | Hits 0 at |
 |---|---|---|---|
@@ -752,7 +752,7 @@ The breakpoint is **`lg` (1024 px)**.
 - **Static checks:** `tsc --noEmit` (backend), ESLint and `vue-tsc` (frontend); one pre-existing `nuxt.config.ts` typing error.
 - **Frontend:** no unit-test runner; covered by the manual register ([`TEST_CASES.md`](TEST_CASES.md), 24 sections) and an in-browser pass of `ECQS_Test_Cases.docx` plus direct API calls.
 - **Not executed:** repo-analysis result pages (feature flag off).
-- **Suggested additions:** frontend Vitest for `detect-language`, `merge-markers`, `validation`, `api-error`, `pagination`; a property test that ECQS ∈ [0,100] and is monotone; contract tests tying `signal-category-map` thresholds to a `METRIC_VERSION` bump.
+- **Suggested additions:** frontend Vitest for `detect-language`, `merge-markers`, `validation`, `api-error`, `pagination`; and a property test that ECQS ∈ [0,100] and is monotone. (The contract test tying the normalisation formulas to a version bump now exists as the method registry lock in `method-registry.test.ts`.)
 
 ---
 
@@ -925,7 +925,7 @@ All endpoints are under `/api`; **Auth** = bearer JWT.
 
 | To change… | Edit |
 |---|---|
-| A normalisation threshold or slope | `modules/scoring/signal-category-map.ts` **and bump `METRIC_VERSION`** |
+| A normalisation threshold or slope | `modules/scoring/signal-definitions.ts`, **bump the method's version** in `method-registry.ts`, regenerate `method-registry.lock.json` (`UPDATE_METHOD_REGISTRY_LOCK=1 npx vitest run src/modules/scoring/method-registry.test.ts`), **and bump `METRIC_VERSION`** |
 | ECQS formula, AIS penalties | `modules/scoring/scoring.service.ts` |
 | Seeded profiles (new users only) | `SEED_PROFILES` in `modules/weight-profiles/weight-profiles.service.ts` |
 | ESLint rules | `infrastructure/static-analysis/eslint-analyzer.ts` |

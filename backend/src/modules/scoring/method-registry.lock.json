@@ -1,0 +1,85 @@
+{
+  "methodSetHash": "sha256:e22104ec218ffa6f7496e70ff3facbab9f924432737510409ade6ec505aa4eab",
+  "methods": {
+    "ecqs.aggregate.AIS": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:04034a1e95c4f1815e448667780ea4c0cc0591a8238ccb071848c2387f38bcb7"
+    },
+    "ecqs.aggregate.component": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:59ebbc9f8089faa17e0eb42b8a0aee9df24e3668560b3f6f60978ae92add8bcf"
+    },
+    "ecqs.normalize.aiQualityScore": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:02f88fd163705c33d7772b3ae8a34c4ab22d1f63674b41a7959bffeedb347fec"
+    },
+    "ecqs.normalize.apiHazardPenalty": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:8feacac297d65db2226a82fe3c9ffb3d54aab6c4e50c68d46120ffe11488983a"
+    },
+    "ecqs.normalize.avgAfferentCoupling": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:a05217d5e5765da72bbdedf06d813ed82a6bb30649f0d5ec0494c9b1edecc2ec"
+    },
+    "ecqs.normalize.avgCyclomaticComplexity": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:a3e3c06c1531f55752cc13c415ef0d6f30ba7cffe31bfd5b74731dfe2991dd46"
+    },
+    "ecqs.normalize.avgEfferentCoupling": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:d44f0f5eb61ec8e5b9045e787c20184ec8ef3371b73d5aad8b8e4fbec0ed461d"
+    },
+    "ecqs.normalize.avgFunctionLength": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:7f2ee610c2a6114671244902c004663830f384310e3a7fd134eb3be8f352a3ae"
+    },
+    "ecqs.normalize.dependencyVulnCriticalCount": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:62073cee3430117d0f9b433368d6a0bd100c047be492b1bf4486905ac9851caf"
+    },
+    "ecqs.normalize.dependencyVulnHighCount": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:3550736b4fd2da01f992e5ceb4d4d7441452d0e68d554b672f7b21bc811d9227"
+    },
+    "ecqs.normalize.dependencyVulnMediumCount": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:fe3420cca384890020a4fedd033b8b12e67cff8a52100171ab379ca6500ce26a"
+    },
+    "ecqs.normalize.docCoveragePercent": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:d7f000ffaf3b69c05e29f4c83d7900b242b97dcb30adb3d6d53db8ef301cd982"
+    },
+    "ecqs.normalize.duplicationPercent": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:0f85fdfb45a84b7396495fb7f2416bdec5968456e94a9a880a19a1daa8dd4685"
+    },
+    "ecqs.normalize.dynamicAnalysisSuccess": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:7cefeae279fa6d16651827c331eb000ee7d1f4d42b06da46d0c3a2e1723bda5a"
+    },
+    "ecqs.normalize.eslintErrorDensity": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:aa70c2cef3a1e33b82b910f1aa009654039ce94132b7fe8d83c4f76b6149ec23"
+    },
+    "ecqs.normalize.eslintWarningDensity": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:5cce47874d798855db0b850857f2789e0d3e876e99428502192b76fd76f5aadb"
+    },
+    "ecqs.normalize.owaspFindingsCount": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:df083d4900f7e90dcb272e0f43b02ef7605123901d291f04fa143a0bab3613e6"
+    },
+    "ecqs.normalize.secretsFound": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:f5337c0756f23a69e626660660bc88a1ef005947e722d841fbdee829835d3582"
+    },
+    "ecqs.normalize.testToCodeRatio": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:52ca8f204d496323296bc053bc0db2407517d0fafe65b6c7d91448b049ae709b"
+    },
+    "ecqs.score.ECQS": {
+      "semver": "1.1.0",
+      "contentHash": "sha256:66c858285cce528c04e5a52d4908b47f8a23b709204f0a38e7c559c71deb7748"
+    }
+  }
+}

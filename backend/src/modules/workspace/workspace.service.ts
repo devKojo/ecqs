@@ -19,7 +19,8 @@ import { computeReliabilitySignal } from "@infra/signals/reliability-signals";
 import { computeArchitectureSignal } from "@infra/signals/architecture-signals";
 import type { SampledFile } from "@infra/signals/sample-parser";
 import type { StaticFinding } from "@infra/static-analysis/eslint-analyzer";
-import { computeComponentScores, computeComponentStatus, computeEcqs, type RawMetric } from "@modules/scoring/scoring.service";
+import type { RawMetric } from "@modules/scoring/scoring.service";
+import { componentStatusOf, deriveEvaluation } from "@modules/scoring/derivation";
 import { computeScoreHonesty, type ScoreHonesty } from "@modules/scoring/score-honesty";
 import { WORKSPACE_METRIC_VERSION, WORKSPACE_POLICY_ID } from "@shared/pipeline-versions";
 import { securityDetectorCoverage, type DetectorCoverage, type DetectorId } from "@infra/security/detector-coverage";
@@ -332,10 +333,12 @@ function buildEcqsReport(
       : []),
   ];
 
-  const componentScores = computeComponentScores(metrics);
-  const score = computeEcqs(componentScores, profileWeights);
+  // One derivation supplies the component scores, their status and the total, so they cannot disagree.
+  const derivation = deriveEvaluation(metrics, profileWeights);
+  const componentScores = derivation.componentScores;
+  const score = derivation.total;
   const audit: EcqsAudit = {
-    ...computeScoreHonesty(computeComponentStatus(metrics), componentScores, profileWeights),
+    ...computeScoreHonesty(componentStatusOf(derivation), componentScores, profileWeights),
     metricVersion: WORKSPACE_METRIC_VERSION,
     policyId: WORKSPACE_POLICY_ID,
     dependencyChecks,

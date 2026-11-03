@@ -1,8 +1,6 @@
-export type EcqsComponent = "maintainability" | "architecturalIntegrity" | "security" | "testing" | "documentation" | "performance";
+import { SIGNAL_DEFINITIONS, normaliseWith, type EcqsComponent } from "./signal-definitions";
 
-function clamp(value: number, min = 0, max = 100): number {
-  return Math.min(max, Math.max(min, value));
-}
+export type { EcqsComponent };
 
 interface SignalDef {
   component: Exclude<EcqsComponent, "architecturalIntegrity">;
@@ -10,40 +8,14 @@ interface SignalDef {
   toScore: (value: number) => number;
 }
 
-// Maps each raw `Metric.name` to the ECQS component it feeds and how to
-// normalise it onto a 0-100 "higher is better" scale (spec §9 thresholds).
-// Architectural Integrity (AIS) is deliberately excluded here — it's
-// penalty-based, not a weighted average of normalised signals (spec §9.3/§10.4)
-// and is computed directly in scoring.service.ts from its own raw counts.
-export const SIGNAL_CATEGORY_MAP: Record<string, SignalDef> = {
-  // Maintainability (spec §9.2)
-  eslintErrorDensity: { component: "maintainability", toScore: (v) => clamp(100 - v * 20) },
-  eslintWarningDensity: { component: "maintainability", toScore: (v) => clamp(100 - v * 10) },
-  duplicationPercent: { component: "maintainability", toScore: (v) => clamp(100 - v * 10) },
-  avgFunctionLength: { component: "maintainability", toScore: (v) => clamp(100 - Math.max(0, v - 25) * 2) },
-  avgAfferentCoupling: { component: "maintainability", toScore: (v) => clamp(100 - Math.max(0, v - 8) * 10) },
-  avgEfferentCoupling: { component: "maintainability", toScore: (v) => clamp(100 - Math.max(0, v - 8) * 10) },
-  aiQualityScore: { component: "maintainability", toScore: (v) => clamp(v) },
-
-  // Security (spec §9.4)
-  secretsFound: { component: "security", toScore: (v) => (v > 0 ? 0 : 100) },
-  owaspFindingsCount: { component: "security", toScore: (v) => clamp(100 - v * 20) },
-  // Already a 0-100 penalty (severity-weighted points from api-hazards.ts), so it maps 1:1.
-  apiHazardPenalty: { component: "security", toScore: (v) => clamp(100 - v) },
-  dependencyVulnCriticalCount: { component: "security", toScore: (v) => clamp(100 - v * 50) },
-  dependencyVulnHighCount: { component: "security", toScore: (v) => clamp(100 - v * 20) },
-  dependencyVulnMediumCount: { component: "security", toScore: (v) => clamp(100 - v * 5) },
-
-  // Testing (spec §9.5)
-  testToCodeRatio: { component: "testing", toScore: (v) => clamp((v / 0.5) * 100) },
-  dynamicAnalysisSuccess: { component: "testing", toScore: (v) => clamp(v) },
-
-  // Documentation (spec §9.6)
-  docCoveragePercent: { component: "documentation", toScore: (v) => clamp(v) },
-
-  // Performance (spec §9.1 proxy)
-  avgCyclomaticComplexity: { component: "performance", toScore: (v) => clamp(100 - Math.max(0, v - 10) * 6.67) },
-};
+// Maps each raw `Metric.name` to the ECQS component it feeds and how to normalise it onto a 0-100 "higher is better"
+// scale (spec §9 thresholds). The thresholds themselves now live in signal-definitions.ts as data, which the method
+// registry also reads; this map is the lookup the scoring code has always used, built from that table, so callers are
+// unchanged. Architectural Integrity (AIS) is deliberately excluded here: it's penalty-based, not a weighted average of
+// normalised signals (spec §9.3/§10.4) and is computed in derivation.ts from its own raw counts.
+export const SIGNAL_CATEGORY_MAP: Record<string, SignalDef> = Object.fromEntries(
+  SIGNAL_DEFINITIONS.map((def) => [def.name, { component: def.component, toScore: (value: number) => normaliseWith(def.normaliser, value).score }])
+);
 
 export function categoryOf(metricName: string): EcqsComponent | null {
   return SIGNAL_CATEGORY_MAP[metricName]?.component ?? null;
