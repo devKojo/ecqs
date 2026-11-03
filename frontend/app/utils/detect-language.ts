@@ -177,10 +177,10 @@ const AUTO_DETECT_LANGUAGES = HLJS_LANGUAGES.filter((l) => l !== "php" && l !== 
 // unambiguous markers count (a `#include`, a `System.out.println`), never a hunch.
 function extensionContradicted(ext: string, code: string): string | null {
   const mapped = EXTENSION_LANGUAGE_MAP[ext];
-  if ((mapped === "c" || mapped === "cpp") && JAVA_MARKER.test(code) && !/^\s*#\s*include/m.test(code)) return "java";
+  if ((mapped === "c" || mapped === "cpp") && JAVA_MARKER.test(code) && !/^\s*#\s*include\b/m.test(code)) return "java";
   if (mapped === "java" && /^\s*#\s*include\s*[<"]/m.test(code) && !JAVA_MARKER.test(code)) return CPP_MARKER.test(code) ? "cpp" : "c";
   // A .h header is C unless it uses C++-only constructs.
-  if (ext === "h" && (CPP_MARKER.test(code) || /class\s+\w+\s*[:{]|namespace\s+\w+/.test(code))) return "cpp";
+  if (ext === "h" && (CPP_MARKER.test(code) || /\bclass\s+\w+\s*[:{]|\bnamespace\s+\w+/.test(code))) return "cpp";
   return null;
 }
 
@@ -194,11 +194,19 @@ export function detectLanguage(filename: string, code: string): string | null {
   return result.language ?? null;
 }
 
+// Escapes text for safe use as HTML, the same five characters highlight.js escapes.
+export function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
+}
+
+// Always returns HTML-safe markup: callers render it with v-html. highlight.js escapes the source on the success path,
+// and the fallback (a language highlight.js does not know, or a failure while highlighting) must escape it too, or
+// pasted code containing markup would be injected into the page unescaped.
 export function highlightCode(code: string, language: string | null): string {
   if (!code) return "";
   try {
     return language ? hljs.highlight(code, { language }).value : hljs.highlightAuto(code, AUTO_DETECT_LANGUAGES).value;
   } catch {
-    return code;
+    return escapeHtml(code);
   }
 }

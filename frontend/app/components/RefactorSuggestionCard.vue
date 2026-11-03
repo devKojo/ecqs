@@ -57,10 +57,11 @@ function apply() {
           <span class="material-symbols-outlined text-[18px]">{{ applied ? "check" : "auto_fix_high" }}</span>
         </button>
 
-        <!-- eslint-disable-next-line vue/no-v-html -- hljs.highlight() HTML-escapes the source text before wrapping it in span tags -->
+        <!-- eslint-disable vue/no-v-html -- highlightCode() always returns HTML-escaped markup (see detect-language.ts); it is empty only when the code is empty -->
         <pre
           class="m-0 p-4 font-code-sm text-code-sm overflow-x-auto rounded-lg bg-[#1e1e1e] text-neutral-200"
-        ><code class="hljs !bg-transparent !p-0" v-html="highlightedHtml || displayedCode" /></pre>
+        ><code class="hljs !bg-transparent !p-0" v-html="highlightedHtml" /></pre>
+        <!-- eslint-enable vue/no-v-html -->
       </div>
 
       <div
