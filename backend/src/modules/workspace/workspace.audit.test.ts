@@ -115,3 +115,78 @@ describe("resolveWorkspaceWeightsDetailed (spec 11.3)", () => {
     expect(Object.values(weights).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 10);
   });
 });
+
+// ---- Phase 0 findings: unsupported detectors and large sources ----
+
+const AWS_KEY = "AKIAIOSFODNN7EXAMPLE";
+const PHP_CLEAN = "<?php\n/** Adds. */\nfunction add($a, $b) {\n  return $a + $b;\n}\n";
+const PHP_WITH_KEY = `${PHP_CLEAN}$k = "${AWS_KEY}";\n`;
+
+describe("unsupported security detectors are not scored as clean (spec 10.1)", () => {
+  beforeEach(() => {
+    vi.mocked(checkDependenciesWithStatus).mockReset();
+    vi.mocked(checkDependenciesWithStatus).mockResolvedValue({ status: "ok", results: [] });
+  });
+
+  it("PHP: OWASP and API-hazard signals are left out and reported UNSUPPORTED; secrets still count", async () => {
+    const { ecqs } = await analyzeStatic(PHP_CLEAN, "php", "a.php", BALANCED);
+    expect(ecqs.audit!.detectorCoverage).toEqual({ owaspPatterns: "UNSUPPORTED", apiHazards: "UNSUPPORTED", secrets: "SUPPORTED" });
+    expect(ecqs.breakdown.owaspFindingsCount).toBeUndefined();
+    expect(ecqs.breakdown.apiHazardPenalty).toBeUndefined();
+    expect(ecqs.breakdown.secretsFound).toBeDefined();
+  });
+
+  it("PHP: a clean file still scores Security 100, and a planted secret now drives Security to 0 (it is the only signal)", async () => {
+    expect((await analyzeStatic(PHP_CLEAN, "php", "a.php", BALANCED)).ecqs.breakdown.security!.value).toBeCloseTo(100, 10);
+    expect((await analyzeStatic(PHP_WITH_KEY, "php", "a.php", BALANCED)).ecqs.breakdown.security!.value).toBeCloseTo(0, 10);
+  });
+
+  it("JavaScript keeps all three security signals", async () => {
+    const { ecqs } = await analyzeStatic(CLEAN, "javascript", "a.js", BALANCED);
+    expect(ecqs.audit!.detectorCoverage).toEqual({ owaspPatterns: "SUPPORTED", apiHazards: "SUPPORTED", secrets: "SUPPORTED" });
+    expect(ecqs.breakdown.secretsFound).toBeDefined();
+    expect(ecqs.breakdown.owaspFindingsCount).toBeDefined();
+    expect(ecqs.breakdown.apiHazardPenalty).toBeDefined();
+  });
+
+  it("a dependency manifest (read as json) is scored on its dependency check alone", async () => {
+    const { ecqs } = await analyzeStatic(PKG, "json", "package.json", BALANCED);
+    expect(ecqs.audit!.detectorCoverage).toEqual({ owaspPatterns: "UNSUPPORTED", apiHazards: "UNSUPPORTED", secrets: "UNSUPPORTED" });
+    expect(ecqs.breakdown.secretsFound).toBeUndefined();
+    expect(ecqs.breakdown.owaspFindingsCount).toBeUndefined();
+    expect(ecqs.breakdown.dependencyVulnHighCount).toBeDefined();
+  });
+
+  it("a manifest whose OSV lookup also failed has no Security signal at all, so Security is DEFAULTED, not 100", async () => {
+    vi.mocked(checkDependenciesWithStatus).mockResolvedValue({ status: "failed", results: [], reason: "OSV.dev could not be reached" });
+    const { ecqs } = await analyzeStatic(PKG, "json", "package.json", BALANCED);
+    expect(ecqs.audit!.componentStatus.security).toBe("DEFAULTED");
+    expect(ecqs.breakdown.security!.value).toBe(70);
+  });
+});
+
+describe("large sources are really analysed (silent parse failure above 32 KB)", () => {
+  function wholeFunctions(minChars: number): string {
+    let s = "";
+    for (let i = 0; s.length < minChars; i++) s += `/** Doc ${i}. */\nfunction f${i}(a, b) {\n  if (a > b) { return a - b; }\n  return b + ${i};\n}\n`;
+    return s;
+  }
+
+  it("a 60,000 character source gets the same AST signals as a small one, not zeros", async () => {
+    const small = await analyzeStatic(wholeFunctions(1_500), "javascript", "a.js", BALANCED);
+    const big = await analyzeStatic(wholeFunctions(60_000), "javascript", "a.js", BALANCED);
+    expect(big.signals.avgFunctionLength).toBeGreaterThan(0);
+    expect(big.signals.avgCyclomaticComplexity).toBeGreaterThan(0);
+    expect(big.signals.avgFunctionLength).toBeCloseTo(small.signals.avgFunctionLength, 5);
+    expect(big.signals.avgCyclomaticComplexity).toBeCloseTo(small.signals.avgCyclomaticComplexity, 5);
+    expect(big.signals.docCoveragePercent).toBeCloseTo(small.signals.docCoveragePercent, 5);
+    // The same code repeated must not score higher just because it is long.
+    expect(big.ecqs.score).toBeCloseTo(small.ecqs.score, 5);
+  }, 60_000);
+
+  it("a large source still reports a security finding it contains", async () => {
+    const code = `${wholeFunctions(50_000)}function render(el, html) {\n  el.innerHTML = html;\n}\n`;
+    const { security } = await analyzeStatic(code, "javascript", "a.js", BALANCED);
+    expect(security.owaspFindings.length).toBeGreaterThan(0);
+  }, 60_000);
+});
