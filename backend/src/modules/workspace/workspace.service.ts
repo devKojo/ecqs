@@ -22,6 +22,7 @@ import type { StaticFinding } from "@infra/static-analysis/eslint-analyzer";
 import { computeComponentScores, computeComponentStatus, computeEcqs, type RawMetric } from "@modules/scoring/scoring.service";
 import { computeScoreHonesty, type ScoreHonesty } from "@modules/scoring/score-honesty";
 import { WORKSPACE_METRIC_VERSION, WORKSPACE_POLICY_ID } from "@shared/pipeline-versions";
+import { securityDetectorCoverage, type DetectorCoverage, type DetectorId } from "@infra/security/detector-coverage";
 import { normaliseMetric } from "@modules/scoring/signal-category-map";
 import { resolveWeights, WeightProfileNotFoundError } from "@modules/weight-profiles/weight-profiles.service";
 import type { WeightMap } from "@modules/weight-profiles/weight-profiles.types";
@@ -155,6 +156,9 @@ export interface EcqsAudit extends ScoreHonesty {
   metricVersion: string;
   policyId: string;
   dependencyChecks: DependencyCheckStatus;
+  // Whether each security detector has rules for this input's language. UNSUPPORTED detectors are left out of the
+  // Security mean rather than scored as a clean 100.
+  detectorCoverage: Record<DetectorId, DetectorCoverage>;
   // Filled in by the controller, which is the only place the weight resolution is known.
   weightResolution?: WeightResolution;
 }
@@ -301,9 +305,11 @@ function buildEcqsReport(
   architecture: { godClassCandidates: number; circularDependencyCount: number },
   severityCounts: { critical: number; high: number; medium: number },
   dependencyChecks: DependencyCheckStatus,
+  detectorCoverage: Record<DetectorId, DetectorCoverage>,
   totalLoc: number,
   profileWeights: WeightMap
 ): EcqsReport {
+  const covered = (id: DetectorId) => detectorCoverage[id] !== "UNSUPPORTED";
   const metrics: RawMetric[] = [
     { name: "eslintErrorDensity", value: countDensity(findings, "error", totalLoc) },
     { name: "eslintWarningDensity", value: countDensity(findings, "warning", totalLoc) },
@@ -311,9 +317,10 @@ function buildEcqsReport(
     { name: "avgFunctionLength", value: signals.avgFunctionLength },
     { name: "avgCyclomaticComplexity", value: signals.avgCyclomaticComplexity },
     { name: "docCoveragePercent", value: signals.docCoveragePercent },
-    { name: "secretsFound", value: security.secrets.length },
-    { name: "owaspFindingsCount", value: security.owaspFindings.length },
-    { name: "apiHazardPenalty", value: apiHazardPenalty(security.apiHazards) },
+    // A detector with no rules for this language could not look, so its signal is left out instead of scoring a clean 100.
+    ...(covered("secrets") ? [{ name: "secretsFound", value: security.secrets.length }] : []),
+    ...(covered("owaspPatterns") ? [{ name: "owaspFindingsCount", value: security.owaspFindings.length }] : []),
+    ...(covered("apiHazards") ? [{ name: "apiHazardPenalty", value: apiHazardPenalty(security.apiHazards) }] : []),
     // The dependency-CVE signals are scored only when the check really ran (manifest analysed and OSV answered).
     // Otherwise they are left out, so a missing check is not scored as a clean 100 (workspace metric version 1.2.0).
     ...(dependencyChecks.status === "MEASURED"
@@ -332,6 +339,7 @@ function buildEcqsReport(
     metricVersion: WORKSPACE_METRIC_VERSION,
     policyId: WORKSPACE_POLICY_ID,
     dependencyChecks,
+    detectorCoverage,
   };
 
   const breakdown: Record<string, EcqsBreakdownEntry> = {};
@@ -442,6 +450,7 @@ export async function analyzeStatic(
       { godClassCandidates: architecture.godClassCandidates, circularDependencyCount: architecture.circularDependencyCount },
       severityCounts,
       dependencyChecks,
+      securityDetectorCoverage(language),
       totalLoc,
       weights
     ),

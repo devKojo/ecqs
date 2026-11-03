@@ -84,6 +84,10 @@ export async function get(userId: string, id: string): Promise<WeightProfileDTO>
 }
 
 export async function getDefault(userId: string): Promise<WeightProfileDTO> {
+  // Look the default up first: nearly every call finds it, so the seeding count (one statement) is only paid by a user
+  // who has no default yet, which is a new user (nothing seeded) or one whose default was removed.
+  const existing = await prisma.analysisConfiguration.findFirst({ where: { userId, isDefault: true } });
+  if (existing) return toDto(existing);
   await ensureSeeded(userId);
   const row = await prisma.analysisConfiguration.findFirst({ where: { userId, isDefault: true } });
   if (row) return toDto(row);
