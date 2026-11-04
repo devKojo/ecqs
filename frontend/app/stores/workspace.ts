@@ -1,4 +1,5 @@
 import { defineStore } from "pinia";
+import type { Trace } from "~/types/trace";
 import type { CompareResult, DynamicResult, RefactorResult, Side, StaticResult } from "~/types/workspace";
 
 export type InputMode = "paste" | "file" | "zip" | "url";
@@ -16,6 +17,7 @@ export interface WorkspaceRunDTO {
   sourceA: WorkspaceRunSource;
   sourceB: WorkspaceRunSource | null;
   result: unknown;
+  trace?: Trace | null;
   createdAt: string;
 }
 
@@ -121,18 +123,20 @@ export const useWorkspaceStore = defineStore("workspace", {
       Object.assign(this.sourceA, toSide(run.sourceA));
       if (run.sourceB) Object.assign(this.sourceB, toSide(run.sourceB));
 
+      // A reopened run carries its stored trace, or says it predates tracing. It is never rebuilt from the result.
+      const traced = { runId: run.id, trace: run.trace ?? null, ...(run.trace ? {} : { traceMissing: "legacy" as const }) };
       switch (run.kind) {
         case "static":
-          this.staticResults.A = run.result as StaticResult;
+          this.staticResults.A = { ...(run.result as StaticResult), ...traced };
           break;
         case "dynamic":
-          this.dynamicResults.A = run.result as DynamicResult;
+          this.dynamicResults.A = { ...(run.result as DynamicResult), ...traced };
           break;
         case "refactor":
-          this.refactorResult = normalizeRefactor(run.result);
+          this.refactorResult = { ...normalizeRefactor(run.result), ...traced };
           break;
         case "compare":
-          this.compareResult = run.result as CompareResult;
+          this.compareResult = { ...(run.result as CompareResult), ...traced };
           break;
       }
     },

@@ -1,3 +1,5 @@
+import type { Trace } from "~/types/trace";
+
 export interface Side {
   filename: string;
   code: string;
@@ -100,8 +102,18 @@ export interface StaticResult {
     methodology: EcqsMethodology;
     breakdown: Record<string, EcqsBreakdownEntry>;
   };
+  runId?: string | null;
+  // The Trace for this run (Trace mode). Null when none could be built; absent on older stored results.
+  trace?: Trace | null;
+  // Set when a saved run is reopened from history and has no trace because it was created before tracing existed.
+  traceMissing?: "legacy";
 }
 export interface DynamicResult {
+  runId?: string | null;
+  // The Trace for this run (Trace mode). Null when none could be built; absent on older stored results.
+  trace?: Trace | null;
+  // Set when a saved run is reopened from history and has no trace because it was created before tracing existed.
+  traceMissing?: "legacy";
   supported: boolean;
   exitCode: number | null;
   output: string;
@@ -122,6 +134,11 @@ export interface RefactorSuggestion {
 }
 // One AI pass returns every issue it found; the UI pages through them.
 export interface RefactorResult {
+  runId?: string | null;
+  // The Trace for this run (Trace mode). Null when none could be built; absent on older stored results.
+  trace?: Trace | null;
+  // Set when a saved run is reopened from history and has no trace because it was created before tracing existed.
+  traceMissing?: "legacy";
   suggestions: RefactorSuggestion[];
 }
 export interface EcqsReport {
@@ -139,6 +156,10 @@ export interface CompareResult {
   refactorQuality: { A: EcqsReport; B: EcqsReport };
   staticRunId: { A: string | null; B: string | null };
   runId: string | null;
+  // The Trace for this run (Trace mode). Null when none could be built; absent on older stored results.
+  trace?: Trace | null;
+  // Set when a saved run is reopened from history and has no trace because it was created before tracing existed.
+  traceMissing?: "legacy";
 }
 export interface SupportedLanguagesInfo {
   staticAnalysisLanguages: { key: string; label: string }[];

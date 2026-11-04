@@ -3,7 +3,7 @@ import type Parser from "tree-sitter";
 import type { SampledFile } from "./sample-parser";
 import { parseFiles, lineSpan, average } from "@infra/parsing/ast-utils";
 
-const KGRAM_SIZE = 8; // tokens per shingle for the duplication scan
+export const KGRAM_SIZE = 8; // tokens per shingle for the duplication scan
 
 export interface MaintainabilitySignal {
   duplicationPercent: number;
@@ -63,7 +63,7 @@ function leafTokens(node: Parser.SyntaxNode): string[] {
 // Shared by the aggregate (estimateDuplication) and per-file
 // (estimateDuplicationPerFile) variants: one AST walk, grams attributed to
 // their originating file as well as counted globally.
-function collectGrams(files: SampledFile[]): { globalCounts: Map<string, number>; hashesByFile: Map<string, string[]> } {
+export function collectGrams(files: SampledFile[]): { globalCounts: Map<string, number>; hashesByFile: Map<string, string[]> } {
   const astFiles = parseFiles(files);
   const globalCounts = new Map<string, number>();
   const hashesByFile = new Map<string, string[]>();

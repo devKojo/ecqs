@@ -2,6 +2,8 @@ import { ChatGroq } from "@langchain/groq";
 import { z } from "zod";
 
 const DEFAULT_MODEL = "openai/gpt-oss-120b";
+// The model every snippet call uses; the Trace records it.
+export const llmModelName = (): string => process.env.LLM_MODEL || DEFAULT_MODEL;
 
 const reviewSchema = z.object({
   score: z.number().min(0).max(100).describe("Overall code quality score from 0-100"),
@@ -21,7 +23,7 @@ export type CodeReview = z.infer<typeof reviewSchema>;
 // request. Truncated rather than rejected outright: a comparison/refactor
 // on the first N characters of an oversized file is still useful, and this
 // API fails a too-large request completely with no partial response.
-const MAX_AI_SNIPPET_CHARS = 6_000;
+export const MAX_AI_SNIPPET_CHARS = 6_000;
 
 function truncateForAi(code: string): string {
   return code.length > MAX_AI_SNIPPET_CHARS ? `${code.slice(0, MAX_AI_SNIPPET_CHARS)}\n...[truncated]` : code;
@@ -114,7 +116,7 @@ export async function suggestRefactorsForConcerns(sourceSample: string, sourceUr
   return result.suggestions;
 }
 
-const MAX_SNIPPET_SUGGESTIONS = 10;
+export const MAX_SNIPPET_SUGGESTIONS = 10;
 
 const snippetSuggestionSchema = z.object({
   issue: z.string().describe("Short title of the issue (a bug, security problem, or maintainability problem)"),
@@ -133,7 +135,7 @@ const snippetRefactorSchema = z.object({
 export type SnippetRefactorSuggestion = z.infer<typeof snippetSuggestionSchema>;
 export type SnippetRefactorResult = { suggestions: SnippetRefactorSuggestion[] };
 
-const SNIPPET_REFACTOR_SYSTEM_PROMPT = `You are a senior software engineer reviewing a single pasted code snippet as part of the Enterprise Code Quality Signal (ECQS) platform. Identify EVERY distinct issue in the snippet in one pass (bugs, security problems, and significant readability/maintainability problems) - up to ${MAX_SNIPPET_SUGGESTIONS} of them, most severe first - and propose one focused fix for each. For every issue quote the exact offending part as "before" (verbatim, so it can be located in the original) and give a corrected "after". Keep each change minimal and independent of the others. Do not invent issues: if the snippet is clean, return an empty list.`;
+export const SNIPPET_REFACTOR_SYSTEM_PROMPT = `You are a senior software engineer reviewing a single pasted code snippet as part of the Enterprise Code Quality Signal (ECQS) platform. Identify EVERY distinct issue in the snippet in one pass (bugs, security problems, and significant readability/maintainability problems) - up to ${MAX_SNIPPET_SUGGESTIONS} of them, most severe first - and propose one focused fix for each. For every issue quote the exact offending part as "before" (verbatim, so it can be located in the original) and give a corrected "after". Keep each change minimal and independent of the others. Do not invent issues: if the snippet is clean, return an empty list.`;
 
 export async function refactorSnippet(code: string, language: string, filename: string): Promise<SnippetRefactorResult> {
   return guardAi(async () => {

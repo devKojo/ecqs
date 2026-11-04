@@ -5,6 +5,8 @@ import { SandboxUnavailableError } from "@infra/sandbox/docker-sandbox";
 import { AiUnavailableError } from "@infra/ai/code-review-chain";
 import { saveWorkspaceRun } from "@modules/workspace-history/workspace-history.service";
 import type { WorkspaceRunKind, WorkspaceRunSource } from "@modules/workspace-history/workspace-history.types";
+import { buildCompareTrace, buildDynamicTrace, buildRefactorTrace, buildStaticTrace, type CompareSide } from "@modules/traceability/trace-builder";
+import type { Trace } from "@modules/traceability/workspace-trace.types";
 import {
   compareSnippetsSchema,
   dynamicAnalysisSchema,
@@ -15,7 +17,7 @@ import {
 import { WeightProfileNotFoundError } from "@modules/weight-profiles/weight-profiles.service";
 import {
   analyzeDynamic,
-  analyzeStatic,
+  analyzeStaticDetailed,
   compareSources,
   fetchSource,
   generateSnippetRefactor,
@@ -23,6 +25,7 @@ import {
   resolveWorkspaceWeightsDetailed,
   UnsupportedLanguageError,
   type EcqsReport,
+  type StaticAnalysisDetailed,
   type WeightResolution,
 } from "./workspace.service";
 
@@ -36,15 +39,44 @@ async function saveRunSafely(
   sourceA: WorkspaceRunSource,
   sourceB: WorkspaceRunSource | null,
   result: unknown,
-  id?: string
+  id?: string,
+  trace?: Trace | null
 ): Promise<string | null> {
   try {
-    const run = await saveWorkspaceRun({ id, kind, userId, sourceA, sourceB, result });
+    const run = await saveWorkspaceRun({ id, kind, userId, sourceA, sourceB, result, trace });
     return run.id;
   } catch (err) {
     console.error("Failed to auto-save workspace run", err);
     return null;
   }
+}
+
+// The Trace is a record of the run, never a precondition for it: a failure while building it is logged and the run
+// carries on without one.
+function tryBuildTrace(build: (saved: boolean) => Trace): ((saved: boolean) => Trace) | null {
+  try {
+    build(true);
+    return build;
+  } catch (err) {
+    console.error("Failed to build trace", err);
+    return null;
+  }
+}
+
+// Saves a run together with its trace. The trace is built as "saved" first; if the save fails the response carries a
+// trace rebuilt as "not saved" (spec 7), so the log never claims a record that does not exist.
+async function saveWithTrace(
+  kind: WorkspaceRunKind,
+  userId: string,
+  sourceA: WorkspaceRunSource,
+  sourceB: WorkspaceRunSource | null,
+  result: unknown,
+  id: string,
+  build: (saved: boolean) => Trace
+): Promise<{ runId: string | null; trace: Trace | null }> {
+  const builder = tryBuildTrace(build);
+  const runId = await saveRunSafely(kind, userId, sourceA, sourceB, result, id, builder ? builder(true) : null);
+  return { runId, trace: builder ? builder(runId !== null) : null };
 }
 
 // Failures a user can understand and act on get their own status and a friendly sentence; everything else is
@@ -71,13 +103,13 @@ function handleWorkspaceError(err: unknown, res: Response, next: NextFunction) {
 
 // Response-level audit block (traceability spec 14.1, Phase A). `status` says whether the run was saved:
 // DURABLE = saved, NON_DURABLE = computed but the save failed (best-effort mode). The honesty figures are copied from
-// the stored result so the response, history and any export agree. rootHash arrives with the Phase B hash chain.
-function buildAuditBlock(ecqs: EcqsReport, traceId: string, saved: boolean) {
+// the stored result so the response, history and any export agree. rootHash is the root of the trace's hash chain.
+function buildAuditBlock(ecqs: EcqsReport, traceId: string, saved: boolean, rootHash: string | null) {
   const audit = ecqs.audit;
   return {
     status: saved ? "DURABLE" : "NON_DURABLE",
     traceId,
-    rootHash: null,
+    rootHash,
     policyId: audit?.policyId ?? null,
     metricVersion: audit?.metricVersion ?? null,
     scoreStatus: audit?.scoreStatus ?? null,
@@ -91,6 +123,17 @@ function buildAuditBlock(ecqs: EcqsReport, traceId: string, saved: boolean) {
 
 function attachWeightResolution(ecqs: EcqsReport | undefined, resolution: WeightResolution) {
   if (ecqs?.audit) ecqs.audit.weightResolution = resolution;
+}
+
+function compareSide(runId: string | null, source: WorkspaceRunSource, detailed: StaticAnalysisDetailed, trace: Trace | null): CompareSide {
+  return {
+    runId,
+    source,
+    score: detailed.result.ecqs.score,
+    counts: trace?.counts ?? null,
+    signalNames: detailed.derivation.signals.map((s) => s.name),
+    weights: detailed.derivation.weights as unknown as Record<string, number>,
+  };
 }
 
 export function supportedLanguagesHandler(_req: Request, res: Response) {
@@ -119,12 +162,16 @@ export async function staticAnalysisHandler(req: Request, res: Response, next: N
   try {
     const input = staticAnalysisSchema.parse(req.body);
     const { weights, resolution } = await resolveWorkspaceWeightsDetailed(req.user!.sub, input.weightProfileId);
-    const result = await analyzeStatic(input.code, input.language, input.filename, weights);
+    const detailed = await analyzeStaticDetailed(input.code, input.language, input.filename, weights);
+    const result = detailed.result;
     attachWeightResolution(result.ecqs, resolution);
     const source: WorkspaceRunSource = { filename: input.filename ?? `snippet.${input.language}`, language: input.language, code: input.code };
     const traceId = randomUUID();
-    const runId = await saveRunSafely("static", req.user!.sub, source, null, result, traceId);
-    res.json({ ...result, runId, audit: buildAuditBlock(result.ecqs, traceId, runId !== null) });
+    const createdAt = new Date().toISOString();
+    const { runId, trace } = await saveWithTrace("static", req.user!.sub, source, null, result, traceId, (saved) =>
+      buildStaticTrace({ traceId, source, result, evidence: detailed.evidence, derivation: detailed.derivation, saved, createdAt })
+    );
+    res.json({ ...result, runId, trace, audit: buildAuditBlock(result.ecqs, traceId, runId !== null, trace?.rootHash ?? null) });
   } catch (err) {
     handleWorkspaceError(err, res, next);
   }
@@ -135,8 +182,10 @@ export async function dynamicAnalysisHandler(req: Request, res: Response, next: 
     const input = dynamicAnalysisSchema.parse(req.body);
     const result = await analyzeDynamic(input.code, input.language);
     const source: WorkspaceRunSource = { filename: input.filename ?? `snippet.${input.language}`, language: input.language, code: input.code };
-    const runId = await saveRunSafely("dynamic", req.user!.sub, source, null, result);
-    res.json({ ...result, runId });
+    const traceId = randomUUID();
+    const createdAt = new Date().toISOString();
+    const { runId, trace } = await saveWithTrace("dynamic", req.user!.sub, source, null, result, traceId, (saved) => buildDynamicTrace({ traceId, source, result, saved, createdAt }));
+    res.json({ ...result, runId, trace });
   } catch (err) {
     handleWorkspaceError(err, res, next);
   }
@@ -147,8 +196,12 @@ export async function refactorSnippetHandler(req: Request, res: Response, next: 
     const input = refactorSnippetSchema.parse(req.body);
     const result = await generateSnippetRefactor(input.code, input.language, input.filename);
     const source: WorkspaceRunSource = { filename: input.filename, language: input.language, code: input.code };
-    const runId = await saveRunSafely("refactor", req.user!.sub, source, null, result);
-    res.status(201).json({ ...result, runId });
+    const traceId = randomUUID();
+    const createdAt = new Date().toISOString();
+    const { runId, trace } = await saveWithTrace("refactor", req.user!.sub, source, null, result, traceId, (saved) =>
+      buildRefactorTrace({ traceId, source, suggestions: result.suggestions, saved, createdAt })
+    );
+    res.status(201).json({ ...result, runId, trace });
   } catch (err) {
     handleWorkspaceError(err, res, next);
   }
@@ -158,28 +211,45 @@ export async function compareSnippetsHandler(req: Request, res: Response, next: 
   try {
     const input = compareSnippetsSchema.parse(req.body);
     const { weights, resolution } = await resolveWorkspaceWeightsDetailed(req.user!.sub, input.weightProfileId);
-    const { fullStaticResult, ...comparison } = await compareSources(input, weights);
+    const { fullStaticResult, detailed, ...comparison } = await compareSources(input, weights);
     attachWeightResolution(fullStaticResult.A.ecqs, resolution);
     attachWeightResolution(fullStaticResult.B.ecqs, resolution);
 
     const traceIdA = randomUUID();
     const traceIdB = randomUUID();
     const traceIdCompare = randomUUID();
-    const [staticRunIdA, staticRunIdB] = await Promise.all([
-      saveRunSafely("static", req.user!.sub, input.sourceA, null, fullStaticResult.A, traceIdA),
-      saveRunSafely("static", req.user!.sub, input.sourceB, null, fullStaticResult.B, traceIdB),
+    const createdAt = new Date().toISOString();
+    const staticTrace = (side: "A" | "B", traceId: string, source: WorkspaceRunSource) => (saved: boolean) =>
+      buildStaticTrace({ traceId, source, result: fullStaticResult[side], evidence: detailed[side].evidence, derivation: detailed[side].derivation, saved, createdAt });
+    const [savedA, savedB] = await Promise.all([
+      saveWithTrace("static", req.user!.sub, input.sourceA, null, fullStaticResult.A, traceIdA, staticTrace("A", traceIdA, input.sourceA)),
+      saveWithTrace("static", req.user!.sub, input.sourceB, null, fullStaticResult.B, traceIdB, staticTrace("B", traceIdB, input.sourceB)),
     ]);
-    const withStaticLinks = { ...comparison, staticRunId: { A: staticRunIdA, B: staticRunIdB } };
-    const compareRunId = await saveRunSafely("compare", req.user!.sub, input.sourceA, input.sourceB, withStaticLinks, traceIdCompare);
+    const withStaticLinks = { ...comparison, staticRunId: { A: savedA.runId, B: savedB.runId } };
+    const { runId: compareRunId, trace } = await saveWithTrace("compare", req.user!.sub, input.sourceA, input.sourceB, withStaticLinks, traceIdCompare, (saved) =>
+      buildCompareTrace({
+        traceId: traceIdCompare,
+        A: compareSide(savedA.runId, input.sourceA, detailed.A, savedA.trace),
+        B: compareSide(savedB.runId, input.sourceB, detailed.B, savedB.trace),
+        winner: comparison.winner,
+        saved,
+        createdAt,
+      })
+    );
 
-    const savedAll = staticRunIdA !== null && staticRunIdB !== null && compareRunId !== null;
+    const savedAll = savedA.runId !== null && savedB.runId !== null && compareRunId !== null;
     res.json({
       ...withStaticLinks,
       runId: compareRunId,
+      trace,
       audit: {
         status: savedAll ? "DURABLE" : "NON_DURABLE",
         traceId: traceIdCompare,
-        sides: { A: buildAuditBlock(fullStaticResult.A.ecqs, traceIdA, staticRunIdA !== null), B: buildAuditBlock(fullStaticResult.B.ecqs, traceIdB, staticRunIdB !== null) },
+        rootHash: trace?.rootHash ?? null,
+        sides: {
+          A: buildAuditBlock(fullStaticResult.A.ecqs, traceIdA, savedA.runId !== null, savedA.trace?.rootHash ?? null),
+          B: buildAuditBlock(fullStaticResult.B.ecqs, traceIdB, savedB.runId !== null, savedB.trace?.rootHash ?? null),
+        },
       },
     });
   } catch (err) {

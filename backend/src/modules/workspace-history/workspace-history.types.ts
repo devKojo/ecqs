@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Trace } from "@modules/traceability/workspace-trace.types";
 
 export const WORKSPACE_RUN_KINDS = ["static", "dynamic", "compare", "refactor"] as const;
 export type WorkspaceRunKind = (typeof WORKSPACE_RUN_KINDS)[number];
@@ -17,6 +18,8 @@ export interface SaveWorkspaceRunInput {
   sourceA: WorkspaceRunSource;
   sourceB?: WorkspaceRunSource | null;
   result: unknown;
+  /** The Trace document built for the run (modules/traceability). Absent for runs that have none. */
+  trace?: Trace | null;
 }
 
 export interface WorkspaceRunDTO {
@@ -25,6 +28,8 @@ export interface WorkspaceRunDTO {
   sourceA: WorkspaceRunSource;
   sourceB: WorkspaceRunSource | null;
   result: unknown;
+  /** Null for runs created before tracing existed. */
+  trace: Trace | null;
   createdAt: string;
 }
 

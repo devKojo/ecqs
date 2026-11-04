@@ -4,6 +4,7 @@ import { insertConflictMarkers, hasConflictMarkers, resolveConflictMarkers } fro
 import type { CompareResult, DynamicResult, RefactorResult, StaticResult, SupportedLanguagesInfo } from "~/types/workspace";
 import type { InputMode, WorkspaceRunDTO } from "~/stores/workspace";
 import type { SelectOption } from "~/types/ui";
+import type { Trace } from "~/types/trace";
 import type { EditorFinding } from "~/utils/editor/decorations";
 
 definePageMeta({ middleware: "auth", layout: "app" });
@@ -27,6 +28,16 @@ const overflowLanguages = computed(() => supportedLanguages.value?.staticAnalysi
 
 const route = useRoute();
 
+// Report | Trace (traceability UI spec 2): the one new element. Both modes read the same run, so switching never re-runs
+// the analysis; Trace replaces only the result bodies below.
+const { mode: traceMode, set: setTraceMode, toggle: toggleTraceMode, restore: restoreTraceMode } = useTraceMode();
+const switchSubject = computed(() => {
+  const r = [staticResults.A, staticResults.B, dynamicResults.A, dynamicResults.B, refactorResult.value, compareResult.value].filter(Boolean);
+  return { has: r.length > 0, trace: (r[0] as { trace?: Trace | null } | undefined)?.trace ?? null };
+});
+const drawerSubject = computed<{ trace?: Trace | null; runId?: string | null; traceMissing?: "legacy" } | null>(() => compareResult.value ?? refactorResult.value ?? null);
+const anyRunning = computed(() => runningStatic.value || runningDynamic.value || runningCompare.value || runningRefactor.value);
+
 // Reopens a saved run from History (?run=<id>): its source code goes back into
 // the editors, pinned to the language it was analysed as, along with its result.
 async function openSavedRun(id: string) {
@@ -48,6 +59,7 @@ async function openSavedRun(id: string) {
 onMounted(async () => {
   withoutInvalidation(() => workspace.hydrate());
   restoreLayout();
+  restoreTraceMode();
   loadWeightProfiles();
   const runId = route.query.run;
   if (typeof runId === "string" && runId) await openSavedRun(runId);
@@ -1154,6 +1166,7 @@ async function runCompare() {
       :class="isResizingDrawer ? '' : 'transition-[right] duration-300'"
       :style="{ right: drawerOpen && hasDrawerContent ? `${drawerWidth}px` : '0px' }"
     >
+      <ModeSwitch :model-value="traceMode" :trace="switchSubject.trace" :has-result="switchSubject.has" :running="anyRunning" @update:model-value="setTraceMode" />
       <div class="flex items-center gap-2 border border-outline-variant rounded-lg px-2 py-1">
         <AppSelect v-model="staticTarget" :options="TARGET_OPTIONS" aria-label="Source for static analysis" placement="top" button-class="rounded-md px-2 py-2 hover:bg-surface-container-high" />
         <button
@@ -1242,7 +1255,8 @@ async function runCompare() {
                 <span class="material-symbols-outlined text-[16px]">open_in_full</span>
               </button>
               <button
-                :disabled="exportingPdf[side]"
+                :disabled="exportingPdf[side] || traceMode === 'trace'"
+                :title="traceMode === 'trace' ? 'Switch to Report to export the PDF' : ''"
                 class="text-body-sm px-2.5 py-1 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center gap-1 disabled:opacity-60"
                 @click="exportStaticAnalysisPdf(side)"
               >
@@ -1252,7 +1266,10 @@ async function runCompare() {
             </div>
           </div>
 
-          <div :ref="(el) => setReportRef(side, el as Element | null)" class="max-h-[28rem] overflow-y-auto bg-surface-container">
+          <div v-if="traceMode === 'trace'" class="p-3 bg-surface-container">
+            <TraceTerminal :trace="staticResults[side]!.trace ?? null" :run-id="staticResults[side]!.runId ?? null" :missing="staticResults[side]!.traceMissing ?? 'unavailable'" @toggle-mode="toggleTraceMode" />
+          </div>
+          <div v-else :ref="(el) => setReportRef(side, el as Element | null)" class="max-h-[28rem] overflow-y-auto bg-surface-container">
             <StaticAnalysisReport :result="staticResults[side]!" :section-open="sectionOpen[side]" @toggle-section="toggleSection(side, $event)" />
           </div>
         </div>
@@ -1294,7 +1311,10 @@ async function runCompare() {
               </button>
             </div>
           </div>
-          <div v-if="!dynamicResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
+          <div v-if="traceMode === 'trace'" class="p-3">
+            <TraceTerminal :trace="dynamicResults[side]!.trace ?? null" :run-id="dynamicResults[side]!.runId ?? null" :missing="dynamicResults[side]!.traceMissing ?? 'unavailable'" @toggle-mode="toggleTraceMode" />
+          </div>
+          <div v-else-if="!dynamicResults[side]!.supported" class="p-4 text-body-sm text-on-surface-variant">
             Dynamic execution supports: {{ dynamicResults[side]!.supportedLanguages.join(", ") }}.
           </div>
           <div v-else class="p-4">
@@ -1348,7 +1368,8 @@ async function runCompare() {
           </button>
         </div>
         <div class="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
-          <section v-if="compareResult" ref="compareSectionRef" class="bg-surface-container border border-outline-variant rounded-lg p-4">
+          <TraceTerminal v-if="traceMode === 'trace' && drawerSubject" :trace="drawerSubject.trace ?? null" :run-id="drawerSubject.runId ?? null" :missing="drawerSubject.traceMissing ?? 'unavailable'" @toggle-mode="toggleTraceMode" />
+          <section v-if="compareResult && traceMode === 'report'" ref="compareSectionRef" class="bg-surface-container border border-outline-variant rounded-lg p-4">
             <div class="flex items-center justify-between gap-3 mb-2">
               <span class="bg-primary text-on-primary text-label-caps font-label-caps px-3 py-1 rounded-full uppercase tracking-wider">
                 Winner: {{ compareOutcome(compareResult).label }}
@@ -1429,7 +1450,7 @@ async function runCompare() {
             </div>
           </section>
 
-          <section v-if="refactorResult" ref="refactorSectionRef" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
+          <section v-if="refactorResult && traceMode === 'report'" ref="refactorSectionRef" class="bg-surface-container border border-outline-variant rounded-lg overflow-hidden">
             <div data-pdf-hide class="px-4 py-3 border-b border-outline-variant bg-surface-container-highest flex flex-col gap-2">
               <div class="flex items-center justify-end gap-2">
                 <button

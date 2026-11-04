@@ -20,7 +20,8 @@ import { computeArchitectureSignal } from "@infra/signals/architecture-signals";
 import type { SampledFile } from "@infra/signals/sample-parser";
 import type { StaticFinding } from "@infra/static-analysis/eslint-analyzer";
 import type { RawMetric } from "@modules/scoring/scoring.service";
-import { componentStatusOf, deriveEvaluation } from "@modules/scoring/derivation";
+import { componentStatusOf, deriveEvaluation, type EvaluationDerivation } from "@modules/scoring/derivation";
+import { collectTraceEvidence, type TraceEvidence } from "@infra/signals/trace-evidence";
 import { computeScoreHonesty, type ScoreHonesty } from "@modules/scoring/score-honesty";
 import { WORKSPACE_METRIC_VERSION, WORKSPACE_POLICY_ID } from "@shared/pipeline-versions";
 import { securityDetectorCoverage, type DetectorCoverage, type DetectorId } from "@infra/security/detector-coverage";
@@ -309,7 +310,7 @@ function buildEcqsReport(
   detectorCoverage: Record<DetectorId, DetectorCoverage>,
   totalLoc: number,
   profileWeights: WeightMap
-): EcqsReport {
+): { report: EcqsReport; derivation: EvaluationDerivation } {
   const covered = (id: DetectorId) => detectorCoverage[id] !== "UNSUPPORTED";
   const metrics: RawMetric[] = [
     { name: "eslintErrorDensity", value: countDensity(findings, "error", totalLoc) },
@@ -367,7 +368,7 @@ function buildEcqsReport(
 
   const weights = Object.fromEntries(Object.entries(COMPONENT_WEIGHT_KEY).map(([component, key]) => [component, profileWeights[key]]));
 
-  return {
+  const report: EcqsReport = {
     score,
     interpretation: interpret(score),
     methodology: {
@@ -382,6 +383,7 @@ function buildEcqsReport(
     breakdown,
     audit,
   };
+  return { report, derivation };
 }
 
 // ESLint (JS/TS-only, `findings`) stays exactly as before; this now also runs
@@ -400,6 +402,23 @@ export async function analyzeStatic(
   filename?: string,
   weights: WeightMap = BALANCED_DEFAULT_WEIGHTS
 ): Promise<StaticAnalysisWithSignalsResult> {
+  return (await analyzeStaticDetailed(code, language, filename, weights)).result;
+}
+
+// What the Trace needs beyond the report: the derivation the score came from and the per-instance evidence behind each
+// signal. Neither is sent in the response; the controller builds the Trace from them and stores that.
+export interface StaticAnalysisDetailed {
+  result: StaticAnalysisWithSignalsResult;
+  derivation: EvaluationDerivation;
+  evidence: TraceEvidence;
+}
+
+export async function analyzeStaticDetailed(
+  code: string,
+  language: string,
+  filename?: string,
+  weights: WeightMap = BALANCED_DEFAULT_WEIGHTS
+): Promise<StaticAnalysisDetailed> {
   // A dependency manifest (package.json, requirements.txt, ...) is analysed for vulnerable dependencies whatever its
   // "language" (json, text, ...) is.
   const manifest = detectManifest(code, filename);
@@ -442,11 +461,7 @@ export async function analyzeStatic(
   };
   const totalLoc = code.split("\n").length;
 
-  return {
-    ...eslintResult,
-    security,
-    signals,
-    ecqs: buildEcqsReport(
+  const built = buildEcqsReport(
       eslintResult.findings,
       signals,
       security,
@@ -456,7 +471,11 @@ export async function analyzeStatic(
       securityDetectorCoverage(language),
       totalLoc,
       weights
-    ),
+    );
+  return {
+    result: { ...eslintResult, security, signals, ecqs: built.report },
+    derivation: built.derivation,
+    evidence: collectTraceEvidence(files),
   };
 }
 
@@ -510,6 +529,8 @@ export interface WorkspaceComparisonResult extends SnippetComparison {
 // per side alongside the comparison itself.
 export interface WorkspaceComparisonWithFullStatic extends WorkspaceComparisonResult {
   fullStaticResult: { A: StaticAnalysisWithSignalsResult; B: StaticAnalysisWithSignalsResult };
+  // The same two analyses with their derivations and evidence, for building each side's Trace.
+  detailed: { A: StaticAnalysisDetailed; B: StaticAnalysisDetailed };
 }
 
 export async function compareSources(input: CompareSnippetsInput, weights: WeightMap = BALANCED_DEFAULT_WEIGHTS): Promise<WorkspaceComparisonWithFullStatic> {
@@ -519,21 +540,22 @@ export async function compareSources(input: CompareSnippetsInput, weights: Weigh
   }
   const [comparison, staticA, staticB] = await Promise.all([
     compareSnippets(input.sourceA, input.sourceB),
-    analyzeStatic(input.sourceA.code, input.sourceA.language, input.sourceA.filename, weights),
-    analyzeStatic(input.sourceB.code, input.sourceB.language, input.sourceB.filename, weights),
+    analyzeStaticDetailed(input.sourceA.code, input.sourceA.language, input.sourceA.filename, weights),
+    analyzeStaticDetailed(input.sourceB.code, input.sourceB.language, input.sourceB.filename, weights),
   ]);
 
   // The headline winner is the side with the higher ECQS score, not the AI's own verdict: the score is the
   // objective measure the rest of the page shows, so the two can never disagree. The AI's reasoning still
   // supplies the summary and differences.
-  const scoreDelta = Math.round((staticA.ecqs.score - staticB.ecqs.score) * 10) / 10;
+  const scoreDelta = Math.round((staticA.result.ecqs.score - staticB.result.ecqs.score) * 10) / 10;
   const winner: "A" | "B" | "tie" = scoreDelta > 0 ? "A" : scoreDelta < 0 ? "B" : "tie";
 
   return {
     ...comparison,
     winner,
     scoreDelta,
-    refactorQuality: { A: staticA.ecqs, B: staticB.ecqs },
-    fullStaticResult: { A: staticA, B: staticB },
+    refactorQuality: { A: staticA.result.ecqs, B: staticB.result.ecqs },
+    fullStaticResult: { A: staticA.result, B: staticB.result },
+    detailed: { A: staticA, B: staticB },
   };
 }

@@ -11,13 +11,13 @@ export interface SecretFinding {
 
 // Named-credential regexes (spec §9.4). These match known formats directly,
 // independent of entropy.
-const CREDENTIAL_PATTERNS: { kind: string; pattern: RegExp }[] = [
+export const CREDENTIAL_PATTERNS: { kind: string; pattern: RegExp }[] = [
   { kind: "AWS Access Key", pattern: /AKIA[0-9A-Z]{16}/ },
   { kind: "JWT", pattern: /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/ },
   { kind: "PEM Private Key", pattern: /-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
 ];
 
-function shannonEntropy(value: string): number {
+export function shannonEntropy(value: string): number {
   if (value.length === 0) return 0;
   const counts = new Map<string, number>();
   for (const ch of value) counts.set(ch, (counts.get(ch) ?? 0) + 1);
@@ -31,8 +31,8 @@ function shannonEntropy(value: string): number {
 
 // High-entropy string literals (>=20 chars, entropy >= 4.0 bits/char) are
 // flagged as likely secrets even when they don't match a named format.
-const HIGH_ENTROPY_THRESHOLD = 4.0;
-const HIGH_ENTROPY_MIN_LENGTH = 20;
+export const HIGH_ENTROPY_THRESHOLD = 4.0;
+export const HIGH_ENTROPY_MIN_LENGTH = 20;
 
 const CREDENTIAL_NAME_PATTERN = /^(api[_-]?key|secret|token|password)$/i;
 
@@ -40,7 +40,7 @@ const CREDENTIAL_NAME_PATTERN = /^(api[_-]?key|secret|token|password)$/i;
 // `apiKey = "..."`, `{ password: "..." }`, `password="..."` — approximates
 // the old "Generic API Key Assignment" line regex using the AST's assignment/
 // property-key fields instead of matching name+value on one source line.
-function hasCredentialLikeName(stringNode: Parser.SyntaxNode): boolean {
+export function hasCredentialLikeName(stringNode: Parser.SyntaxNode): boolean {
   const parent = stringNode.parent;
   if (!parent) return false;
   const candidates = [parent.childForFieldName("name"), parent.childForFieldName("left"), parent.childForFieldName("key")];

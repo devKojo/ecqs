@@ -96,6 +96,11 @@ model WorkspaceRun {
   score         Float?
   // Workspace scoring-policy version the score was produced under (shared/pipeline-versions.ts WORKSPACE_METRIC_VERSION).
   metricVersion String?
+  // The Trace document (modules/traceability/trace.types.ts) built when the run completed. Null on runs saved before
+  // tracing existed: they show "created before tracing", never a rebuilt log.
+  trace         Json?
+  // Root of the trace's hash chain, denormalised so integrity can be compared without loading the trace.
+  traceRootHash String?
   createdAt     DateTime  @default(now())
   deletedAt     DateTime? // soft delete: set => hidden from history, restorable until purged
 
