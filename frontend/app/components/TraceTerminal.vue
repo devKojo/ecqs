@@ -296,8 +296,11 @@ const missingText = computed(() => (props.missing === "legacy" ? "· no trace ·
 .tt { --bg: #0b0f14; --bd: #374151; --fg: #e5e7eb; --dim: #9ca3af; --ok: #4ade80; --bad: #f87171; --run: #67e8f9; --prompt: #93c5fd; --cur: #1f2937;
   background: var(--bg); border: 1px solid var(--bd); border-radius: 8px; color: var(--fg); min-width: 0;
   font: 13px/20px "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; font-feature-settings: "liga" 0, "calt" 0; }
-.tt-scroll { max-height: 68vh; overflow-y: auto; padding: 8px 0; }
-.tt-row { display: flex; align-items: flex-start; gap: 8px; padding-right: 12px; min-height: 20px; cursor: default; }
+/* The terminal no longer scrolls on its own: a box inside the page's scroll area made two scrollbars. The page (or the
+   drawer) scrolls it. A row moved to by the keyboard keeps clear of the fixed action bar on the workspace page, which
+   publishes its height as --action-bar-h; elsewhere the variable is unset and the margin is just a little air. */
+.tt-scroll { padding: 8px 0; }
+.tt-row { scroll-margin-block: 8px calc(var(--action-bar-h, 0px) + 12px); display: flex; align-items: flex-start; gap: 8px; padding-right: 12px; min-height: 20px; cursor: default; }
 .tt-row.exp { cursor: pointer; }
 .tt-row.cur { background: var(--cur); outline: 2px solid var(--prompt); outline-offset: -2px; }
 .tt-row:focus { outline: 2px solid var(--prompt); outline-offset: -2px; }
@@ -341,6 +344,5 @@ const missingText = computed(() => (props.missing === "legacy" ? "· no trace ·
   .tt-dec { flex: 1 0 100%; margin-left: 0; padding-left: 44px; text-align: left; }
   .tt-btn { min-height: 44px; padding: 0 10px; }
   .tt-hints { display: none; }
-  .tt-scroll { max-height: none; }
 }
 </style>
