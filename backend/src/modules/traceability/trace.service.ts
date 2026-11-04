@@ -35,6 +35,8 @@ export interface ProofDocument {
   rules: Trace["rulebook"]["rules"];
   events: Trace["events"];
   derivation: Trace["derivation"];
+  /** The ISO/IEC 25010 mapping of the run, when it has one. */
+  iso25010: Trace["iso25010"] | null;
   verification: VerifyResult;
   note: string;
 }
@@ -64,6 +66,7 @@ export function buildProof(trace: Trace): ProofDocument {
     rules: trace.rulebook.rules,
     events: trace.events,
     derivation: trace.derivation,
+    iso25010: trace.iso25010 ?? null,
     verification,
     note: "No source text and no secrets are included.",
   };

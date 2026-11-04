@@ -1,6 +1,8 @@
 // The stored Trace document, as the backend sends it (backend/src/modules/traceability/workspace-trace.types.ts). The UI
 // draws the nodes as they are: it never recomputes a formula or a count.
 
+import type { IsoCoverage } from "~/types/iso25010";
+
 export type TraceGlyph = "pass" | "fail" | "dim";
 export type TraceDecision = "flag" | "info" | "ok" | "ignore" | "none";
 export type TraceNodeType = "stage" | "check" | "rule" | "inst" | "more" | "via" | "cont" | "defn";
@@ -53,6 +55,12 @@ export interface Trace {
   rulebook: { head: string; rules: TraceRuleRecord[] };
   counts: { p: number; f: number };
   saved: boolean;
+  /** The hash chain: one event per check. The verification page shows how many. */
+  events?: { seq: number; stage: string; check: string; result: TraceGlyph }[];
+  /** Static runs: how the run maps onto the ISO/IEC 25010 quality model. A read-only view; no score depends on it. */
+  iso25010?: IsoCoverage | null;
+  /** Hashes and size only; the trace never carries source text. */
+  source?: { filename: string; language: string; lines: number; bytes: number; rawHash: string; canonicalHash: string } | null;
   createdAt: string;
 }
 

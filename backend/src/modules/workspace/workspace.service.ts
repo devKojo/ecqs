@@ -1,5 +1,5 @@
 import { fetchRawSource, type FetchedSource } from "@infra/net/safe-fetch";
-import { runStaticAnalysis, type StaticAnalysisResult } from "@infra/static-analysis/eslint-analyzer";
+import { isStaticAnalysisLanguageSupported, runStaticAnalysis, type StaticAnalysisResult } from "@infra/static-analysis/eslint-analyzer";
 import { isSnippetLanguageSupported, runSnippet, supportedSnippetLanguages } from "@infra/sandbox/docker-sandbox";
 import { compareSnippets, refactorSnippet, type SnippetComparison, type SnippetRefactorResult } from "@infra/ai/code-review-chain";
 import { scanOwaspPatterns, type OwaspFinding } from "@infra/security/owasp-patterns";
@@ -22,6 +22,8 @@ import type { StaticFinding } from "@infra/static-analysis/eslint-analyzer";
 import type { RawMetric } from "@modules/scoring/scoring.service";
 import { componentStatusOf, deriveEvaluation, type EvaluationDerivation } from "@modules/scoring/derivation";
 import { collectTraceEvidence, type TraceEvidence } from "@infra/signals/trace-evidence";
+import { computeCoverage, type IsoCoverage } from "@modules/scoring/quality-model/coverage";
+import { workspaceObservations } from "@modules/scoring/quality-model/observations";
 import { computeScoreHonesty, type ScoreHonesty } from "@modules/scoring/score-honesty";
 import { WORKSPACE_METRIC_VERSION, WORKSPACE_POLICY_ID } from "@shared/pipeline-versions";
 import { securityDetectorCoverage, type DetectorCoverage, type DetectorId } from "@infra/security/detector-coverage";
@@ -163,6 +165,9 @@ export interface EcqsAudit extends ScoreHonesty {
   detectorCoverage: Record<DetectorId, DetectorCoverage>;
   // Filled in by the controller, which is the only place the weight resolution is known.
   weightResolution?: WeightResolution;
+  // How this run maps onto the ISO/IEC 25010 quality model: which sub-characteristics had evidence, what happened to each signal
+  // (extracted, could not be extracted, not applicable) and what ECQS cannot assess at all. A read-only view; it changes no score.
+  iso25010?: IsoCoverage;
 }
 
 export interface EcqsReport {
@@ -265,7 +270,7 @@ const ECQS_COMPONENT_DESCRIPTIONS: Record<string, string> = {
   security: "Presence of hardcoded secrets and OWASP-pattern vulnerabilities (SQL injection, XSS, path traversal, etc.).",
   testing: "How well the code is exercised by tests — neutral (70) for a single snippet with no test suite to measure.",
   documentation: "Coverage of doc comments (JSDoc, docstrings) on functions and classes.",
-  performance: "Cyclomatic complexity of functions — how many independent paths through the code a reader/tester must consider.",
+  performance: "Cyclomatic complexity of functions — how many independent paths through the code a reader/tester must consider. In ISO/IEC 25010 terms this is a maintainability attribute (testability, analysability), not performance efficiency.",
 };
 
 const ECQS_METRIC_DESCRIPTIONS: Record<string, string> = {
@@ -309,7 +314,8 @@ function buildEcqsReport(
   dependencyChecks: DependencyCheckStatus,
   detectorCoverage: Record<DetectorId, DetectorCoverage>,
   totalLoc: number,
-  profileWeights: WeightMap
+  profileWeights: WeightMap,
+  language: string
 ): { report: EcqsReport; derivation: EvaluationDerivation } {
   const covered = (id: DetectorId) => detectorCoverage[id] !== "UNSUPPORTED";
   const metrics: RawMetric[] = [
@@ -344,6 +350,17 @@ function buildEcqsReport(
     policyId: WORKSPACE_POLICY_ID,
     dependencyChecks,
     detectorCoverage,
+    iso25010: computeCoverage(
+      workspaceObservations({
+        language,
+        derivationSignals: derivation.signals.map((x) => ({ name: x.name, normalised: x.normalised })),
+        eslintApplied: isStaticAnalysisLanguageSupported(language),
+        detectorCoverage,
+        dependencyChecks,
+        // Extracted by the Workspace but not part of the ECQS total (the reliability pair feeds the separate PRI index).
+        extracted: ["errorHandlingCoveragePercent", "loggingCoveragePercent", "circularDependencyCount", "godClassCandidates"],
+      })
+    ),
   };
 
   const breakdown: Record<string, EcqsBreakdownEntry> = {};
@@ -470,7 +487,8 @@ export async function analyzeStaticDetailed(
       dependencyChecks,
       securityDetectorCoverage(language),
       totalLoc,
-      weights
+      weights,
+      language
     );
   return {
     result: { ...eslintResult, security, signals, ecqs: built.report },

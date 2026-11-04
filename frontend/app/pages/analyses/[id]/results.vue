@@ -70,7 +70,7 @@ const COMPONENT_ROWS: { key: string; label: string; description: string }[] = [
   { key: "security", label: "Security", description: "OWASP patterns, secrets, and dependency CVEs" },
   { key: "testing", label: "Testing", description: "Test-to-code ratio and dynamic suite results" },
   { key: "documentation", label: "Documentation", description: "Doc comments over functions and classes" },
-  { key: "performance", label: "Performance", description: "Cyclomatic complexity of functions" },
+  { key: "performance", label: "Complexity", description: "Cyclomatic complexity of functions (a maintainability attribute, not run-time performance)" },
 ];
 
 // Same 4-tier benchmark the workspace snippet report uses
@@ -130,8 +130,8 @@ const SIGNAL_METADATA: Record<string, SignalMeta> = {
   avgEfferentCoupling: { label: "Avg. Efferent Coupling", unit: "count", category: "Architecture" },
   godClassCandidates: { label: "God Class Candidates", unit: "count", category: "Architecture" },
   circularDependencyCount: { label: "Circular Dependencies", unit: "count", category: "Architecture" },
-  avgCyclomaticComplexity: { label: "Avg. Cyclomatic Complexity", unit: "count", category: "Performance" },
-  functionsOverThreshold: { label: "Functions Over Complexity Threshold", unit: "count", category: "Performance" },
+  avgCyclomaticComplexity: { label: "Avg. Cyclomatic Complexity", unit: "count", category: "Complexity" },
+  functionsOverThreshold: { label: "Functions Over Complexity Threshold", unit: "count", category: "Complexity" },
   testToCodeRatio: { label: "Test-to-Code Ratio", unit: "score", category: "Testing", decimals: 2 },
   errorHandlingCoveragePercent: { label: "Error Handling Coverage", unit: "%", category: "Reliability" },
   loggingCoveragePercent: { label: "Logging Coverage", unit: "%", category: "Reliability" },
@@ -279,7 +279,7 @@ const groupedSignalRows = computed(() => {
     groups.get(category)!.push(row);
   }
 
-  const CATEGORY_ORDER = ["Maintainability", "Architecture", "Security", "Testing", "Documentation", "Performance", "Reliability", "AI Review", "Other"];
+  const CATEGORY_ORDER = ["Maintainability", "Architecture", "Security", "Testing", "Documentation", "Complexity", "Reliability", "AI Review", "Other"];
   return CATEGORY_ORDER.filter((c) => groups.has(c)).map((category) => ({
     category,
     rows: groups.get(category)!.sort((a, b) => a.label.localeCompare(b.label)),

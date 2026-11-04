@@ -127,7 +127,7 @@ const COMPONENT_ROWS: { key: string; label: string }[] = [
   { key: "security", label: "Security" },
   { key: "testing", label: "Testing" },
   { key: "documentation", label: "Documentation" },
-  { key: "performance", label: "Performance" },
+  { key: "performance", label: "Complexity" },
 ];
 
 function interpretationColor(interpretation: string) {
@@ -213,6 +213,14 @@ async function deleteRun() {
         >
           <span class="material-symbols-outlined text-[16px]">edit_note</span>
           Open in workspace
+        </NuxtLink>
+        <NuxtLink
+          v-if="run.trace"
+          :to="`/workspace/verify/${run.id}`"
+          class="px-3 py-1.5 rounded border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors flex items-center gap-1.5 text-body-sm font-medium"
+        >
+          <span class="material-symbols-outlined text-[16px]">verified</span>
+          Verify trace
         </NuxtLink>
         <button
           :disabled="exportingPdf || traceMode === 'trace'"

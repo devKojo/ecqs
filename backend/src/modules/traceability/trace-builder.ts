@@ -10,7 +10,11 @@ import { HIGH_ENTROPY_MIN_LENGTH, HIGH_ENTROPY_THRESHOLD } from "@infra/signals/
 import type { EvaluationDerivation, SignalDerivation } from "@modules/scoring/derivation";
 import { getMethod } from "@modules/scoring/method-registry";
 import type { StaticAnalysisWithSignalsResult, DynamicAnalysisResult } from "@modules/workspace/workspace.service";
+import { DIMENSION_MAPPINGS, ISO_MAPPING_VERSION } from "@modules/scoring/quality-model/signal-map";
+import { findSub, ISO_25010_2011 } from "@modules/scoring/quality-model/iso25010-model";
+import type { IsoCoverage } from "@modules/scoring/quality-model/coverage";
 import { chainEvents, shortHash } from "./trace-chain";
+import type { ComponentKey } from "@modules/scoring/derivation";
 import { locateSnippet } from "./locate";
 import { recordRule, rulebookHash, type RuleUse } from "./rulebook";
 import { verifyTrace } from "./trace-verify";
@@ -389,6 +393,16 @@ const COMPONENT_LABEL: Record<string, string> = {
   performance: "performance",
 };
 
+// "ISO/IEC 25010 · Maintainability › Testability (proxy)": where the standard places the dimension, and how directly.
+const STRENGTH_TEXT = { DIRECT: "direct", SUB_CHARACTERISTIC: "sub-characteristic", PROXY: "proxy", ECQS_ADDITION: "ECQS addition, no 25010 attribute" } as const;
+function isoTag(component: ComponentKey): string {
+  const m = DIMENSION_MAPPINGS.find((d) => d.dimension === component);
+  if (!m) return "iso25010 · no mapping";
+  const characteristic = ISO_25010_2011.find((c) => c.id === m.characteristicId)?.name ?? m.characteristicId;
+  const sub = m.subId ? findSub(m.subId)?.sub.name : null;
+  return `via iso25010@${ISO_MAPPING_VERSION} · ${characteristic}${sub ? ` › ${sub}` : ""} (${STRENGTH_TEXT[m.strength]})`;
+}
+
 function aggregateStage(derivation: EvaluationDerivation, rules: RuleBook): TraceNode {
   const checks = derivation.components.map((c) => {
     const label = COMPONENT_LABEL[c.component]!;
@@ -406,7 +420,8 @@ function aggregateStage(derivation: EvaluationDerivation, rules: RuleBook): Trac
     return check("pass", label, `mean(${scores.map(num).join(", ")}) = ${num(c.value)}`, [ruleNode("pass", "agg.mean", `${plural(c.signals.length, "signal")}: ${c.signals.map((n) => SIGNAL_LABEL[n] ?? n).join(", ")}`)]);
   });
   const failed = checks.filter((c) => c.g === "fail").length;
-  return stage("AGGREGATE", `${checks.length - failed} measured${failed ? ` · ${failed} fixed` : ""}`, checks);
+  const tagged = checks.map((c, i) => ({ ...c, k: [...(c.k ?? []), via(isoTag(derivation.components[i]!.component))] }));
+  return stage("AGGREGATE", `${checks.length - failed} measured${failed ? ` · ${failed} fixed` : ""}`, tagged);
 }
 
 function bandOf(score: number, benchmarks: readonly { min: number; label: string }[]): string {
@@ -451,6 +466,7 @@ interface AssembleInput {
   derivation: EvaluationDerivation | null;
   rules: RuleBook;
   refs?: Trace["refs"];
+  iso25010?: IsoCoverage | null;
   createdAt?: string;
 }
 
@@ -509,6 +525,7 @@ function assemble(input: AssembleInput): Trace {
     source: input.source,
     derivation: input.derivation,
     ...(input.refs ? { refs: input.refs } : {}),
+    ...(input.iso25010 !== undefined ? { iso25010: input.iso25010 } : {}),
     createdAt: input.createdAt ?? new Date().toISOString(),
   };
 }
@@ -550,6 +567,7 @@ export function buildStaticTrace(input: StaticTraceInput): Trace {
     source: facts,
     derivation: input.derivation,
     rules,
+    iso25010: input.result.ecqs.audit?.iso25010 ?? null,
     createdAt: input.createdAt,
   });
 }

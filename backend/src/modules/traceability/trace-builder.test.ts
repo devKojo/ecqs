@@ -131,6 +131,30 @@ describe("static trace", () => {
     expect(() => buildProof(t)).toThrow(ExportRefusedError);
   });
 
+  it("tags every AGGREGATE check with where the standard places the dimension, never claiming more than the mapping", async () => {
+    const t = await staticTrace(PY, "python");
+    const aggregate = t.nodes.find((n) => n.n === "AGGREGATE")!;
+    const tags = aggregate.k!.map((c) => c.k!.find((x) => x.t === "via" && x.d.includes("iso25010"))!.d);
+    expect(tags).toHaveLength(6);
+    expect(tags.find((d) => d.includes("Modularity"))).toContain("(sub-characteristic)");
+    expect(tags.find((d) => d.includes("no 25010 attribute"))).toContain("Analysability");
+    // Performance is a Maintainability proxy, never Performance efficiency.
+    expect(tags.some((d) => d.includes("Performance efficiency"))).toBe(false);
+    expect(tags.filter((d) => d.includes("Testability") && d.includes("(proxy)"))).toHaveLength(2);
+  });
+
+  it("carries the ISO/IEC 25010 coverage in the trace and in the proof export", async () => {
+    const t = await staticTrace(PY, "python");
+    expect(t.iso25010?.totals.subCharacteristics).toBe(31);
+    expect(buildProof(t).iso25010).toEqual(t.iso25010);
+  });
+
+  it("keeps the tag out of the hash chain's check events, so tagging cannot break verification", async () => {
+    const t = await staticTrace(PY, "python");
+    expect(verifyTrace(t).ok).toBe(true);
+    expect(t.events.every((e) => !e.detail.includes("iso25010"))).toBe(true);
+  });
+
   it("exports a proof for a saved, verified run", async () => {
     const t = await staticTrace(PY, "python");
     const proof = buildProof(t);

@@ -533,7 +533,7 @@ const COMPONENT_ROWS: { key: string; label: string }[] = [
   { key: "security", label: "Security" },
   { key: "testing", label: "Testing" },
   { key: "documentation", label: "Documentation" },
-  { key: "performance", label: "Performance" },
+  { key: "performance", label: "Complexity" },
 ];
 // Component scores for the radar overlay, one record per source.
 const radarValues = computed(() => {

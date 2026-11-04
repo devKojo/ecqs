@@ -1,4 +1,5 @@
 import type { EvaluationDerivation } from "@modules/scoring/derivation";
+import type { IsoCoverage } from "@modules/scoring/quality-model/coverage";
 
 // The stored Trace (traceability spec 3, 4, 5 and 8). One document per run, built when the run completes and saved with
 // it, so history shows the rules and numbers as they were then. The node shape is the shape the terminal draws:
@@ -100,6 +101,8 @@ export interface Trace {
   source: TraceSourceFacts | null;
   /** Static runs: the stored inputs the formulas are recomputed from. No source text. */
   derivation: EvaluationDerivation | null;
+  /** Static runs: how the run maps onto the ISO/IEC 25010 quality model (a read-only view; no score depends on it). */
+  iso25010?: IsoCoverage | null;
   /** Compare runs: the two static traces this comparison refers to. */
   refs?: { A: string | null; B: string | null };
   createdAt: string;
