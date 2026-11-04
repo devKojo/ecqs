@@ -192,8 +192,30 @@ watch(actionError, (message) => {
   if (message) toast.push(message.split("\n")[0] ?? message, { tone: "error", duration: 8000 });
 });
 
+// The action bar is fixed to the bottom on large screens and wraps to two rows once the Report|Trace switch is in it, so its
+// height is measured instead of assumed. The page reserves exactly that much room under the last section, and the results
+// scroll to the top of the view, not "nearest", which would leave them under the bar.
+const actionBarEl = ref<HTMLElement | null>(null);
+const actionBarHeight = ref(96);
+let actionBarObserver: ResizeObserver | null = null;
+// Watches the ref rather than reading it in onMounted: the bar may render after the page's first paint.
+watch(
+  actionBarEl,
+  (el) => {
+    actionBarObserver?.disconnect();
+    if (!el || typeof ResizeObserver === "undefined") return;
+    actionBarHeight.value = el.offsetHeight;
+    actionBarObserver = new ResizeObserver(() => {
+      actionBarHeight.value = el.offsetHeight;
+    });
+    actionBarObserver.observe(el);
+  },
+  { flush: "post" },
+);
+onBeforeUnmount(() => actionBarObserver?.disconnect());
+
 function scrollToResults(id: string) {
-  nextTick(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+  nextTick(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }));
 }
 // Which of the refactor suggestions the slider is showing.
 const refactorIndex = ref(0);
@@ -872,7 +894,7 @@ async function runCompare() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-4 -m-4 p-4 sm:-m-margin sm:p-margin pb-6 lg:pb-24 min-h-[calc(100dvh-64px)]">
+  <div class="flex flex-col gap-4 -m-4 p-4 sm:-m-margin sm:p-margin pb-6 lg:pb-[calc(var(--action-bar-h)+1.5rem)] min-h-[calc(100dvh-64px)]" :style="{ '--action-bar-h': `${actionBarHeight}px` }">
     <div class="flex flex-wrap items-start justify-between gap-4">
       <div>
         <h1 class="font-display-lg text-display-lg text-on-surface mb-1">Code Comparison Workspace</h1>
@@ -1162,6 +1184,7 @@ async function runCompare() {
     </section>
 
     <section
+      ref="actionBarEl"
       class="rounded-lg border lg:rounded-none lg:border-x-0 lg:border-b-0 px-3 lg:px-margin lg:fixed lg:bottom-0 lg:left-64 lg:z-20 py-3 lg:py-4 flex flex-wrap items-center gap-4 bg-surface-container border-t border-outline-variant shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
       :class="isResizingDrawer ? '' : 'transition-[right] duration-300'"
       :style="{ right: drawerOpen && hasDrawerContent ? `${drawerWidth}px` : '0px' }"
