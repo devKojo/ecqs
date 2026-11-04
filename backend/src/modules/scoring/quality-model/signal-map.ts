@@ -67,9 +67,9 @@ export interface DimensionMapping {
 }
 
 export const DIMENSION_MAPPINGS: readonly DimensionMapping[] = [
-  { dimension: "maintainability", characteristicId: "maintainability", subId: null, strength: "DIRECT", note: "Same characteristic. Note that four other ECQS dimensions are also Maintainability sub-characteristics." },
+  { dimension: "maintainability", characteristicId: "maintainability", subId: null, strength: "DIRECT", note: "Four other ECQS dimensions are also Maintainability sub-characteristics." },
   { dimension: "architecturalIntegrity", characteristicId: "maintainability", subId: "maintainability.modularity", strength: "SUB_CHARACTERISTIC", note: "Cycles and oversized classes are modularity concerns. ECQS also fixes this dimension at 100 in the Workspace, where it is not measured." },
-  { dimension: "security", characteristicId: "security", subId: null, strength: "DIRECT", note: "Same characteristic. Authenticity and non-repudiation are not assessed." },
+  { dimension: "security", characteristicId: "security", subId: null, strength: "DIRECT", note: "Authenticity and non-repudiation are not assessed." },
   { dimension: "testing", characteristicId: "maintainability", subId: "maintainability.testability", strength: "PROXY", note: "Test-to-code ratio shows tests exist; it does not measure testability. Fixed at 70 in the Workspace, where it is not measured." },
   { dimension: "documentation", characteristicId: "maintainability", subId: "maintainability.analysability", strength: "ECQS_ADDITION", note: "The standard has no documentation attribute. Documentation is kept as an ECQS addition that supports analysability." },
   { dimension: "performance", characteristicId: "maintainability", subId: "maintainability.testability", strength: "PROXY", note: "Its only signal is cyclomatic complexity, which is not ISO Performance efficiency (time behaviour, resource utilization, capacity). Nothing in ECQS measures those yet." },
