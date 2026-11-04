@@ -53,6 +53,10 @@ export interface Trace {
   rulebook: { head: string; rules: TraceRuleRecord[] };
   counts: { p: number; f: number };
   saved: boolean;
+  /** The hash chain: one event per check. The verification page shows how many. */
+  events?: { seq: number; stage: string; check: string; result: TraceGlyph }[];
+  /** Hashes and size only; the trace never carries source text. */
+  source?: { filename: string; language: string; lines: number; bytes: number; rawHash: string; canonicalHash: string } | null;
   createdAt: string;
 }
 

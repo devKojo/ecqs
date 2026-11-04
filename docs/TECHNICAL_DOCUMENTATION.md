@@ -935,6 +935,7 @@ Every Workspace run (static, dynamic, refactor, compare) builds a **Trace** when
 | Read, verify, export proof | `modules/traceability/trace.service.ts`; routes under `/api/workspace-history/:id/trace` |
 | Per-instance evidence (functions, literals, windows) | `infrastructure/signals/trace-evidence.ts` |
 | UI | `ModeSwitch`, `TraceTerminal`, `TraceLine`, `TraceRulebook`, `TraceSpinner`, `TraceProgressBar`; `useTrace`, `useTraceMode` |
+| Verification page (`/workspace/verify/:id`) | `frontend/app/pages/workspace/verify/[id].vue`: the rulebook table (filter, search, stored definitions), a live re-check of the 7 verify checks, and the proof export. Linked from the run page as "Verify trace". Shortcuts: `b` search, `v` re-verify, `x` export |
 
 How it stays honest:
 
