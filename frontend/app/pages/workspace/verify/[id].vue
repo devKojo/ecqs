@@ -234,6 +234,8 @@ const breadcrumbs = computed(() => [
         </div>
       </div>
 
+      <IsoCoveragePanel v-if="trace.iso25010" :coverage="trace.iso25010" class="bg-surface-container rounded-xl border border-outline-variant overflow-hidden" />
+
       <!-- Rulebook -->
       <section class="bg-surface-container rounded-xl border border-outline-variant overflow-hidden" aria-label="Rulebook">
         <div class="p-container-padding pb-3 flex flex-col md:flex-row md:items-center justify-between gap-3">

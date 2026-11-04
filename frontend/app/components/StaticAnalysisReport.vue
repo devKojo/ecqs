@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { IsoCoverage } from "~/types/iso25010";
+
 interface StaticFinding {
   line: number;
   column: number;
@@ -83,6 +85,7 @@ export interface StaticResult {
     interpretation: string;
     methodology: EcqsMethodology;
     breakdown: Record<string, EcqsBreakdownEntry>;
+    audit?: { iso25010?: IsoCoverage };
   };
 }
 export type SectionKey = "breakdown" | "methodology" | "summary" | "security" | "eslint";
@@ -98,11 +101,23 @@ const COMPONENT_ROWS: { key: string; code: string; label: string; description: s
   { key: "maintainability", code: "MS", label: "Maintainability", description: "Lint hygiene, duplication, and function size" },
   { key: "architecturalIntegrity", code: "AIS", label: "Architectural Integrity", description: "Circular dependencies and god classes" },
   { key: "security", code: "SS", label: "Security", description: "OWASP patterns and hardcoded secrets" },
-  { key: "testing", code: "TS", label: "Testing & Fault Tolerance", description: "Error handling and test coverage" },
+  { key: "testing", code: "TS", label: "Testing", description: "Test-to-code ratio (fixed at 70 for a single snippet, where it is not measured)" },
   { key: "documentation", code: "DS", label: "Documentation", description: "Doc comments over functions and classes" },
-  { key: "performance", code: "PS", label: "Performance & Efficiency", description: "Cyclomatic complexity of functions" },
+  { key: "performance", code: "PS", label: "Complexity", description: "Cyclomatic complexity of functions (a maintainability attribute, not run-time performance)" },
 ];
 const COMPONENT_KEYS = new Set(COMPONENT_ROWS.map((c) => c.key));
+
+// "ISO/IEC 25010: Maintainability › Modularity (sub-characteristic)": where the standard places each ECQS dimension, from the
+// run's own coverage block, so the report never states a placement the backend did not record.
+const ISO_STRENGTH: Record<string, string> = { DIRECT: "same characteristic", SUB_CHARACTERISTIC: "sub-characteristic", PROXY: "proxy", ECQS_ADDITION: "ECQS addition, no 25010 attribute" };
+function isoTag(key: string): string | null {
+  const iso = props.result.ecqs.audit?.iso25010;
+  const d = iso?.dimensions.find((x) => x.dimension === key);
+  if (!iso || !d) return null;
+  const characteristic = iso.characteristics.find((c) => c.id === d.characteristicId);
+  const sub = d.subId ? characteristic?.subs.find((s) => s.id === d.subId)?.name : null;
+  return `ISO/IEC 25010: ${characteristic?.name ?? d.characteristicId}${sub ? ` › ${sub}` : ""} (${ISO_STRENGTH[d.strength]})`;
+}
 
 // Mirrors the subset of frontend/app/pages/analyses/[id]/results.vue's
 // SIGNAL_METADATA relevant to the metrics a single-snippet ECQS report can
@@ -377,6 +392,7 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
             <td class="px-4 py-2">
               <div class="font-semibold text-on-surface">{{ c.label }}</div>
               <div class="text-[11px] text-secondary">{{ c.description }}</div>
+              <div v-if="isoTag(c.key)" class="text-[10px] text-primary font-code-sm mt-0.5">{{ isoTag(c.key) }}</div>
             </td>
             <td class="px-4 py-2 text-center font-code-sm text-code-sm text-secondary">{{ Math.round((c.entry?.weight ?? 0) * 100) }}%</td>
             <td class="px-4 py-2 min-w-[140px]">
@@ -411,6 +427,8 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
       </div>
     </template>
   </div>
+
+  <IsoCoveragePanel :coverage="result.ecqs.audit?.iso25010" />
 
   <div class="border-b border-outline-variant">
     <button

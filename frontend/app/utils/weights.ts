@@ -11,7 +11,7 @@ export const WEIGHT_LABELS: Record<WeightKey, string> = {
   ss: "Security",
   ts: "Testing",
   ds: "Documentation",
-  ps: "Performance",
+  ps: "Complexity",
 };
 
 // 0.35 -> "35%", 0.125 -> "12.5%", 0 -> "0%". One decimal at most, never a trailing ".0", so a profile with a

@@ -1,4 +1,5 @@
 import type { Trace } from "~/types/trace";
+import type { IsoCoverage } from "~/types/iso25010";
 
 export interface Side {
   filename: string;
@@ -101,6 +102,7 @@ export interface StaticResult {
     interpretation: string;
     methodology: EcqsMethodology;
     breakdown: Record<string, EcqsBreakdownEntry>;
+    audit?: { iso25010?: IsoCoverage };
   };
   runId?: string | null;
   // The Trace for this run (Trace mode). Null when none could be built; absent on older stored results.

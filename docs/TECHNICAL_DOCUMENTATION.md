@@ -444,7 +444,7 @@ Under **Security-Critical** $(0.20, 0.25, 0.35, 0.10, 0.05, 0.05)$ the same evid
 | Test ratio | Zaidman et al. 2011; Mockus et al. 2009 | Coverage weakly tracks effectiveness (Inozemtseva & Holmes 2014) |
 | Logging / error handling | Yuan et al. 2012 | Per-file presence is crude |
 | Weighted sum | Keeney & Raiffa 1976; Triantaphyllou 2000; Saaty 1990 | Weights set by judgement, not AHP |
-| Quality-model structure | ISO/IEC 25010; Wagner et al. 2015 (Quamoco) | Far smaller than Quamoco |
+| Quality-model structure | ISO/IEC 25010 (model only, no formulas); Wagner et al. 2015 (Quamoco) | Mapped, not derived: see §6.9. Far smaller than Quamoco |
 | Technical debt | Cunningham 1992; Letouzey 2012 (SQALE) | Unit costs illustrative |
 | Decay over time | Lehman 1980 | Qualitative |
 
@@ -468,6 +468,40 @@ Under **Security-Critical** $(0.20, 0.25, 0.35, 0.10, 0.05, 0.05)$ the same evid
 | Benchmark repository, BDS | Not implemented |
 | Versioned weight profiles | Not versioned; weights snapshotted per evaluation |
 | AI hallucination mitigation (spec §7) | Partial: Zod output, verbatim-quote rule, text-match before applying (§8.3) |
+
+### 6.9 Alignment with ISO/IEC 25010
+
+ISO/IEC 25010 is a product quality **model**: 8 characteristics and 31 sub-characteristics (2011 edition). It gives no formulas and no thresholds; measures belong to ISO/IEC 25023 and the evaluation process to ISO/IEC 25040. ECQS therefore claims **alignment with the model, not compliance with the standard**, and does not say its dimensions are "derived from" it. Every ECQS signal is an indirect indicator (a *proxy*) of the sub-characteristic it is mapped to.
+
+Each Workspace result carries an `ecqs.audit.iso25010` block and the report shows it (the ISO/IEC 25010 coverage section, and a tag under each dimension). The block is read-only: no score depends on it.
+
+**Where the six ECQS dimensions sit in the standard**
+
+| ECQS dimension | ISO/IEC 25010 | Relationship |
+|---|---|---|
+| Maintainability | Maintainability | Same characteristic. Four other ECQS dimensions are also Maintainability sub-characteristics. |
+| Architectural Integrity | Maintainability › Modularity | Sub-characteristic. Fixed at 100 in the Workspace, where it is not measured. |
+| Security | Security | Same characteristic. Authenticity and non-repudiation are not assessed. |
+| Testing | Maintainability › Testability | Proxy: the test-to-code ratio shows tests exist; it does not measure testability. Fixed at 70 in the Workspace. |
+| Documentation | none (supports Analysability) | ECQS addition. The standard has no documentation attribute. |
+| Complexity (formerly "Performance") | Maintainability › Testability | Proxy. Its only signal is cyclomatic complexity, which is **not** ISO Performance efficiency. |
+
+**What ECQS can reach.** Of the 31 sub-characteristics, 10 have at least one ECQS signal, 8 are reachable with measurement that does not exist yet (sandbox timing and resource probes, authentication and retry patterns, installability, accessibility lint for web code, user-supplied tests), and 13 cannot be assessed from source code (they need requirements, users, a user interface or a running environment). Those counts are ECQS's own judgement, recorded with a reason on every sub-characteristic.
+
+| Characteristic | ECQS today |
+|---|---|
+| Maintainability | Evidence for all five sub-characteristics, spread across five dimensions |
+| Security | Confidentiality, integrity, accountability (a weak logging proxy); authenticity planned; non-repudiation out of scope |
+| Reliability | Maturity and fault tolerance as proxies. Error-handling and logging coverage are extracted but feed the separate PRI index, not the ECQS total |
+| Performance efficiency | None. Time behaviour and resource utilization are planned as sandbox probes (a proxy at snippet scale) |
+| Portability | None. Installability and adaptability are planned |
+| Functional suitability, Usability, Compatibility | Not assessable from code (correctness and accessibility are possible later with user tests and web markup) |
+
+**Signal states.** The coverage view reports what happened to each signal: *extracted*, *cannot be extracted* (no rules for the language, a failed lookup) or *not applicable* (no manifest, or Repo Analysis only). One case is shown that the score still treats as measured: ESLint cannot lint non-JavaScript/TypeScript input, yet its densities are passed to the score as zero findings. The report marks these signals "cannot be extracted" and states the stand-in value that was scored. This is disclosure only; the score is unchanged.
+
+**Verification status of the mapping data.** `modules/scoring/quality-model/iso25010-model.ts` records, per sub-characteristic, the public page that listed its name when the model was written. Sub-characteristics with no source (for example Analysability and Testability) come from background knowledge and have **not** been confirmed against an openable source; the UI marks them †. The 2023 edition (Interaction capability, Flexibility, Safety, and some renamed sub-characteristics) is shown only as notes and is not verified. No ISO/IEC 25023 measure identifiers are attached because the standard text could not be consulted. Someone with the purchased standard should check these before the model is cited in a publication.
+
+The 2011 edition also defines a quality-in-use model (effectiveness, efficiency, satisfaction, freedom from risk, context coverage). It needs real users and is outside ECQS.
 
 ---
 
@@ -961,4 +995,5 @@ Not yet built: live streaming of per-check events (the trace appears when the ru
 | LLM prompts and schemas | `infrastructure/ai/code-review-chain.ts` |
 | Upload / ZIP limits | `modules/workspace/upload/zip-extract.ts` and `frontend/app/composables/useSourceUpload.ts` |
 | Language detection | `frontend/app/utils/detect-language.ts` |
+| Which ISO/IEC 25010 sub-characteristic a signal or dimension is mapped to | `modules/scoring/quality-model/signal-map.ts` (the model's own structure: `iso25010-model.ts`). Not part of the method hash, so it needs no version bump |
 | A Trace rule, line or check | `modules/traceability/trace-builder.ts` and `rulebook.ts`; the evidence behind a signal is in `infrastructure/signals/trace-evidence.ts` |

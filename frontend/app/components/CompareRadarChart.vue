@@ -32,7 +32,7 @@ const AXES = [
   { label: ["Security"], key: "security" },
   { label: ["Testing"], key: "testing" },
   { label: ["Documentation"], key: "documentation" },
-  { label: ["Performance"], key: "performance" },
+  { label: ["Complexity"], key: "performance" },
 ] as const;
 
 function paletteFor(mode: Theme) {
