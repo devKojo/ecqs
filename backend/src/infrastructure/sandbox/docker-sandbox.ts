@@ -12,6 +12,20 @@ const MEMORY_MB = Number(process.env.SANDBOX_MEMORY_MB) || 512;
 const HANG_GRACE_MS = 15_000;
 // A pasted snippet should finish quickly; repo-level stages (clone, install, test) get the full limit.
 const SNIPPET_TIMEOUT_SECONDS = Number(process.env.SANDBOX_SNIPPET_TIMEOUT_SECONDS) || 30;
+const SANDBOX_CPUS = 1;
+const SANDBOX_PIDS = 128;
+// The limits a pasted snippet runs under. runSnippet and runInSandbox read these, and the Trace records them, so the
+// limits on record are the limits that were enforced.
+export const SNIPPET_SANDBOX_LIMITS = {
+  image: SANDBOX_IMAGE,
+  network: false,
+  memoryMb: MEMORY_MB,
+  vcpus: SANDBOX_CPUS,
+  pids: SANDBOX_PIDS,
+  timeoutSeconds: SNIPPET_TIMEOUT_SECONDS,
+  hangGraceSeconds: HANG_GRACE_MS / 1000,
+  outputLimit: 10_000,
+} as const;
 // `timeout` exits 124 when it had to stop the command, 137 when it was SIGKILLed.
 const TIMEOUT_EXIT_CODES = new Set([124, 137]);
 
@@ -107,8 +121,8 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
     WorkingDir: "/workspace",
     HostConfig: {
       Memory: MEMORY_MB * 1024 * 1024,
-      NanoCpus: 1_000_000_000,
-      PidsLimit: 128,
+      NanoCpus: SANDBOX_CPUS * 1_000_000_000,
+      PidsLimit: SANDBOX_PIDS,
       NetworkMode: network ? "bridge" : "none",
       // No Linux capabilities and no privilege escalation (setuid binaries) for anything running in the sandbox.
       CapDrop: ["ALL"],
@@ -330,9 +344,9 @@ export async function runSnippet(code: string, language: string): Promise<Sandbo
       CSPROJ: CSHARP_CSPROJ,
     },
     script: SNIPPET_SCRIPT,
-    outputLimit: 10_000,
-    network: false,
+    outputLimit: SNIPPET_SANDBOX_LIMITS.outputLimit,
+    network: SNIPPET_SANDBOX_LIMITS.network,
     isolated: true,
-    timeoutSeconds: SNIPPET_TIMEOUT_SECONDS,
+    timeoutSeconds: SNIPPET_SANDBOX_LIMITS.timeoutSeconds,
   });
 }

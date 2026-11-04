@@ -921,6 +921,32 @@ All endpoints are under `/api`; **Auth** = bearer JWT.
 | WSM / MCDA | Weighted sum model / multi-criteria decision analysis |
 | Soft delete | `deletedAt` set; hidden but restorable until purged |
 
+### 16.3a The Trace (Workspace)
+
+Every Workspace run (static, dynamic, refactor, compare) builds a **Trace** when it completes: one terminal-style log that proves how the result was made. A Report | Trace switch in the run bar chooses between the instant report (default) and the Trace. Both read the same run, so switching never re-runs an analysis.
+
+| Piece | Where |
+|---|---|
+| Trace document and node shape | `modules/traceability/workspace-trace.types.ts` |
+| Builders (static, dynamic, refactor, compare) | `modules/traceability/trace-builder.ts` |
+| Rule definitions (id, statement, formula, path) | `modules/traceability/rulebook.ts` |
+| Hash chain (one event per check) | `modules/traceability/trace-chain.ts` |
+| Verify (v-01 to v-07) | `modules/traceability/trace-verify.ts` |
+| Read, verify, export proof | `modules/traceability/trace.service.ts`; routes under `/api/workspace-history/:id/trace` |
+| Per-instance evidence (functions, literals, windows) | `infrastructure/signals/trace-evidence.ts` |
+| UI | `ModeSwitch`, `TraceTerminal`, `TraceLine`, `TraceRulebook`, `TraceSpinner`, `TraceProgressBar`; `useTrace`, `useTraceMode` |
+
+How it stays honest:
+
+- **One engine.** The log is built from the run's own derivation, evidence and result. It never recomputes a score, and `trace-evidence.test.ts` proves that each aggregate recomputed from the evidence equals the real extractor's value.
+- **Not measured is a failure.** A detector with no rules for the language, a failed OSV lookup, and a component that fell back to a constant each show a ✗ where they began. Signals that depend on one are marked, not counted again.
+- **Nothing sensitive.** String literals are reduced to line, length and entropy, no source text is stored, and v-07 scans the trace for secret patterns.
+- **Stored with the run.** `WorkspaceRun.trace` holds the document, so history shows the rules as they were. Runs saved before tracing have none and show "created before tracing". A trace is never rebuilt from a stored result.
+- **Verify and export.** Verify re-checks the chain and recomputes the total and every normalised signal from stored inputs. Export is refused (409) when the run was not saved or integrity fails, and the proof file holds hashes, not source.
+- **Facts come from the code.** Sandbox limits, the AI truncation limit and the model name are read from `SNIPPET_SANDBOX_LIMITS`, `MAX_AI_SNIPPET_CHARS` and `llmModelName`, so the limits on record are the limits enforced.
+
+Not yet built: live streaming of per-check events (the trace appears when the run completes), per-check durations, and `evaluated` counts for the OWASP and API-hazard rules, whose detectors do not report how many candidates they examined (those rules show `fired` only).
+
 ### 16.4 Where to change what
 
 | To change… | Edit |
@@ -934,3 +960,4 @@ All endpoints are under `/api`; **Auth** = bearer JWT.
 | LLM prompts and schemas | `infrastructure/ai/code-review-chain.ts` |
 | Upload / ZIP limits | `modules/workspace/upload/zip-extract.ts` and `frontend/app/composables/useSourceUpload.ts` |
 | Language detection | `frontend/app/utils/detect-language.ts` |
+| A Trace rule, line or check | `modules/traceability/trace-builder.ts` and `rulebook.ts`; the evidence behind a signal is in `infrastructure/signals/trace-evidence.ts` |

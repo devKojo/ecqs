@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@infra/database/prisma";
+import type { Trace } from "@modules/traceability/workspace-trace.types";
 import type {
   SaveWorkspaceRunInput,
   WorkspaceAnalyticsDTO,
@@ -15,6 +16,7 @@ function toDTO(row: {
   sourceA: Prisma.JsonValue;
   sourceB: Prisma.JsonValue;
   result: Prisma.JsonValue;
+  trace: Prisma.JsonValue;
   createdAt: Date;
 }): WorkspaceRunDTO {
   return {
@@ -23,6 +25,7 @@ function toDTO(row: {
     sourceA: row.sourceA as unknown as WorkspaceRunDTO["sourceA"],
     sourceB: row.sourceB as unknown as WorkspaceRunDTO["sourceB"],
     result: row.result,
+    trace: (row.trace as unknown as Trace | null) ?? null,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -47,6 +50,7 @@ export async function saveWorkspaceRun(input: SaveWorkspaceRunInput): Promise<{ 
       sourceA: input.sourceA as unknown as Prisma.InputJsonValue,
       sourceB: (input.sourceB ?? null) as unknown as Prisma.InputJsonValue,
       result: input.result as Prisma.InputJsonValue,
+      ...(input.trace ? { trace: input.trace as unknown as Prisma.InputJsonValue, traceRootHash: input.trace.rootHash } : {}),
     },
   });
   return { id: row.id };

@@ -27,6 +27,13 @@ beforeAll(() => {
   auth = authHeaderFor("88888888-8888-8888-8888-888888888888");
 });
 
+// The service module is auto-mocked, so the detailed analysis the controller now calls is supplied here. The derivation
+// and evidence are empty on purpose: the trace cannot be built from them, which is the "a trace failure never fails a
+// run" case.
+function mockStatic(result: unknown) {
+  vi.mocked(workspaceService.analyzeStaticDetailed).mockResolvedValue({ result, derivation: {}, evidence: {} } as never);
+}
+
 describe("workspace routes", () => {
   beforeEach(() => {
     vi.mocked(workspaceHistoryService.saveWorkspaceRun).mockResolvedValue({ id: "run-id" });
@@ -109,7 +116,7 @@ describe("workspace routes", () => {
         breakdown: {},
       },
     };
-    vi.mocked(workspaceService.analyzeStatic).mockResolvedValue(result);
+    mockStatic(result);
 
     const res = await request(buildApp())
       .post("/api/workspace/static-analysis")
@@ -119,8 +126,11 @@ describe("workspace routes", () => {
     expect(res.body).toEqual({
       ...result,
       runId: "run-id",
+      // The mocked analysis has no derivation, so no trace can be built. The run still succeeds and is saved without one.
+      trace: null,
       audit: expect.objectContaining({ status: "DURABLE", traceId: expect.any(String), rootHash: null }),
     });
+    expect(vi.mocked(workspaceHistoryService.saveWorkspaceRun).mock.calls[0]![0].trace).toBeNull();
     // The id handed to the insert is the one returned as the traceId (generated before the save).
     const saved = vi.mocked(workspaceHistoryService.saveWorkspaceRun).mock.calls[0]![0];
     expect(res.body.audit.traceId).toBe(saved.id);
@@ -128,7 +138,7 @@ describe("workspace routes", () => {
 
   it("POST /static-analysis marks the result NON_DURABLE when the save fails, and still returns the score", async () => {
     vi.mocked(workspaceHistoryService.saveWorkspaceRun).mockRejectedValue(new Error("db down"));
-    vi.mocked(workspaceService.analyzeStatic).mockResolvedValue({
+    mockStatic({
       ecqs: { score: 77, audit: { policyId: "LEGACY_CONSTANTS_V1", metricVersion: "1.2.0", scoreStatus: "INCOMPLETE", measuredScore: 80, measuredWeightShare: 0.65, scoreInterval: { low: 52, high: 87 }, dependencyChecks: { status: "NOT_APPLICABLE" } } },
     } as never);
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -150,7 +160,7 @@ describe("workspace routes", () => {
       weights: { ms: 0.25, ais: 0.2, ss: 0.2, ts: 0.15, ds: 0.1, ps: 0.1 },
       resolution: { source: "FALLBACK_BALANCED", reason: "The weight profile could not be loaded" },
     });
-    vi.mocked(workspaceService.analyzeStatic).mockResolvedValue({ ecqs: { score: 50, audit: { policyId: "LEGACY_CONSTANTS_V1" } } } as never);
+    mockStatic({ ecqs: { score: 50, audit: { policyId: "LEGACY_CONSTANTS_V1" } } } as never);
 
     const res = await request(buildApp())
       .post("/api/workspace/static-analysis")
@@ -188,7 +198,25 @@ describe("workspace routes", () => {
       .set("Authorization", auth)
       .send({ code: "let x=1;", language: "javascript", filename: "a.js" });
     expect(res.status).toBe(201);
-    expect(res.body).toEqual({ ...suggestion, runId: "run-id" });
+    expect(res.body).toMatchObject({ ...suggestion, runId: "run-id", trace: { kind: "refactor", saved: true } });
+    // The trace is saved with the run, under the same id, and its root hash is the one returned.
+    const saved = vi.mocked(workspaceHistoryService.saveWorkspaceRun).mock.calls.at(-1)![0];
+    expect(saved.trace?.rootHash).toBe(res.body.trace.rootHash);
+    expect(res.body.trace.traceId).toBe(saved.id);
+  });
+
+  it("POST /refactor returns a trace marked not saved when the save fails", async () => {
+    vi.mocked(workspaceHistoryService.saveWorkspaceRun).mockRejectedValue(new Error("db down"));
+    vi.mocked(workspaceService.generateSnippetRefactor).mockResolvedValue({ suggestions: [] });
+
+    const res = await request(buildApp())
+      .post("/api/workspace/refactor")
+      .set("Authorization", auth)
+      .send({ code: "let x=1;", language: "javascript", filename: "a.js" });
+    expect(res.status).toBe(201);
+    expect(res.body.runId).toBeNull();
+    expect(res.body.trace.saved).toBe(false);
+    expect(res.body.trace.nodes.at(-1).g).toBe("fail");
   });
 
   it("POST /compare returns a verdict", async () => {
@@ -216,6 +244,7 @@ describe("workspace routes", () => {
       refactorQuality: { A: { score: 90 }, B: { score: 60 } },
       staticRunId: { A: "run-id", B: "run-id" },
       runId: "run-id",
+      trace: null,
       audit: expect.objectContaining({ status: "DURABLE", traceId: expect.any(String) }),
     });
   });

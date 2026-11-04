@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { Trace } from "~/types/trace";
+
 definePageMeta({ middleware: "auth", layout: "app" });
 useHead({ title: "Workspace Run | ECQS" });
 
@@ -97,11 +99,17 @@ interface WorkspaceRunDTO {
   sourceA: WorkspaceRunSource;
   sourceB: WorkspaceRunSource | null;
   result: unknown;
+  /** Null for runs created before tracing existed. */
+  trace?: Trace | null;
   createdAt: string;
 }
 
 const route = useRoute();
 const { request } = useApi();
+
+// The same Report | Trace choice as the Workspace: a saved run opens in the user's current mode (traceability UI spec 2).
+const { mode: traceMode, set: setTraceMode, toggle: toggleTraceMode, restore: restoreTraceMode } = useTraceMode();
+onMounted(restoreTraceMode);
 
 const run = ref<WorkspaceRunDTO | null>(null);
 const loading = ref(true);
@@ -207,7 +215,8 @@ async function deleteRun() {
           Open in workspace
         </NuxtLink>
         <button
-          :disabled="exportingPdf"
+          :disabled="exportingPdf || traceMode === 'trace'"
+          :title="traceMode === 'trace' ? 'Switch to Report to export the PDF' : ''"
           class="px-3 py-1.5 rounded bg-primary text-on-primary hover:bg-primary-container transition-colors flex items-center gap-1.5 text-body-sm font-medium disabled:opacity-60"
           @click="exportPdf"
         >
@@ -254,18 +263,23 @@ async function deleteRun() {
     </div>
 
     <div v-else-if="run" ref="contentRef" class="space-y-4">
-      <div>
-        <h1 class="font-display-lg text-display-lg text-on-surface mb-1">
-          {{ { static: "Static Analysis", dynamic: "Dynamic Analysis", compare: "Comparison", refactor: "Refactor Suggestion" }[run.kind] }}
-        </h1>
-        <p class="text-body-sm text-on-surface-variant">
-          {{ run.sourceA.filename }}<span v-if="run.sourceB"> · {{ run.sourceB.filename }}</span>
-          — {{ new Date(run.createdAt).toLocaleString() }}
-        </p>
+      <div class="flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <h1 class="font-display-lg text-display-lg text-on-surface mb-1">
+            {{ { static: "Static Analysis", dynamic: "Dynamic Analysis", compare: "Comparison", refactor: "Refactor Suggestion" }[run.kind] }}
+          </h1>
+          <p class="text-body-sm text-on-surface-variant">
+            {{ run.sourceA.filename }}<span v-if="run.sourceB"> · {{ run.sourceB.filename }}</span>
+            — {{ new Date(run.createdAt).toLocaleString() }}
+          </p>
+        </div>
+        <ModeSwitch :model-value="traceMode" :trace="run.trace ?? null" :has-result="true" :running="false" @update:model-value="setTraceMode" />
       </div>
 
+      <TraceTerminal v-if="traceMode === 'trace'" :trace="run.trace ?? null" :run-id="run.id" missing="legacy" @toggle-mode="toggleTraceMode" />
+
       <StaticAnalysisReport
-        v-if="staticResult"
+        v-else-if="staticResult"
         :result="staticResult"
         :section-open="sectionOpen"
         @toggle-section="(key) => (sectionOpen[key] = !sectionOpen[key])"

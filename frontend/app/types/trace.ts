@@ -1,0 +1,73 @@
+// The stored Trace document, as the backend sends it (backend/src/modules/traceability/workspace-trace.types.ts). The UI
+// draws the nodes as they are: it never recomputes a formula or a count.
+
+export type TraceGlyph = "pass" | "fail" | "dim";
+export type TraceDecision = "flag" | "info" | "ok" | "ignore" | "none";
+export type TraceNodeType = "stage" | "check" | "rule" | "inst" | "more" | "via" | "cont" | "defn";
+export type TraceKind = "static" | "dynamic" | "refactor" | "compare";
+
+export interface TraceNode {
+  t: TraceNodeType;
+  g?: TraceGlyph;
+  n?: string;
+  d: string;
+  right?: string;
+  dec?: TraceDecision;
+  k?: TraceNode[];
+  open?: boolean;
+  cnt?: { p: number; f: number };
+  ver?: boolean;
+  /** Set by the UI while a line is re-checking. */
+  run?: boolean;
+  /** Assigned by the UI: a stable path used for open/closed state. */
+  id?: string;
+}
+
+export interface TraceRuleRecord {
+  id: string;
+  group: string;
+  statement: string;
+  formula?: string;
+  version: string;
+  hash: string;
+  path: string;
+  evaluated: number | null;
+  fired: number;
+  applied: boolean;
+  decision: TraceDecision;
+  hidden?: number;
+  listHash?: string;
+  note?: string;
+}
+
+export interface Trace {
+  schema: string;
+  kind: TraceKind;
+  traceId: string;
+  prompt: string;
+  rulebookHash: string;
+  rootHash: string;
+  methodSetHash: string | null;
+  result: string;
+  nodes: TraceNode[];
+  rulebook: { head: string; rules: TraceRuleRecord[] };
+  counts: { p: number; f: number };
+  saved: boolean;
+  createdAt: string;
+}
+
+export interface VerifyCheck {
+  id: string;
+  pass: boolean;
+  detail: string;
+}
+
+export interface VerifyResult {
+  ok: boolean;
+  passed: number;
+  total: number;
+  checks: VerifyCheck[];
+}
+
+export type TraceView = "log" | "rulebook";
+export type TraceMode = "report" | "trace";

@@ -3,6 +3,7 @@ import request from "supertest";
 import express from "express";
 import { workspaceHistoryRouter } from "./workspace-history.routes";
 import * as workspaceHistoryService from "./workspace-history.service";
+import { buildRefactorTrace } from "@modules/traceability/trace-builder";
 import { authHeaderFor } from "@modules/auth/test-auth-helper";
 
 vi.mock("./workspace-history.service");
@@ -133,7 +134,7 @@ describe("workspace-history routes", () => {
   });
 
   it("GET /:id returns the run for its owner", async () => {
-    const run = { id: "r1", kind: "static" as const, sourceA: { filename: "a.js", language: "javascript", code: "x" }, sourceB: null, result: {}, createdAt: "2026-01-01T00:00:00.000Z" };
+    const run = { id: "r1", kind: "static" as const, sourceA: { filename: "a.js", language: "javascript", code: "x" }, sourceB: null, result: {}, trace: null, createdAt: "2026-01-01T00:00:00.000Z" };
     vi.mocked(workspaceHistoryService.getWorkspaceRun).mockResolvedValue(run);
 
     const res = await request(buildApp()).get("/api/workspace-history/r1").set("Authorization", auth);
@@ -191,5 +192,75 @@ describe("workspace-history routes", () => {
 
     const res = await request(buildApp()).delete("/api/workspace-history/r1/permanent").set("Authorization", auth);
     expect(res.status).toBe(204);
+  });
+
+  describe("trace endpoints", () => {
+    const source = { filename: "a.py", language: "python", code: "def a():\n    return 1\n" };
+    const run = (trace: unknown) => ({ id: "r1", kind: "refactor" as const, sourceA: source, sourceB: null, result: {}, trace: trace as never, createdAt: "2026-01-01T00:00:00.000Z" });
+    const savedTrace = () => buildRefactorTrace({ traceId: "aaaaaa-bbbb", source, suggestions: [{ before: "return 1" }], saved: true });
+
+    it("GET /:id/trace returns the stored trace for its owner", async () => {
+      const trace = savedTrace();
+      vi.mocked(workspaceHistoryService.getWorkspaceRun).mockResolvedValue(run(trace));
+      const res = await request(buildApp()).get("/api/workspace-history/r1/trace").set("Authorization", auth);
+      expect(res.status).toBe(200);
+      expect(res.body.rootHash).toBe(trace.rootHash);
+      expect(workspaceHistoryService.getWorkspaceRun).toHaveBeenCalledWith("r1", userId);
+    });
+
+    it("GET /:id/trace says a run created before tracing has no trace, and does not rebuild one", async () => {
+      vi.mocked(workspaceHistoryService.getWorkspaceRun).mockResolvedValue(run(null));
+      const res = await request(buildApp()).get("/api/workspace-history/r1/trace").set("Authorization", auth);
+      expect(res.status).toBe(404);
+      expect(res.body.code).toBe("NoTrace");
+    });
+
+    it("GET /:id/trace is 404 for another user's run", async () => {
+      vi.mocked(workspaceHistoryService.getWorkspaceRun).mockResolvedValue(null);
+      const res = await request(buildApp()).get("/api/workspace-history/other/trace").set("Authorization", auth);
+      expect(res.status).toBe(404);
+    });
+
+    it("POST /:id/trace/verify recomputes the stored trace", async () => {
+      vi.mocked(workspaceHistoryService.getWorkspaceRun).mockResolvedValue(run(savedTrace()));
+      const res = await request(buildApp()).post("/api/workspace-history/r1/trace/verify").set("Authorization", auth);
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.checks.map((c: { id: string }) => c.id)).toEqual(["v-05", "v-07"]);
+    });
+
+    it("POST /:id/trace/verify reports a tampered trace as failed", async () => {
+      const trace = savedTrace();
+      trace.events[1]!.detail = "edited";
+      vi.mocked(workspaceHistoryService.getWorkspaceRun).mockResolvedValue(run(trace));
+      const res = await request(buildApp()).post("/api/workspace-history/r1/trace/verify").set("Authorization", auth);
+      expect(res.body.ok).toBe(false);
+      expect(res.body.checks.find((c: { id: string }) => c.id === "v-05").pass).toBe(false);
+    });
+
+    it("GET /:id/trace/export returns a proof with no source text", async () => {
+      vi.mocked(workspaceHistoryService.getWorkspaceRun).mockResolvedValue(run(savedTrace()));
+      const res = await request(buildApp()).get("/api/workspace-history/r1/trace/export").set("Authorization", auth);
+      expect(res.status).toBe(200);
+      expect(res.headers["content-disposition"]).toMatch(/attachment; filename="ecqs-trace-/);
+      expect(res.body.schema).toBe("ecqs.trace.proof/1");
+      expect(JSON.stringify(res.body)).not.toContain("return 1");
+    });
+
+    it("GET /:id/trace/export is refused with 409 when the run was not saved", async () => {
+      const unsaved = buildRefactorTrace({ traceId: "aaaaaa-bbbb", source, suggestions: [], saved: false });
+      vi.mocked(workspaceHistoryService.getWorkspaceRun).mockResolvedValue(run(unsaved));
+      const res = await request(buildApp()).get("/api/workspace-history/r1/trace/export").set("Authorization", auth);
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe("ExportRefused");
+    });
+
+    it("GET /:id/trace/export is refused with 409 when integrity fails", async () => {
+      const trace = savedTrace();
+      trace.events[0]!.detail = "edited";
+      vi.mocked(workspaceHistoryService.getWorkspaceRun).mockResolvedValue(run(trace));
+      const res = await request(buildApp()).get("/api/workspace-history/r1/trace/export").set("Authorization", auth);
+      expect(res.status).toBe(409);
+    });
   });
 });
