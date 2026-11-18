@@ -23,7 +23,7 @@ export interface SignalMapping {
   scored: boolean;
   /** Which analyses produce it. */
   availableIn: ("workspace" | "repo")[];
-  /** False for LLM-derived signals, which cannot be reproduced. */
+  /** False for signals that cannot be reproduced exactly: LLM-derived ones and run-time measurements (timing, memory). */
   reproducible: boolean;
 }
 
@@ -53,7 +53,13 @@ export const SIGNAL_MAPPINGS: readonly SignalMapping[] = [
   { signal: "aiAntiPatternCount", subId: "maintainability.analysability", strength: "PROXY", rationale: "Anti-patterns reported by a language-model review; not reproducible", scored: true, availableIn: [...REPO], reproducible: false },
   // Measured but not in the ECQS total (they feed the separate PRI index).
   { signal: "errorHandlingCoveragePercent", subId: "reliability.fault-tolerance", strength: "PROXY", rationale: "Share of files doing async work that also contain error handling; a per-file proxy", scored: false, availableIn: [...WS], reproducible: true },
-  { signal: "loggingCoveragePercent", subId: "security.accountability", strength: "PROXY", rationale: "Share of files that contain logging calls; a weak proxy for actions being traceable", alsoSupports: ["reliability.recoverability"], scored: false, availableIn: [...WS], reproducible: true },
+  { signal: "loggingCoveragePercent", subId: "security.accountability", strength: "PROXY", rationale: "Share of files that contain logging calls; a weak proxy for actions being traceable", scored: false, availableIn: [...WS], reproducible: true },
+  { signal: "recoverabilityCoveragePercent", subId: "reliability.recoverability", strength: "PROXY", rationale: "Share of files doing I/O that also contain a retry, timeout or cleanup construct; a per-file proxy", scored: false, availableIn: [...WS], reproducible: true },
+  { signal: "accessibilityViolationCount", subId: "usability.accessibility", strength: "PROXY", rationale: "Markup patterns that break common accessibility rules (missing alt text, unlabelled controls, missing page language); web markup only", scored: false, availableIn: [...WS], reproducible: true },
+  { signal: "hardcodedEnvironmentCount", subId: "portability.adaptability", strength: "PROXY", rationale: "Lines that fix an environment into the code (localhost addresses, absolute paths, hard-coded ports) make it harder to adapt to another one", scored: false, availableIn: [...WS], reproducible: true },
+  { signal: "installabilityPinnedPercent", subId: "portability.installability", strength: "PROXY", rationale: "Share of declared dependencies pinned to an exact version, the reproducibility half of installability; a lockfile cannot be seen in a single input", scored: false, availableIn: [...WS], reproducible: true },
+  { signal: "wallTimeMs", subId: "performance-efficiency.time-behaviour", strength: "PROXY", rationale: "Wall-clock time of one sandbox run of the snippet, including any compile step; a proxy at snippet scale, not response time under load. Measured by Dynamic Analysis", scored: false, availableIn: [...WS], reproducible: false },
+  { signal: "peakMemoryMb", subId: "performance-efficiency.resource-utilization", strength: "PROXY", rationale: "Peak memory of one sandbox run (cgroup high-water mark), including any compile step; a proxy at snippet scale. Measured by Dynamic Analysis", scored: false, availableIn: [...WS], reproducible: false },
 ];
 
 // The six ECQS dimensions against the standard. The point of this table is to say plainly which dimension is a characteristic,

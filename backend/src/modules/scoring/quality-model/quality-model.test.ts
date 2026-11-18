@@ -64,13 +64,16 @@ describe("signal and dimension mappings", () => {
     expect(DIMENSION_MAPPINGS.map((d) => d.dimension).sort()).toEqual(["architecturalIntegrity", "documentation", "maintainability", "performance", "security", "testing"]);
   });
 
-  it("lists which signals are reproducible, flagging the language-model ones", () => {
-    expect(SIGNAL_MAPPINGS.filter((m) => !m.reproducible).map((m) => m.signal).sort()).toEqual(["aiAntiPatternCount", "aiQualityScore"]);
+  it("lists which signals are not reproducible: the language-model ones and the run-time measurements", () => {
+    expect(SIGNAL_MAPPINGS.filter((m) => !m.reproducible).map((m) => m.signal).sort()).toEqual(["aiAntiPatternCount", "aiQualityScore", "peakMemoryMb", "wallTimeMs"]);
   });
 });
 
 describe("computeCoverage", () => {
   const obs = (name: string, state: SignalObservation["state"], extra: Partial<SignalObservation> = {}): SignalObservation => ({ name, state, ...extra });
+  const everySignal = (state: (name: string) => SignalObservation["state"]) =>
+    SIGNAL_MAPPINGS.filter((m) => m.availableIn.includes("workspace")).map((m) => obs(m.signal, state(m.signal)));
+  const status = (o: SignalObservation[], id: string) => computeCoverage(o).characteristics.find((x) => x.id === id)!.status;
 
   it("reports nothing assessed for an empty run, and still states the model's size", () => {
     const c = computeCoverage([]);
@@ -79,9 +82,9 @@ describe("computeCoverage", () => {
     expect(c.totals.implemented + c.totals.planned + c.totals.outOfScope).toBe(31);
   });
 
-  it("matches the counts quoted in the technical documentation (10 with evidence, 8 planned, 13 out of scope)", () => {
+  it("matches the counts quoted in the technical documentation (16 with evidence, 2 planned, 13 out of scope)", () => {
     const t = computeCoverage([]).totals;
-    expect([t.implemented, t.planned, t.outOfScope]).toEqual([10, 8, 13]);
+    expect([t.implemented, t.planned, t.outOfScope]).toEqual([16, 2, 13]);
   });
 
   it("only calls a sub-characteristic IMPLEMENTED when a signal is actually mapped to it", () => {
@@ -112,8 +115,27 @@ describe("computeCoverage", () => {
   it("gives out-of-scope characteristics a status that says the method cannot see them", () => {
     const c = computeCoverage([]);
     expect(c.characteristics.find((x) => x.id === "compatibility")!.status).toBe("NOT_ASSESSABLE_BY_METHOD");
-    expect(c.characteristics.find((x) => x.id === "performance-efficiency")!.status).toBe("PLANNED");
+    expect(c.characteristics.find((x) => x.id === "performance-efficiency")!.status).toBe("NOT_MEASURED_THIS_RUN");
     expect(c.characteristics.find((x) => x.id === "maintainability")!.status).toBe("NOT_MEASURED_THIS_RUN");
+  });
+
+  it("leaves Repo-Analysis-only signals out of the view", () => {
+    const names = computeCoverage([]).characteristics.flatMap((c) => c.subs).flatMap((s) => s.signals).map((s) => s.name);
+    expect(names).not.toContain("testToCodeRatio");
+    expect(names).not.toContain("aiQualityScore");
+    expect(names).toContain("avgCyclomaticComplexity");
+  });
+
+  it("calls a characteristic Assessed when every sub-characteristic ECQS looked at was measured, and partial otherwise", () => {
+    const all = everySignal(() => "ASSESSED");
+    expect(status(all, "reliability")).toBe("ASSESSED");
+    expect(status(all.map((o) => (o.name === "eslintErrorDensity" ? { ...o, state: "FAILED_TO_EXTRACT" as const } : o)), "reliability")).toBe("ASSESSED_PARTIALLY");
+  });
+
+  it("ignores signals with nothing to evaluate, and reports a characteristic made only of them as not applicable", () => {
+    const all = everySignal((n) => (n === "accessibilityViolationCount" ? "NOT_APPLICABLE" : "ASSESSED"));
+    expect(status(all, "usability")).toBe("NOT_APPLICABLE_TO_INPUT");
+    expect(status(everySignal((n) => (n === "installabilityPinnedPercent" ? "NOT_APPLICABLE" : "ASSESSED")), "portability")).toBe("ASSESSED");
   });
 
   it("is deterministic and JSON-serialisable", () => {

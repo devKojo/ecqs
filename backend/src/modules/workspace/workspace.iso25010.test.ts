@@ -44,24 +44,44 @@ describe("ISO/IEC 25010 coverage in a Workspace run", () => {
     expect(s).toMatchObject({ state: "NOT_APPLICABLE", scored: false });
   });
 
-  it("marks Repo-Analysis-only signals not applicable", async () => {
+  it("leaves Repo-Analysis-only signals out of the result", async () => {
     const { result } = await analyzeStaticDetailed(PY, "python", "a.py", W);
-    expect(signalOf(result.ecqs.audit!.iso25010, "testToCodeRatio")).toMatchObject({ state: "NOT_APPLICABLE", reason: "Repo Analysis only" });
+    expect(signalOf(result.ecqs.audit!.iso25010, "testToCodeRatio")).toBeUndefined();
+  });
+
+  it("reports the new static attributes, and says plainly when there was nothing to evaluate", async () => {
+    const { result } = await analyzeStaticDetailed(JS, "javascript", "a.js", W);
+    const c = result.ecqs.audit!.iso25010;
+    expect(signalOf(c, "hardcodedEnvironmentCount")).toMatchObject({ state: "ASSESSED" });
+    expect(signalOf(c, "accessibilityViolationCount")).toMatchObject({ state: "NOT_APPLICABLE", reason: "No web markup in this input" });
+    expect(signalOf(c, "recoverabilityCoveragePercent")).toMatchObject({ state: "NOT_APPLICABLE" });
+    expect(signalOf(c, "installabilityPinnedPercent")).toMatchObject({ state: "NOT_APPLICABLE" });
+    expect(signalOf(c, "wallTimeMs")).toMatchObject({ state: "NOT_APPLICABLE" });
+  });
+
+  it("assesses accessibility for markup and recoverability for I/O code", async () => {
+    const jsx = await analyzeStaticDetailed('export const A = () => <div><img src="a.png" /><input type="text" /></div>;\n', "jsx", "a.jsx", W);
+    expect(jsx.result.signals.accessibilityViolationCount).toBe(2);
+    expect(signalOf(jsx.result.ecqs.audit!.iso25010, "accessibilityViolationCount")).toMatchObject({ state: "ASSESSED" });
+    const bare = await analyzeStaticDetailed("async function go() { return fetch('https://x.test/a'); }\n", "javascript", "io.js", W);
+    expect(bare.result.signals.recoverabilityCoveragePercent).toBe(0);
+    const guarded = await analyzeStaticDetailed("async function go() { try { return await fetch('https://x.test/a', { signal: AbortSignal.timeout(500) }); } finally { done(); } }\n", "javascript", "io.js", W);
+    expect(guarded.result.signals.recoverabilityCoveragePercent).toBe(100);
   });
 
   it("shows the reliability pair as extracted but not in the ECQS total", async () => {
     const { result } = await analyzeStaticDetailed(JS, "javascript", "a.js", W);
     expect(signalOf(result.ecqs.audit!.iso25010, "errorHandlingCoveragePercent")).toMatchObject({ state: "ASSESSED", scored: false });
     const reliability = result.ecqs.audit!.iso25010!.characteristics.find((c) => c.id === "reliability")!;
-    expect(reliability.status).toBe("ASSESSED_PARTIALLY");
+    expect(reliability.status).toBe("ASSESSED");
   });
 
-  it("states that most of the standard is out of reach rather than hiding it", async () => {
+  it("states which part of the standard is out of reach rather than hiding it", async () => {
     const { result } = await analyzeStaticDetailed(JS, "javascript", "a.js", W);
     const t = result.ecqs.audit!.iso25010!.totals;
     expect(t.subCharacteristics).toBe(31);
     expect(t.assessed).toBeLessThan(t.implemented + 1);
-    expect(t.outOfScope).toBeGreaterThan(t.implemented);
+    expect(t.outOfScope).toBe(13);
   });
 
   it("describes Performance as a maintainability attribute, not performance efficiency", async () => {

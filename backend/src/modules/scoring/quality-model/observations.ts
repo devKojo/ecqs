@@ -15,6 +15,8 @@ export interface WorkspaceFacts {
   dependencyChecks: { status: "MEASURED" | "NOT_APPLICABLE" | "FAILED"; reason?: string };
   /** Extracted by the Workspace but not part of the ECQS total (they feed the separate PRI index). */
   extracted: string[];
+  /** Static quality-attribute signals; null means the input gave nothing to evaluate (no markup, no I/O, no manifest). */
+  attributes?: { accessibilityViolationCount: number | null; recoverabilityCoveragePercent: number | null; hardcodedEnvironmentCount: number; installabilityPinnedPercent: number | null };
 }
 
 const DETECTOR_OF: Record<string, keyof WorkspaceFacts["detectorCoverage"]> = {
@@ -23,6 +25,13 @@ const DETECTOR_OF: Record<string, keyof WorkspaceFacts["detectorCoverage"]> = {
   apiHazardPenalty: "apiHazards",
 };
 const DEPENDENCY_SIGNALS = new Set(["dependencyVulnCriticalCount", "dependencyVulnHighCount", "dependencyVulnMediumCount"]);
+const DYNAMIC_SIGNALS = new Set(["wallTimeMs", "peakMemoryMb"]);
+const ATTRIBUTE_SIGNALS: Record<string, { key: keyof NonNullable<WorkspaceFacts["attributes"]>; none: string }> = {
+  accessibilityViolationCount: { key: "accessibilityViolationCount", none: "No web markup in this input" },
+  recoverabilityCoveragePercent: { key: "recoverabilityCoveragePercent", none: "No file in this input does I/O" },
+  hardcodedEnvironmentCount: { key: "hardcodedEnvironmentCount", none: "" },
+  installabilityPinnedPercent: { key: "installabilityPinnedPercent", none: "No dependency manifest in this input" },
+};
 const ESLINT_SIGNALS = new Set(["eslintErrorDensity", "eslintWarningDensity"]);
 
 export function workspaceObservations(facts: WorkspaceFacts): SignalObservation[] {
@@ -31,6 +40,14 @@ export function workspaceObservations(facts: WorkspaceFacts): SignalObservation[
 
   return SIGNAL_MAPPINGS.map((m): SignalObservation => {
     if (!m.availableIn.includes("workspace")) return { name: m.signal, state: "NOT_APPLICABLE", reason: "Repo Analysis only" };
+
+    if (DYNAMIC_SIGNALS.has(m.signal)) return { name: m.signal, state: "NOT_APPLICABLE", reason: "Measured by Dynamic Analysis, which this static run does not execute" };
+
+    const attr = ATTRIBUTE_SIGNALS[m.signal];
+    if (attr && facts.attributes) {
+      const value = facts.attributes[attr.key];
+      return value === null ? { name: m.signal, state: "NOT_APPLICABLE", reason: attr.none } : { name: m.signal, state: "ASSESSED" };
+    }
 
     if (ESLINT_SIGNALS.has(m.signal)) {
       // ESLint cannot lint other languages, yet its density is still handed to the score as zero findings (a clean 100). The

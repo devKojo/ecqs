@@ -1323,7 +1323,7 @@ async function runCompare() {
             <span class="font-headline-md text-headline-md text-on-surface">Dynamic Analysis — Source {{ side }}</span>
             <div class="flex items-center gap-2">
               <span v-if="dynamicResults[side]!.supported" class="text-code-xs font-code-xs text-on-surface-variant">
-                exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms<template v-if="dynamicResults[side]!.timedOut"> · <span class="text-error font-bold">timed out</span></template>
+                exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms<template v-if="dynamicResults[side]!.timedOut"> · <span class="text-error font-bold">timed out</span></template><template v-if="dynamicResults[side]!.probe?.peakMemoryMb != null"> · peak {{ dynamicResults[side]!.probe!.peakMemoryMb }} MB</template><template v-if="dynamicResults[side]!.probe?.cpuTimeMs != null"> · cpu {{ dynamicResults[side]!.probe!.cpuTimeMs }}ms</template>
               </span>
               <button
                 class="p-1.5 rounded border border-outline-variant text-on-surface-variant hover:bg-surface-container-high transition-colors flex items-center"
@@ -1351,7 +1351,7 @@ async function runCompare() {
       <AppModal v-model="maximized.dynamic[side]" :title="`Dynamic Analysis — Source ${side}`" size="xl" tall body-class="flex flex-col">
         <template #header>
           <span v-if="dynamicResults[side]?.supported" class="text-code-xs font-code-xs text-on-surface-variant">
-            exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms<template v-if="dynamicResults[side]!.timedOut"> · <span class="text-error font-bold">timed out</span></template>
+            exit {{ dynamicResults[side]!.exitCode }} · {{ dynamicResults[side]!.durationMs }}ms<template v-if="dynamicResults[side]!.timedOut"> · <span class="text-error font-bold">timed out</span></template><template v-if="dynamicResults[side]!.probe?.peakMemoryMb != null"> · peak {{ dynamicResults[side]!.probe!.peakMemoryMb }} MB</template><template v-if="dynamicResults[side]!.probe?.cpuTimeMs != null"> · cpu {{ dynamicResults[side]!.probe!.cpuTimeMs }}ms</template>
           </span>
         </template>
         <template v-if="dynamicResults[side]">
