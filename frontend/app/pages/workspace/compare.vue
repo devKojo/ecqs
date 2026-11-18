@@ -449,6 +449,15 @@ type ResultKind = "static" | "dynamic" | "compare" | "refactor";
 // Starting a different type of analysis clears every other type's result
 // from view - the workspace only ever shows one train of thought at a time
 // instead of accumulating stale cards from earlier runs.
+// The latest sandbox probe per side, kept when the Dynamic result is cleared so the Static report's ISO panel can still show it. It
+// is tied to the exact source it was measured on, so an edited source never shows a stale reading.
+type Probe = NonNullable<DynamicResult["probe"]>;
+const lastProbes = reactive<Record<"A" | "B", { probe: Probe; code: string } | null>>({ A: null, B: null });
+const probeFor = (side: "A" | "B"): Probe | null => {
+  const p = lastProbes[side];
+  return p && p.code === (side === "A" ? sourceA : sourceB).code ? p.probe : null;
+};
+
 function clearResultsExcept(kind: ResultKind) {
   if (kind !== "static") {
     staticResults.A = null;
@@ -745,10 +754,12 @@ async function runAnalysisFor(kind: "static" | "dynamic", sides: ("A" | "B")[]) 
             body: { code: source.code, language, filename: source.filename, weightProfileId: workspace.weightProfileId ?? undefined },
           });
         } else {
-          dynamicResults[side] = await request<DynamicResult>("/workspace/dynamic-analysis", {
+          const result = await request<DynamicResult>("/workspace/dynamic-analysis", {
             method: "POST",
             body: { code: source.code, language, filename: source.filename },
           });
+          dynamicResults[side] = result;
+          lastProbes[side] = result.probe ? { probe: result.probe, code: source.code } : null;
         }
       } catch (err) {
         errors.push(`${label} analysis failed for Source ${side}: ${err instanceof Error ? err.message : "unknown error"}`);
@@ -1293,7 +1304,7 @@ async function runCompare() {
             <TraceTerminal :trace="staticResults[side]!.trace ?? null" :run-id="staticResults[side]!.runId ?? null" :missing="staticResults[side]!.traceMissing ?? 'unavailable'" @toggle-mode="toggleTraceMode" />
           </div>
           <div v-else :ref="(el) => setReportRef(side, el as Element | null)" class="max-h-[28rem] overflow-y-auto bg-surface-container">
-            <StaticAnalysisReport :result="staticResults[side]!" :probe="dynamicResults[side]?.probe" :section-open="sectionOpen[side]" @toggle-section="toggleSection(side, $event)" />
+            <StaticAnalysisReport :result="staticResults[side]!" :probe="probeFor(side)" :section-open="sectionOpen[side]" @toggle-section="toggleSection(side, $event)" />
           </div>
         </div>
       </div>
