@@ -65,6 +65,8 @@ interface EcqsMethodology {
 export interface StaticResult {
   supported: boolean;
   findings: StaticFinding[];
+  // Present when the server cut the findings list (the score still counts every finding).
+  findingsTruncated?: { total: number; shown: number };
   security: {
     owaspFindings: OwaspFinding[];
     secrets: SecretFinding[];
@@ -83,6 +85,8 @@ export interface StaticResult {
   ecqs: {
     score: number;
     interpretation: string;
+    // Why the label was limited (e.g. the source has syntax errors).
+    caveat?: string;
     methodology: EcqsMethodology;
     breakdown: Record<string, EcqsBreakdownEntry>;
     audit?: { iso25010?: IsoCoverage };
@@ -350,6 +354,7 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
               <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-code-sm text-code-sm font-bold uppercase self-start" :class="badgeClass(result.ecqs.interpretation)">
                 {{ result.ecqs.interpretation }}
               </span>
+              <p v-if="result.ecqs.caveat" class="font-body-sm text-[11px] text-error leading-snug" role="note">{{ result.ecqs.caveat }}</p>
               <p class="font-body-sm text-[11px] text-secondary leading-snug">{{ result.ecqs.methodology.description }}</p>
             </div>
           </div>
@@ -624,6 +629,9 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
       <span class="material-symbols-outlined text-[16px]">{{ sectionOpen.eslint ? "expand_less" : "expand_more" }}</span>
     </button>
     <template v-if="sectionOpen.eslint">
+      <p v-if="result.findingsTruncated" class="px-4 py-2 text-[11px] text-secondary border-b border-outline-variant" role="note">
+        Showing the first {{ result.findingsTruncated.shown.toLocaleString() }} of {{ result.findingsTruncated.total.toLocaleString() }} findings. The score counts all of them.
+      </p>
       <div v-if="!result.supported" class="p-4 text-body-sm text-on-surface-variant">
         Lint and syntax findings are not available for this language.
       </div>

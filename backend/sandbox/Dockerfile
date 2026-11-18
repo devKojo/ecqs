@@ -42,6 +42,11 @@ RUN wget -q https://dot.net/v1/dotnet-install.sh -O /tmp/dotnet-install.sh \
     && /tmp/dotnet-install.sh --channel 8.0 --install-dir /usr/share/dotnet \
     && rm /tmp/dotnet-install.sh
 
+# Pre-compiled Go standard library. `go run` on an empty cache recompiles every std package the snippet imports, which
+# took 20-26 s of the 30 s snippet limit on one CPU, and the snippet's tmpfs starts empty on every run. The cache is baked
+# in here and runSnippet copies it into the run's GOCACHE first, so a typical Go snippet builds in about a second.
+RUN mkdir -p /opt/go-cache /tmp/gowarm && cd /tmp/gowarm && echo 'package main; import ("bufio"; "bytes"; "container/heap"; "context"; "encoding/json"; "errors"; "flag"; "fmt"; "io"; "log"; "math"; "math/rand"; "os"; "path/filepath"; "regexp"; "sort"; "strconv"; "strings"; "sync"; "sync/atomic"; "text/tabwriter"; "time"; "unicode"; "unicode/utf8"); func main() { _ = bufio.NewReader; _ = bytes.NewBuffer; _ = heap.Init; _ = context.Background; _ = json.Marshal; _ = errors.New; _ = flag.Parse; fmt.Println(); _ = io.EOF; _ = log.Println; _ = math.Pi; _ = rand.Int; _ = os.Args; _ = filepath.Join; _ = regexp.MustCompile; sort.Ints(nil); _ = strconv.Itoa; _ = strings.ToUpper; var _ sync.Mutex; var _ atomic.Int32; _ = tabwriter.NewWriter; _ = time.Now; _ = unicode.IsUpper; _ = utf8.RuneLen }' > main.go && GOCACHE=/opt/go-cache go build -o /dev/null main.go && chmod -R a+rX /opt/go-cache && rm -rf /tmp/gowarm
+
 RUN useradd --create-home --uid 10001 sandbox
 RUN chown -R sandbox:sandbox /usr/share/dotnet
 USER sandbox

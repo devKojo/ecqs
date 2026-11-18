@@ -5,7 +5,7 @@ import Docker from "dockerode";
 const docker = new Docker();
 
 // Bump the tag whenever sandbox/Dockerfile changes: an image already built under the old tag is never rebuilt.
-const SANDBOX_IMAGE = "ecqs-dynamic-sandbox:2";
+const SANDBOX_IMAGE = "ecqs-dynamic-sandbox:3";
 const SANDBOX_BUILD_CONTEXT = path.resolve(__dirname, "../../../sandbox");
 const TIMEOUT_SECONDS = Number(process.env.SANDBOX_TIMEOUT_SECONDS) || 120;
 const MEMORY_MB = Number(process.env.SANDBOX_MEMORY_MB) || 512;
@@ -31,7 +31,6 @@ export const SNIPPET_SANDBOX_LIMITS = {
   outputLimit: 10_000,
 } as const;
 // `timeout` exits 124 when it had to stop the command, 137 when it was SIGKILLed.
-const TIMEOUT_EXIT_CODES = new Set([124, 137]);
 
 // Docker itself can't be reached (daemon stopped, socket missing, image can't be built).
 export class SandboxUnavailableError extends Error {
@@ -142,10 +141,13 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
       ...(isolated
         ? {
             ReadonlyRootfs: true,
-            // noexec is deliberately absent: compiled snippets (gcc/go/dotnet) execute from the working directory.
+            // `exec` is required: Docker mounts a tmpfs noexec unless told otherwise, and compiled snippets
+            // (gcc, g++, go run) execute the binary they just built from the working directory or /tmp. The mounts
+            // are size-capped, nosuid, and on a read-only root as a non-root user with no capabilities, so the user's
+            // own binary can run inside the box and nowhere else.
             Tmpfs: {
-              "/workspace": "rw,nosuid,size=64m,uid=10001",
-              "/tmp": "rw,nosuid,size=128m,uid=10001",
+              "/workspace": "rw,exec,nosuid,size=64m,uid=10001",
+              "/tmp": "rw,exec,nosuid,size=128m,uid=10001",
             },
           }
         : {}),
@@ -200,11 +202,16 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
       return { StatusCode: null as number | null };
     });
 
-    if (waitResult.StatusCode !== null && TIMEOUT_EXIT_CODES.has(waitResult.StatusCode)) timedOut = true;
+    // 124 is `timeout` stopping the command at the limit. 137 (SIGKILL) is a timeout only when the limit has really
+    // elapsed (`timeout -k` escalates to KILL); sooner than that the kernel killed it, nearly always for memory.
+    const elapsedMs = Date.now() - startedAt;
+    if (waitResult.StatusCode === 124 || (waitResult.StatusCode === 137 && elapsedMs >= timeoutSeconds * 1000 - 1000)) timedOut = true;
+    const killed = !timedOut && !flooded && waitResult.StatusCode === 137;
     let output = truncate(Buffer.concat(chunks).toString("utf8"), outputLimit);
     const sep = output && !output.endsWith("\n") ? "\n" : "";
     if (flooded) output += `${sep}[Execution stopped: output exceeded ${FLOOD_BYTES / 1_000_000} MB]\n`;
     else if (timedOut) output += `${sep}[Execution timed out after ${timeoutSeconds}s and was stopped]\n`;
+    else if (killed) output += `${sep}[Process was killed (exit 137), most likely because it exceeded the ${MEMORY_MB} MB memory limit]\n`;
 
     return {
       exitCode: waitResult.StatusCode,
@@ -315,7 +322,9 @@ const SNIPPET_RUNTIMES: Record<string, { ext: string; run: (file: string) => str
   // match the public class name, which matters here since the file is always
   // named "snippet.java" regardless of what class the pasted code declares.
   java: { ext: "java", run: (f) => `java "${f}"` },
-  go: { ext: "go", run: (f) => `go run "${f}"` },
+  // The sandbox image ships a pre-compiled standard library in /opt/go-cache; copy it into this run's (tmpfs) GOCACHE so
+  // `go run` doesn't spend most of the time limit recompiling fmt, os, strings, ...
+  go: { ext: "go", run: (f) => `mkdir -p "$GOCACHE" && cp -a /opt/go-cache/. "$GOCACHE"/ 2>/dev/null; go run "${f}"` },
   c: { ext: "c", run: (f) => `gcc "${f}" -o snippet_bin && ./snippet_bin` },
   cpp: { ext: "cpp", run: (f) => `g++ "${f}" -o snippet_bin && ./snippet_bin` },
   // No single-file `dotnet run` for a loose .cs file, so a throwaway console
@@ -356,23 +365,35 @@ const CSHARP_CSPROJ = `<Project Sdk="Microsoft.NET.Sdk">
 // full shell command line - quoting, "&&" compile-then-run chains, etc. -
 // so it must go through eval to be re-parsed as shell syntax rather than
 // just field-split into literal words by a bare unquoted expansion.
-const SNIPPET_SCRIPT = `
-echo "$CODE_B64" | base64 -d > "snippet.$FILE_EXT"
+// The source travels in environment variables, and Linux rejects any single one over 128 KB ("argument list too long"),
+// so it is split across CODE_B64_0..n of at most CODE_CHUNK_CHARS each and re-joined in the script.
+export const CODE_CHUNK_CHARS = 100_000;
+export function splitCodeForEnv(code: string): Record<string, string> {
+  const b64 = Buffer.from(code, "utf8").toString("base64");
+  const env: Record<string, string> = {};
+  for (let i = 0, n = 0; i < Math.max(b64.length, 1); i += CODE_CHUNK_CHARS, n++) env[`CODE_B64_${n}`] = b64.slice(i, i + CODE_CHUNK_CHARS);
+  return env;
+}
+export function snippetScript(chunkNames: string[]): string {
+  return `
+printf '%s' ${chunkNames.map((n) => `"$${n}"`).join(" ")} | base64 -d > "snippet.$FILE_EXT"
 eval "$RUN_CMD"
 `;
+}
 
 export async function runSnippet(code: string, language: string): Promise<SandboxRunResult> {
   const runtime = SNIPPET_RUNTIMES[language.toLowerCase()];
   if (!runtime) throw new Error(`Dynamic execution is not supported for ${language}`);
 
+  const codeEnv = splitCodeForEnv(code);
   return runInSandbox({
     env: {
-      CODE_B64: Buffer.from(code, "utf8").toString("base64"),
+      ...codeEnv,
       FILE_EXT: runtime.ext,
       RUN_CMD: runtime.run(`snippet.${runtime.ext}`),
       CSPROJ: CSHARP_CSPROJ,
     },
-    script: SNIPPET_SCRIPT,
+    script: snippetScript(Object.keys(codeEnv)),
     outputLimit: SNIPPET_SANDBOX_LIMITS.outputLimit,
     network: SNIPPET_SANDBOX_LIMITS.network,
     isolated: true,
