@@ -1293,7 +1293,7 @@ async function runCompare() {
             <TraceTerminal :trace="staticResults[side]!.trace ?? null" :run-id="staticResults[side]!.runId ?? null" :missing="staticResults[side]!.traceMissing ?? 'unavailable'" @toggle-mode="toggleTraceMode" />
           </div>
           <div v-else :ref="(el) => setReportRef(side, el as Element | null)" class="max-h-[28rem] overflow-y-auto bg-surface-container">
-            <StaticAnalysisReport :result="staticResults[side]!" :section-open="sectionOpen[side]" @toggle-section="toggleSection(side, $event)" />
+            <StaticAnalysisReport :result="staticResults[side]!" :probe="dynamicResults[side]?.probe" :section-open="sectionOpen[side]" @toggle-section="toggleSection(side, $event)" />
           </div>
         </div>
       </div>
