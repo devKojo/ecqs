@@ -41,7 +41,7 @@ export function workspaceObservations(facts: WorkspaceFacts): SignalObservation[
   return SIGNAL_MAPPINGS.map((m): SignalObservation => {
     if (!m.availableIn.includes("workspace")) return { name: m.signal, state: "NOT_APPLICABLE", reason: "Repo Analysis only" };
 
-    if (DYNAMIC_SIGNALS.has(m.signal)) return { name: m.signal, state: "NOT_APPLICABLE", reason: "Measured by Dynamic Analysis, which this static run does not execute" };
+    if (DYNAMIC_SIGNALS.has(m.signal)) return { name: m.signal, state: "NOT_APPLICABLE", reason: "Measured by Dynamic Analysis" };
 
     const attr = ATTRIBUTE_SIGNALS[m.signal];
     if (attr && facts.attributes) {
@@ -50,11 +50,10 @@ export function workspaceObservations(facts: WorkspaceFacts): SignalObservation[
     }
 
     if (ESLINT_SIGNALS.has(m.signal)) {
-      // ESLint cannot lint other languages, yet its density is still handed to the score as zero findings (a clean 100). The
-      // report says so: the signal could not be extracted and a stand-in value was used.
+      // ESLint cannot lint other languages. Its signals are left out of the score, so the signal is skipped, not scored.
       return facts.eslintApplied
         ? { name: m.signal, state: "ASSESSED", scoredAs: scored.get(m.signal) }
-        : { name: m.signal, state: "FAILED_TO_EXTRACT", reason: `ESLint has no rules for ${facts.language}`, scoredAs: scored.get(m.signal) };
+        : { name: m.signal, state: "FAILED_TO_EXTRACT", reason: `No ESLint rules for ${facts.language}` };
     }
 
     const detector = DETECTOR_OF[m.signal];

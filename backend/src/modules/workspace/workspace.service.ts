@@ -344,8 +344,14 @@ function buildEcqsReport(
 ): { report: EcqsReport; derivation: EvaluationDerivation } {
   const covered = (id: DetectorId) => detectorCoverage[id] !== "UNSUPPORTED";
   const metrics: RawMetric[] = [
-    { name: "eslintErrorDensity", value: countDensity(findings, "error", totalLoc) },
-    { name: "eslintWarningDensity", value: countDensity(findings, "warning", totalLoc) },
+    // ESLint only lints JavaScript and TypeScript. For any other language its density signals are left out, so a language it
+    // could not look at is not scored as a clean 100 (workspace metric version 1.3.0).
+    ...(isStaticAnalysisLanguageSupported(language)
+      ? [
+          { name: "eslintErrorDensity", value: countDensity(findings, "error", totalLoc) },
+          { name: "eslintWarningDensity", value: countDensity(findings, "warning", totalLoc) },
+        ]
+      : []),
     { name: "duplicationPercent", value: signals.duplicationPercent },
     { name: "avgFunctionLength", value: signals.avgFunctionLength },
     { name: "avgCyclomaticComplexity", value: signals.avgCyclomaticComplexity },
