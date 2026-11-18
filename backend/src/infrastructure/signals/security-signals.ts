@@ -47,6 +47,17 @@ export function hasCredentialLikeName(stringNode: Parser.SyntaxNode): boolean {
   return candidates.some((c) => c && CREDENTIAL_NAME_PATTERN.test(c.text.replace(/["'`]/g, "")));
 }
 
+// A finding must point at the secret, not repeat it: the report is returned to the browser, stored with the run and
+// exported, so the value itself would leak wherever the report goes. Keep the quote, a short hint and the length.
+export function maskSecretSnippet(text: string): string {
+  const trimmed = text.trim();
+  const quote = /^["'`]/.test(trimmed) ? trimmed[0] : "";
+  const inner = quote ? trimmed.slice(1, trimmed.endsWith(quote) && trimmed.length > 1 ? -1 : undefined) : trimmed;
+  const flat = inner.replace(/\s+/g, " ");
+  const hint = flat.length > 12 ? `${flat.slice(0, 4)}…${flat.slice(-2)}` : "";
+  return `${quote}${hint}[redacted, ${inner.length} chars]${quote}`;
+}
+
 // Same regex/entropy detection as before, but scoped to AST string-literal
 // nodes (LanguageProfile.stringNodeTypes) instead of scanning raw source
 // lines â€” cuts false positives from matches inside comments or non-string
@@ -59,7 +70,7 @@ export function detectSecrets(files: SampledFile[]): SecretFinding[] {
     for (const stringNode of file.root.descendantsOfType(file.profile.stringNodeTypes)) {
       const text = stringNode.text;
       const line = stringNode.startPosition.row + 1;
-      const snippet = text.trim().slice(0, 120);
+      const snippet = maskSecretSnippet(text);
 
       for (const { kind, pattern } of CREDENTIAL_PATTERNS) {
         if (pattern.test(text)) {

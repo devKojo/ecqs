@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { UnsafeUrlError, FetchFailedError, SourceTooLargeError } from "@infra/net/safe-fetch";
 import { SandboxUnavailableError } from "@infra/sandbox/docker-sandbox";
+import { SourceTooComplexError } from "@infra/parsing/parser";
 import { AiUnavailableError } from "@infra/ai/code-review-chain";
 import { saveWorkspaceRun } from "@modules/workspace-history/workspace-history.service";
 import type { WorkspaceRunKind, WorkspaceRunSource } from "@modules/workspace-history/workspace-history.types";
@@ -84,6 +85,10 @@ async function saveWithTrace(
 function handleWorkspaceError(err: unknown, res: Response, next: NextFunction) {
   if (err instanceof UnsupportedLanguageError) {
     res.status(400).json({ error: err.message, code: "UnsupportedLanguage" });
+    return;
+  }
+  if (err instanceof SourceTooComplexError) {
+    res.status(422).json({ error: err.message, code: "SourceTooComplex" });
     return;
   }
   if (err instanceof WeightProfileNotFoundError) {
@@ -181,6 +186,11 @@ export async function dynamicAnalysisHandler(req: Request, res: Response, next: 
   try {
     const input = dynamicAnalysisSchema.parse(req.body);
     const result = await analyzeDynamic(input.code, input.language);
+    // An unsupported language never ran anything, so it is not a run: nothing to save or trace.
+    if (!result.supported) {
+      res.json({ ...result, runId: null, trace: null });
+      return;
+    }
     const source: WorkspaceRunSource = { filename: input.filename ?? `snippet.${input.language}`, language: input.language, code: input.code };
     const traceId = randomUUID();
     const createdAt = new Date().toISOString();

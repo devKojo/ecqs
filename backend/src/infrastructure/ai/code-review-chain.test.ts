@@ -98,7 +98,7 @@ describe("compareSnippets / refactorSnippet size cap", () => {
   });
 
   it("returns every suggestion from a single call, capped at 10", async () => {
-    const many = Array.from({ length: 14 }, (_, i) => ({ issue: `issue ${i}`, severity: "MEDIUM", explanation: "e", before: "a", after: "b" }));
+    const many = Array.from({ length: 14 }, (_, i) => ({ issue: `issue ${i}`, severity: "MEDIUM", explanation: "e", before: "const x", after: "let x" }));
     invokeMock.mockResolvedValue({ suggestions: many });
     const { refactorSnippet } = await import("./code-review-chain");
 
@@ -107,5 +107,36 @@ describe("compareSnippets / refactorSnippet size cap", () => {
     expect(invokeMock).toHaveBeenCalledTimes(1);
     expect(result.suggestions).toHaveLength(10);
     expect(result.suggestions[0]!.issue).toBe("issue 0");
+  });
+
+  describe("escapeControlChars", () => {
+    it("turns control characters into visible escapes but leaves tab, newline and carriage return alone", async () => {
+      const { escapeControlChars } = await import("./code-review-chain");
+      expect(escapeControlChars("a\u0001b\u0007c\u007fd")).toBe("a\\u0001b\\u0007c\\u007fd");
+      expect(escapeControlChars("a\tb\nc\r\nd")).toBe("a\tb\nc\r\nd");
+    });
+  });
+
+  describe("normaliseSnippetSuggestions", () => {
+    const sug = (issue: string, severity: "LOW" | "MEDIUM" | "HIGH", before: string) => ({ issue, severity, explanation: "e", before, after: "x" });
+
+    it("drops suggestions whose `before` is not in the code (they could not be applied)", async () => {
+      const { normaliseSnippetSuggestions } = await import("./code-review-chain");
+      const out = normaliseSnippetSuggestions("const a = 1;\nfoo(a);", [sug("real", "HIGH", "foo(a)"), sug("invented", "HIGH", "bar(b)"), sug("blank", "LOW", "   ")]);
+      expect(out.map((s) => s.issue)).toEqual(["real"]);
+    });
+
+    it("matches `before` across whitespace differences", async () => {
+      const { normaliseSnippetSuggestions } = await import("./code-review-chain");
+      const out = normaliseSnippetSuggestions("if (a) {\n    run();\n}", [sug("ws", "LOW", "if (a) { run(); }")]);
+      expect(out).toHaveLength(1);
+    });
+
+    it("orders most severe first and keeps the model's order within a severity", async () => {
+      const { normaliseSnippetSuggestions } = await import("./code-review-chain");
+      const code = "a b c d e";
+      const out = normaliseSnippetSuggestions(code, [sug("m1", "MEDIUM", "a"), sug("l1", "LOW", "b"), sug("h1", "HIGH", "c"), sug("m2", "MEDIUM", "d"), sug("h2", "HIGH", "e")]);
+      expect(out.map((s) => s.issue)).toEqual(["h1", "h2", "m1", "m2", "l1"]);
+    });
   });
 });

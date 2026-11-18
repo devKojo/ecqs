@@ -17,7 +17,8 @@ import { computeMaintainabilitySignal } from "@infra/signals/maintainability-sig
 import { computeDocumentationCoverage } from "@infra/signals/documentation-signals";
 import { computeReliabilitySignal } from "@infra/signals/reliability-signals";
 import { computeArchitectureSignal } from "@infra/signals/architecture-signals";
-import type { SampledFile } from "@infra/signals/sample-parser";
+import { languageForPath, type SampledFile } from "@infra/signals/sample-parser";
+import { assertWithinParseBudget } from "@infra/parsing/parser";
 import type { StaticFinding } from "@infra/static-analysis/eslint-analyzer";
 import type { RawMetric } from "@modules/scoring/scoring.service";
 import { componentStatusOf, deriveEvaluation, type EvaluationDerivation } from "@modules/scoring/derivation";
@@ -173,6 +174,8 @@ export interface EcqsAudit extends ScoreHonesty {
 export interface EcqsReport {
   score: number;
   interpretation: string;
+  // Why the interpretation was limited, when it was.
+  caveat?: string;
   methodology: EcqsMethodology;
   breakdown: Record<string, EcqsBreakdownEntry>;
   audit?: EcqsAudit;
@@ -188,7 +191,12 @@ const ECQS_SCORE_BENCHMARKS = [
   { min: 0, label: "Needs Attention" },
 ] as const;
 
+// Findings returned per analysis; the score is computed from all of them.
+export const MAX_RETURNED_FINDINGS = 500;
+
 export interface StaticAnalysisWithSignalsResult extends StaticAnalysisResult {
+  // Present only when the findings list was cut to MAX_RETURNED_FINDINGS.
+  findingsTruncated?: { total: number; shown: number };
   security: {
     owaspFindings: OwaspFinding[];
     secrets: SecretFinding[];
@@ -296,6 +304,16 @@ function interpret(score: number): string {
   return ECQS_SCORE_BENCHMARKS.find((b) => score >= b.min)!.label;
 }
 
+// A file that does not parse leaves most AST signals unmeasured, so those score as if clean. The number is left alone
+// (the trace's formula check must still hold) but the label must not call such a file Excellent or Good.
+export function hasSyntaxError(findings: StaticFinding[]): boolean {
+  return findings.some((f) => f.severity === "error" && (f.ruleId === "syntax-error" || (f.ruleId === null && /parsing error/i.test(f.message))));
+}
+export function interpretWithSyntaxCap(score: number, findings: StaticFinding[]): string {
+  const label = interpret(score);
+  return hasSyntaxError(findings) && (label === "Excellent" || label === "Good") ? "Fair" : label;
+}
+
 function countDensity(findings: StaticFinding[], severity: "error" | "warning", totalLoc: number): number {
   const loc100 = Math.max(totalLoc / 100, 1);
   return findings.filter((f) => f.severity === severity).length / loc100;
@@ -387,7 +405,8 @@ function buildEcqsReport(
 
   const report: EcqsReport = {
     score,
-    interpretation: interpret(score),
+    interpretation: interpretWithSyntaxCap(score, findings),
+    ...(hasSyntaxError(findings) ? { caveat: "The source has syntax errors, so most code signals could not be measured. The label is capped at Fair." } : {}),
     methodology: {
       description:
         "ECQS (Enterprise Code Quality Score) is a weighted composite of 6 dimensions, each normalised to a 0-100 scale " +
@@ -440,8 +459,10 @@ export async function analyzeStaticDetailed(
   // "language" (json, text, ...) is.
   const manifest = detectManifest(code, filename);
   if (!manifest && !isStaticLanguageSupported(language)) throw new UnsupportedLanguageError(language);
-  const eslintResult = runStaticAnalysis(code, language);
   const files = [toSampledFile(code, language)];
+  // Refuse input whose parse blows the time budget (the parse is synchronous, so it would otherwise stall every user).
+  assertWithinParseBudget(files[0].content, languageForPath(files[0].path) ?? language);
+  const eslintResult = runStaticAnalysis(code, language);
 
   const complexity = computeCyclomaticComplexity(files);
   const maintainability = computeMaintainabilitySignal(files);
@@ -490,8 +511,19 @@ export async function analyzeStaticDetailed(
       weights,
       language
     );
+  // The score above counts every finding; only the list sent back (and stored) is capped, so one noisy file can't
+  // produce a multi-megabyte response.
+  const total = eslintResult.findings.length;
+  const capped = total > MAX_RETURNED_FINDINGS;
   return {
-    result: { ...eslintResult, security, signals, ecqs: built.report },
+    result: {
+      ...eslintResult,
+      findings: capped ? eslintResult.findings.slice(0, MAX_RETURNED_FINDINGS) : eslintResult.findings,
+      ...(capped ? { findingsTruncated: { total, shown: MAX_RETURNED_FINDINGS } } : {}),
+      security,
+      signals,
+      ecqs: built.report,
+    },
     derivation: built.derivation,
     evidence: collectTraceEvidence(files),
   };

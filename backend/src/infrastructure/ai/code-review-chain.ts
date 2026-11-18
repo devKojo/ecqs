@@ -25,8 +25,17 @@ export type CodeReview = z.infer<typeof reviewSchema>;
 // API fails a too-large request completely with no partial response.
 export const MAX_AI_SNIPPET_CHARS = 6_000;
 
+// Raw control characters (other than tab, newline and carriage return) in the prompt make the model copy them into its JSON
+// answer, which is then invalid JSON and fails the whole request (a deterministic 502 for any source containing one).
+// They are sent as visible \uXXXX escapes instead.
+export function escapeControlChars(code: string): string {
+  // The control characters in the pattern are the whole point.
+  // eslint-disable-next-line no-control-regex
+  return code.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 function truncateForAi(code: string): string {
-  return code.length > MAX_AI_SNIPPET_CHARS ? `${code.slice(0, MAX_AI_SNIPPET_CHARS)}\n...[truncated]` : code;
+  return escapeControlChars(code.length > MAX_AI_SNIPPET_CHARS ? `${code.slice(0, MAX_AI_SNIPPET_CHARS)}\n...[truncated]` : code);
 }
 
 // The AI provider could not produce a usable answer (not configured, rate limited, timed out, or returned
@@ -137,6 +146,21 @@ export type SnippetRefactorResult = { suggestions: SnippetRefactorSuggestion[] }
 
 export const SNIPPET_REFACTOR_SYSTEM_PROMPT = `You are a senior software engineer reviewing a single pasted code snippet as part of the Enterprise Code Quality Signal (ECQS) platform. Identify EVERY distinct issue in the snippet in one pass (bugs, security problems, and significant readability/maintainability problems) - up to ${MAX_SNIPPET_SUGGESTIONS} of them, most severe first - and propose one focused fix for each. For every issue quote the exact offending part as "before" (verbatim, so it can be located in the original) and give a corrected "after". Keep each change minimal and independent of the others. Do not invent issues: if the snippet is clean, return an empty list.`;
 
+const SEVERITY_RANK: Record<SnippetRefactorSuggestion["severity"], number> = { HIGH: 3, MEDIUM: 2, LOW: 1 };
+const collapseWhitespace = (text: string) => text.replace(/\s+/g, " ").trim();
+
+// The prompt asks for suggestions most severe first and `before` quoted verbatim, but a model does not always comply
+// (observed: one of seven `before` strings not in the source, and HIGH after MEDIUM). Suggestions are applied by locating
+// `before` in the user's code, so one that can't be found is dropped, and the order is enforced here, not trusted.
+export function normaliseSnippetSuggestions(code: string, suggestions: SnippetRefactorSuggestion[]): SnippetRefactorSuggestion[] {
+  const flatCode = collapseWhitespace(code);
+  return suggestions
+    .filter((s) => s.before.trim().length > 0 && (code.includes(s.before) || flatCode.includes(collapseWhitespace(s.before))))
+    .map((s, index) => ({ s, index }))
+    .sort((a, b) => SEVERITY_RANK[b.s.severity] - SEVERITY_RANK[a.s.severity] || a.index - b.index)
+    .map(({ s }) => s);
+}
+
 export async function refactorSnippet(code: string, language: string, filename: string): Promise<SnippetRefactorResult> {
   return guardAi(async () => {
     const model = getClient().withStructuredOutput(snippetRefactorSchema);
@@ -153,7 +177,7 @@ ${truncateForAi(code)}`,
         },
       ])
     );
-    return { suggestions: result.suggestions.slice(0, MAX_SNIPPET_SUGGESTIONS) };
+    return { suggestions: normaliseSnippetSuggestions(code, result.suggestions).slice(0, MAX_SNIPPET_SUGGESTIONS) };
   });
 }
 
