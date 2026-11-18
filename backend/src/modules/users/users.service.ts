@@ -9,17 +9,12 @@ export class EmailInUseError extends Error {
 }
 
 function toDTO(user: User): UserDTO {
-  return { id: user.id, email: user.email, createdAt: user.createdAt };
+  return { id: user.id, email: user.email, fullName: user.fullName, createdAt: user.createdAt };
 }
 
 export async function getUser(id: string): Promise<UserDTO | null> {
   const user = await prisma.user.findUnique({ where: { id } });
   return user ? toDTO(user) : null;
-}
-
-export async function listUsers(): Promise<UserDTO[]> {
-  const users = await prisma.user.findMany({ orderBy: { createdAt: "desc" } });
-  return users.map(toDTO);
 }
 
 export async function updateUser(id: string, input: UpdateUserInput): Promise<UserDTO | null> {

@@ -64,7 +64,7 @@ function logout() {
       :class="navOpen ? 'translate-x-0' : '-translate-x-full'"
     >
       <div class="px-3 py-4 mb-2">
-        <h2 class="text-headline-md font-headline-md text-on-surface">{{ auth.user?.email?.split("@")[0] ?? "Workspace" }}</h2>
+        <h2 class="text-headline-md font-headline-md text-on-surface">{{ auth.user?.fullName || auth.user?.email?.split("@")[0] || "Workspace" }}</h2>
         <p class="text-label-caps font-label-caps text-on-surface-variant opacity-80 mt-1">Enterprise Analysis</p>
       </div>
       <NuxtLink
