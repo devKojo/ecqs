@@ -4,7 +4,11 @@ import type { IsoAssessability, IsoCharacteristicStatus, IsoCoverage, IsoCoverag
 // Where ECQS stands against ISO/IEC 25010 for one run: which characteristics and sub-characteristics have evidence, what
 // happened to each signal, and what ECQS cannot assess at all. The standard defines a quality model, not formulas, so the
 // wording is "mapped to", never "derived from" or "compliant". Always open, so a PDF export includes it.
-const props = defineProps<{ coverage: IsoCoverage | null | undefined }>();
+const props = defineProps<{
+  coverage: IsoCoverage | null | undefined;
+  /** Sandbox probe from a Dynamic Analysis run of the same source; supplies the run-time signals a static run cannot measure. */
+  probe?: { wallTimeMs: number; peakMemoryMb: number | null; cpuTimeMs: number | null } | null;
+}>();
 
 const DIMENSION_LABEL: Record<string, string> = {
   maintainability: "Maintainability",
@@ -36,14 +40,39 @@ const STATE_CLASS: Record<IsoSignalState, string> = { ASSESSED: "text-primary", 
 // Signals that only Repo Analysis produces say nothing about a Workspace run, so they are left out of this view. Older stored
 // runs still carry them, and without them a characteristic whose every remaining sub-characteristic was measured is "Assessed".
 const REPO_ONLY = "Repo Analysis only";
+const probeReading = (name: string): string | null => {
+  const p = props.probe;
+  if (!p) return null;
+  if (name === "wallTimeMs") return `${p.wallTimeMs} ms from the Dynamic Analysis run`;
+  if (name === "peakMemoryMb" && p.peakMemoryMb != null) return `peak ${p.peakMemoryMb} MB${p.cpuTimeMs != null ? `, cpu ${p.cpuTimeMs} ms` : ""} from the Dynamic Analysis run`;
+  return null;
+};
 const characteristics = computed<IsoCoverageCharacteristic[]>(() =>
   (props.coverage?.characteristics ?? []).map((c) => {
-    const subs = c.subs.map((s) => ({ ...s, signals: s.signals.filter((x) => x.reason !== REPO_ONLY) }));
+    let overlaid = false;
+    const subs = c.subs.map((s) => {
+      const signals = s.signals
+        .filter((x) => x.reason !== REPO_ONLY)
+        .map((x) => {
+          const reading = x.state === "NOT_APPLICABLE" ? probeReading(x.name) : null;
+          if (!reading) return x;
+          overlaid = true;
+          return { ...x, state: "ASSESSED" as const, reason: reading };
+        });
+      return { ...s, signals, assessed: s.assessed || signals.some((x) => x.state === "ASSESSED") };
+    });
     const attempted = subs.filter((s) => s.signals.some((x) => x.state !== "NOT_APPLICABLE"));
-    const status = c.status === "ASSESSED_PARTIALLY" && attempted.every((s) => s.assessed) ? "ASSESSED" : c.status;
-    return { ...c, status, subs };
+    const assessedSubs = subs.filter((s) => s.assessed).length;
+    const status = overlaid ? (attempted.every((s) => s.assessed) ? "ASSESSED" : "ASSESSED_PARTIALLY") : c.status === "ASSESSED_PARTIALLY" && attempted.every((s) => s.assessed) ? "ASSESSED" : c.status;
+    return { ...c, status, assessedSubs: overlaid ? assessedSubs : c.assessedSubs, subs };
   })
 );
+const assessedTotal = computed(() => {
+  const base = props.coverage?.totals.assessed ?? 0;
+  if (!props.probe) return base;
+  const before = props.coverage?.characteristics.reduce((n, c) => n + c.assessedSubs, 0) ?? 0;
+  return base - before + characteristics.value.reduce((n, c) => n + c.assessedSubs, 0);
+});
 
 const RUN_TIME_SIGNALS = new Set(["wallTimeMs", "peakMemoryMb"]);
 // A characteristic whose only signals come from Dynamic Analysis is not "not applicable": it is measured by another run.
@@ -73,7 +102,7 @@ const unverifiedCount = computed(() => props.coverage?.characteristics.flatMap((
 
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <div class="bg-surface-container-low rounded-lg p-3">
-          <div class="text-[22px] leading-7 font-bold text-on-surface">{{ coverage.totals.assessed }}<span class="text-body-sm font-normal text-on-surface-variant"> of {{ coverage.totals.subCharacteristics }}</span></div>
+          <div class="text-[22px] leading-7 font-bold text-on-surface">{{ assessedTotal }}<span class="text-body-sm font-normal text-on-surface-variant"> of {{ coverage.totals.subCharacteristics }}</span></div>
           <div class="text-[11px] text-on-surface-variant">sub-characteristics with evidence in this run</div>
         </div>
         <div class="bg-surface-container-low rounded-lg p-3">

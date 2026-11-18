@@ -101,6 +101,8 @@ export type SectionKey = "breakdown" | "methodology" | "summary" | "security" | 
 const props = defineProps<{
   result: StaticResult;
   sectionOpen: Record<SectionKey, boolean>;
+  /** Probe from a Dynamic Analysis run of the same source, shown in the ISO panel. */
+  probe?: { wallTimeMs: number; peakMemoryMb: number | null; cpuTimeMs: number | null } | null;
 }>();
 
 const emit = defineEmits<{ "toggle-section": [SectionKey] }>();
@@ -442,7 +444,7 @@ const gaugeOffset = computed(() => GAUGE_CIRCUMFERENCE * (1 - Math.min(Math.max(
     </template>
   </div>
 
-  <IsoCoveragePanel :coverage="result.ecqs.audit?.iso25010" />
+  <IsoCoveragePanel :coverage="result.ecqs.audit?.iso25010" :probe="probe" />
 
   <div class="border-b border-outline-variant">
     <button
