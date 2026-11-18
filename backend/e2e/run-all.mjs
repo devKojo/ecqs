@@ -10,7 +10,7 @@ const dir = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const withAi = args.includes("--ai");
 const named = args.filter((a) => !a.startsWith("--"));
-const suites = named.length ? named : ["api", "dynamic", "static", ...(withAi ? ["ai"] : [])];
+const suites = named.length ? named : ["api", "dynamic", "static", "iso", ...(withAi ? ["ai"] : [])];
 
 let failed = 0;
 for (const suite of suites) {

@@ -54,23 +54,30 @@ export interface SandboxRunResult {
   durationMs: number;
   timedOut: boolean;
   /** Resource probe of a snippet run, read from the container's cgroup after the program ended. Absent when it could not be read (killed, timed out, cgroup v1). */
-  probe?: { peakMemoryMb: number | null; cpuTimeMs: number | null };
+  probe?: { peakMemoryMb: number | null; cpuTimeMs: number | null; /** Time the program itself took inside the container (compile step included), without container start-up. */ wallTimeMs: number | null };
 }
 
-// The snippet script prints one marker line after the program ends, carrying the cgroup's memory high-water mark and CPU time.
-// The marker carries a per-run random tag so ordinary output cannot be mistaken for it, and is stripped from the output.
+// The snippet script prints one marker line after the program ends, carrying the cgroup's memory high-water mark, CPU time and
+// the in-container wall time. The marker carries a per-run random tag so ordinary output is not mistaken for it, and every
+// occurrence is stripped from the output. The last one is the real one (the script prints it after the program has ended), so
+// a program that prints a forged line cannot override it. The value is the snippet's own telemetry, never a security boundary.
 const PROBE_ENV = "ECQS_PROBE_TAG";
+const PROBE_TAIL_BYTES = 600;
 export function extractProbe(raw: string, tag: string): { output: string; probe?: SandboxRunResult["probe"] } {
-  const re = new RegExp(`\n${tag} mem=(\\d*) cpu=(\\d*)\n?`);
-  const m = re.exec(raw);
+  const re = new RegExp(`\n${tag} mem=(\\d*) cpu=(\\d*) wall=(\\d*)\n?`, "g");
+  const all = [...raw.matchAll(re)];
+  const m = all[all.length - 1];
   if (!m) return { output: raw };
-  const mem = m[1] ? Number(m[1]) : NaN;
-  const cpu = m[2] ? Number(m[2]) : NaN;
+  const num = (s: string | undefined) => (s ? Number(s) : NaN);
+  const mem = num(m[1]);
+  const cpu = num(m[2]);
+  const wall = num(m[3]);
   return {
-    output: raw.slice(0, m.index) + raw.slice(m.index + m[0].length),
+    output: raw.replace(re, ""),
     probe: {
       peakMemoryMb: Number.isFinite(mem) ? Math.round((mem / (1024 * 1024)) * 10) / 10 : null,
       cpuTimeMs: Number.isFinite(cpu) ? Math.round(cpu / 1000) : null,
+      wallTimeMs: Number.isFinite(wall) ? wall : null,
     },
   };
 }
@@ -193,9 +200,12 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
     const captureLimit = outputLimit * 4;
     let captured = 0;
     let produced = 0;
+    // The end of the stream is kept as well, so the probe line is found even after a program printed more than captureLimit.
+    let tail: Buffer = Buffer.alloc(0);
     const sink = new Writable({
       write(chunk: Buffer, _enc, cb) {
         produced += chunk.length;
+        tail = Buffer.concat([tail, chunk]).subarray(-PROBE_TAIL_BYTES);
         if (captured < captureLimit) {
           const part = chunk.subarray(0, captureLimit - captured);
           chunks.push(part);
@@ -228,7 +238,7 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
     const elapsedMs = Date.now() - startedAt;
     if (waitResult.StatusCode === 124 || (waitResult.StatusCode === 137 && elapsedMs >= timeoutSeconds * 1000 - 1000)) timedOut = true;
     const killed = !timedOut && !flooded && waitResult.StatusCode === 137;
-    const rawOutput = Buffer.concat(chunks).toString("utf8");
+    const rawOutput = Buffer.concat(chunks).toString("utf8") + (produced > captured ? tail.toString("utf8") : "");
     const probeTag = env[PROBE_ENV];
     const extracted: { output: string; probe?: SandboxRunResult["probe"] } = probeTag ? extractProbe(rawOutput, probeTag) : { output: rawOutput };
     let output = truncate(extracted.output, outputLimit);
@@ -402,9 +412,13 @@ export function splitCodeForEnv(code: string): Record<string, string> {
 export function snippetScript(chunkNames: string[]): string {
   return `
 printf '%s' ${chunkNames.map((n) => `"$${n}"`).join(" ")} | base64 -d > "snippet.$FILE_EXT"
+ECQS_T0=$(date +%s%N 2>/dev/null)
 eval "$RUN_CMD"
 ECQS_RC=$?
-printf '\\n%s mem=%s cpu=%s\\n' "$${PROBE_ENV}" "$(cat /sys/fs/cgroup/memory.peak 2>/dev/null)" "$(sed -n 's/^usage_usec //p' /sys/fs/cgroup/cpu.stat 2>/dev/null)"
+ECQS_T1=$(date +%s%N 2>/dev/null)
+ECQS_WALL=""
+if [ -n "$ECQS_T0" ] && [ -n "$ECQS_T1" ]; then ECQS_WALL=$(( (ECQS_T1 - ECQS_T0) / 1000000 )); fi
+printf '\\n%s mem=%s cpu=%s wall=%s\\n' "$${PROBE_ENV}" "$(cat /sys/fs/cgroup/memory.peak 2>/dev/null)" "$(sed -n 's/^usage_usec //p' /sys/fs/cgroup/cpu.stat 2>/dev/null)" "$ECQS_WALL"
 exit $ECQS_RC
 `;
 }

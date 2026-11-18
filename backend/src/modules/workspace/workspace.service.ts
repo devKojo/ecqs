@@ -564,12 +564,12 @@ export async function analyzeDynamic(code: string, language: string): Promise<Dy
   }
 
   const { probe, ...result } = await runSnippet(code, language);
-  // Wall time is the run's own duration (compile step included); memory and CPU come from the container's cgroup. A run that
+  // Wall time is measured inside the container around the program (compile step included, container start-up excluded); memory and CPU come from the container's cgroup. A run that
   // timed out or was killed has no memory/CPU reading, and no probe is reported for it.
   return {
     supported: true,
     ...result,
-    ...(probe && !result.timedOut ? { probe: { wallTimeMs: result.durationMs, ...probe } } : {}),
+    ...(probe && !result.timedOut ? { probe: { ...probe, wallTimeMs: probe.wallTimeMs ?? result.durationMs } } : {}),
     supportedLanguages: supportedSnippetLanguages(),
   };
 }

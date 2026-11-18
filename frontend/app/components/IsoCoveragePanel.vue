@@ -45,6 +45,13 @@ const characteristics = computed<IsoCoverageCharacteristic[]>(() =>
   })
 );
 
+const RUN_TIME_SIGNALS = new Set(["wallTimeMs", "peakMemoryMb"]);
+// A characteristic whose only signals come from Dynamic Analysis is not "not applicable": it is measured by another run.
+const statusText = (c: IsoCoverageCharacteristic) =>
+  c.status === "NOT_APPLICABLE_TO_INPUT" && c.subs.some((s) => s.signals.some((x) => x.reason?.startsWith("Measured by Dynamic Analysis")))
+    ? "Measured by Dynamic Analysis"
+    : STATUS[c.status].text;
+
 const characteristicName = (id: string) => props.coverage?.characteristics.find((c) => c.id === id)?.name ?? id;
 const subName = (id: string | null) => (id ? (props.coverage?.characteristics.flatMap((c) => c.subs).find((s) => s.id === id)?.name ?? id) : null);
 
@@ -107,7 +114,7 @@ const unverifiedCount = computed(() => props.coverage?.characteristics.flatMap((
           <div class="px-3 py-2 flex flex-wrap items-center gap-2">
             <span class="font-semibold text-on-surface">{{ c.name }}</span>
             <span v-if="c.name2023" class="text-[11px] text-on-surface-variant">(2023: {{ c.name2023 }}, unverified)</span>
-            <span class="px-2 py-0.5 rounded text-[10px] font-code-sm font-semibold uppercase" :class="STATUS[c.status].cls">{{ STATUS[c.status].text }}</span>
+            <span class="px-2 py-0.5 rounded text-[10px] font-code-sm font-semibold uppercase" :class="STATUS[c.status].cls">{{ statusText(c) }}</span>
             <span class="text-[11px] text-on-surface-variant ml-auto">{{ c.assessedSubs }} of {{ c.totalSubs }} sub-characteristics with evidence</span>
           </div>
           <ul v-if="!isBeyondReach(c)" class="px-3 pb-2 space-y-1.5">
@@ -125,7 +132,7 @@ const unverifiedCount = computed(() => props.coverage?.characteristics.flatMap((
                   <span v-if="sig.reason" class="text-on-surface-variant">· {{ sig.reason }}</span>
                   <span v-if="sig.standIn" class="text-error font-semibold">· a stand-in value of {{ sig.scoredAs }} was still scored</span>
                   <span v-else-if="sig.state === 'ASSESSED' && !sig.scored" class="text-on-surface-variant">· measured, not in the ECQS total</span>
-                  <span v-if="!sig.reproducible" class="text-on-surface-variant">· language-model derived, not reproducible</span>
+                  <span v-if="!sig.reproducible" class="text-on-surface-variant">· {{ RUN_TIME_SIGNALS.has(sig.name) ? "run-time measurement, varies between runs" : "language-model derived, not reproducible" }}</span>
                   <span class="text-on-surface-variant">· {{ STRENGTH[sig.strength] }}</span>
                 </li>
               </ul>
