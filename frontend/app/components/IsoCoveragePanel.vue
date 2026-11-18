@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { IsoAssessability, IsoCharacteristicStatus, IsoCoverage, IsoCoverageCharacteristic, IsoMappingStrength, IsoSignalState } from "~/types/iso25010";
+import type { IsoCharacteristicStatus, IsoCoverage, IsoCoverageCharacteristic, IsoMappingStrength, IsoSignalState } from "~/types/iso25010";
 
 // Where ECQS stands against ISO/IEC 25010 for one run: which characteristics and sub-characteristics have evidence, what
 // happened to each signal, and what ECQS cannot assess at all. The standard defines a quality model, not formulas, so the
@@ -26,16 +26,22 @@ const STRENGTH: Record<IsoMappingStrength, string> = {
 };
 const STATUS: Record<IsoCharacteristicStatus, { text: string; cls: string }> = {
   ASSESSED: { text: "Assessed", cls: "bg-primary-container text-on-primary-container" },
-  NOT_APPLICABLE_TO_INPUT: { text: "Not applicable to this input", cls: "bg-surface-container-high text-on-surface-variant" },
+  NOT_APPLICABLE_TO_INPUT: { text: "N/A", cls: "bg-surface-container-high text-on-surface-variant" },
   ASSESSED_PARTIALLY: { text: "Assessed in part", cls: "bg-primary-container text-on-primary-container" },
-  NOT_MEASURED_THIS_RUN: { text: "Not measured this run", cls: "bg-error-container text-on-error-container" },
+  NOT_MEASURED_THIS_RUN: { text: "Skip", cls: "bg-error-container text-on-error-container" },
   PLANNED: { text: "Planned, not built", cls: "bg-tertiary-fixed text-on-tertiary-fixed" },
   NOT_ASSESSABLE_BY_METHOD: { text: "Not assessable from code", cls: "bg-surface-container-high text-on-surface-variant" },
 };
-const ASSESSABILITY: Record<IsoAssessability, string> = { IMPLEMENTED: "evidence exists", PLANNED: "planned", OUT_OF_SCOPE: "out of scope" };
-const STATE_TEXT: Record<IsoSignalState, string> = { ASSESSED: "extracted", FAILED_TO_EXTRACT: "cannot be extracted", NOT_APPLICABLE: "not applicable" };
-const STATE_GLYPH: Record<IsoSignalState, string> = { ASSESSED: "✓", FAILED_TO_EXTRACT: "✗", NOT_APPLICABLE: "·" };
-const STATE_CLASS: Record<IsoSignalState, string> = { ASSESSED: "text-primary", FAILED_TO_EXTRACT: "text-error", NOT_APPLICABLE: "text-on-surface-variant" };
+const DEFERRED = "Measured by Dynamic Analysis";
+const GENERIC_REASON = /^Not produced by (the Workspace|this) analysis$/;
+// One word per signal: Measured, N/A (nothing to evaluate in this input), Skip (cannot be measured here) or Deferred (another run measures it).
+const isDeferred = (x: { state: IsoSignalState; reason?: string }) => x.state === "NOT_APPLICABLE" && x.reason?.startsWith(DEFERRED) === true;
+const signalLabel = (x: { state: IsoSignalState; reason?: string }) => (x.state === "ASSESSED" ? "Measured" : x.state === "FAILED_TO_EXTRACT" ? "Skip" : isDeferred(x) ? "Deferred" : "N/A");
+const signalGlyph = (x: { state: IsoSignalState; reason?: string }) => (x.state === "ASSESSED" ? "✓" : x.state === "FAILED_TO_EXTRACT" ? "✗" : isDeferred(x) ? "…" : "·");
+const signalClass = (x: { state: IsoSignalState; reason?: string }) => (x.state === "ASSESSED" ? "text-primary" : x.state === "FAILED_TO_EXTRACT" ? "text-error" : "text-on-surface-variant");
+// A one-line explainer only where the label alone would leave the reader guessing.
+const signalNote = (x: { state: IsoSignalState; reason?: string }) =>
+  isDeferred(x) ? "run Dynamic Analysis" : x.reason && !GENERIC_REASON.test(x.reason) ? x.reason : "";
 
 // Signals that only Repo Analysis produces say nothing about a Workspace run, so they are left out of this view. Older stored
 // runs still carry them, and without them a characteristic whose every remaining sub-characteristic was measured is "Assessed".
@@ -43,8 +49,8 @@ const REPO_ONLY = "Repo Analysis only";
 const probeReading = (name: string): string | null => {
   const p = props.probe;
   if (!p) return null;
-  if (name === "wallTimeMs") return `${p.wallTimeMs} ms from the Dynamic Analysis run`;
-  if (name === "peakMemoryMb" && p.peakMemoryMb != null) return `peak ${p.peakMemoryMb} MB${p.cpuTimeMs != null ? `, cpu ${p.cpuTimeMs} ms` : ""} from the Dynamic Analysis run`;
+  if (name === "wallTimeMs") return `${p.wallTimeMs} ms`;
+  if (name === "peakMemoryMb" && p.peakMemoryMb != null) return `peak ${p.peakMemoryMb} MB${p.cpuTimeMs != null ? `, cpu ${p.cpuTimeMs} ms` : ""}`;
   return null;
 };
 const characteristics = computed<IsoCoverageCharacteristic[]>(() =>
@@ -74,12 +80,9 @@ const assessedTotal = computed(() => {
   return base - before + characteristics.value.reduce((n, c) => n + c.assessedSubs, 0);
 });
 
-const RUN_TIME_SIGNALS = new Set(["wallTimeMs", "peakMemoryMb"]);
-// A characteristic whose only signals come from Dynamic Analysis is not "not applicable": it is measured by another run.
+// A characteristic whose only signals come from Dynamic Analysis is not "N/A": another run measures it.
 const statusText = (c: IsoCoverageCharacteristic) =>
-  c.status === "NOT_APPLICABLE_TO_INPUT" && c.subs.some((s) => s.signals.some((x) => x.reason?.startsWith("Measured by Dynamic Analysis")))
-    ? "Measured by Dynamic Analysis"
-    : STATUS[c.status].text;
+  c.status === "NOT_APPLICABLE_TO_INPUT" && c.subs.some((s) => s.signals.some(isDeferred)) ? "Deferred" : STATUS[c.status].text;
 
 const characteristicName = (id: string) => props.coverage?.characteristics.find((c) => c.id === id)?.name ?? id;
 const subName = (id: string | null) => (id ? (props.coverage?.characteristics.flatMap((c) => c.subs).find((s) => s.id === id)?.name ?? id) : null);
@@ -95,10 +98,7 @@ const unverifiedCount = computed(() => props.coverage?.characteristics.flatMap((
       ISO/IEC 25010:{{ coverage.edition }} coverage
     </div>
     <div class="p-4 space-y-4 text-body-sm">
-      <p class="text-on-surface">
-        ECQS <strong>maps</strong> its signals onto the ISO/IEC 25010 product quality model. The standard defines characteristics and sub-characteristics, not formulas or thresholds, so
-        every ECQS signal is an <strong>indirect indicator (proxy)</strong> of the attribute it is mapped to. This is alignment with the model, not compliance with the standard.
-      </p>
+      <p class="text-on-surface">ECQS <strong>maps</strong> its signals onto ISO/IEC 25010 as indirect indicators (proxies). This is alignment, not compliance.</p>
 
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <div class="bg-surface-container-low rounded-lg p-3">
@@ -151,18 +151,14 @@ const unverifiedCount = computed(() => props.coverage?.characteristics.flatMap((
               <div class="flex flex-wrap items-baseline gap-x-2">
                 <span class="font-semibold text-on-surface">{{ s.name }}<sup v-if="!s.verified" class="text-on-surface-variant" title="Name not confirmed against an openable source">†</sup></span>
                 <span v-if="s.name2023" class="text-[11px] text-on-surface-variant">(2023: {{ s.name2023 }})</span>
-                <span class="text-[11px] text-on-surface-variant">{{ ASSESSABILITY[s.assessability] }}: {{ s.assessabilityNote }}</span>
+                <span v-if="s.assessability !== 'IMPLEMENTED'" class="text-[11px] text-on-surface-variant">{{ s.assessability === "PLANNED" ? "Planned" : "Out of scope" }}: {{ s.assessabilityNote }}</span>
               </div>
               <ul v-if="s.signals.length" class="ml-3 mt-0.5 space-y-0.5">
                 <li v-for="sig in s.signals" :key="sig.name" class="flex flex-wrap items-baseline gap-x-2 font-code-sm text-[11px]">
-                  <span :class="STATE_CLASS[sig.state]" :aria-label="STATE_TEXT[sig.state]">{{ STATE_GLYPH[sig.state] }}</span>
+                  <span :class="signalClass(sig)" :aria-label="signalLabel(sig)">{{ signalGlyph(sig) }}</span>
                   <span class="text-on-surface">{{ sig.name }}</span>
-                  <span :class="STATE_CLASS[sig.state]">{{ STATE_TEXT[sig.state] }}</span>
-                  <span v-if="sig.reason" class="text-on-surface-variant">· {{ sig.reason }}</span>
-                  <span v-if="sig.standIn" class="text-error font-semibold">· a stand-in value of {{ sig.scoredAs }} was still scored</span>
-                  <span v-else-if="sig.state === 'ASSESSED' && !sig.scored" class="text-on-surface-variant">· measured, not in the ECQS total</span>
-                  <span v-if="!sig.reproducible" class="text-on-surface-variant">· {{ RUN_TIME_SIGNALS.has(sig.name) ? "run-time measurement, varies between runs" : "language-model derived, not reproducible" }}</span>
-                  <span class="text-on-surface-variant">· {{ STRENGTH[sig.strength] }}</span>
+                  <span class="font-semibold" :class="signalClass(sig)">{{ signalLabel(sig) }}</span>
+                  <span v-if="signalNote(sig)" class="text-on-surface-variant">· {{ signalNote(sig) }}</span>
                 </li>
               </ul>
             </li>

@@ -18,11 +18,14 @@ describe("ISO/IEC 25010 coverage in a Workspace run", () => {
     expect(result.ecqs.score).toBe(derivation.total);
   });
 
-  it("says ESLint could not be extracted for python, and that a stand-in clean value was scored", async () => {
-    const { result } = await analyzeStaticDetailed(PY, "python", "a.py", W);
+  it("skips ESLint for python: not scored, no stand-in value", async () => {
+    const { result, derivation } = await analyzeStaticDetailed(PY, "python", "a.py", W);
     const s = signalOf(result.ecqs.audit!.iso25010, "eslintErrorDensity");
-    expect(s).toMatchObject({ state: "FAILED_TO_EXTRACT", scored: true, scoredAs: 100, standIn: true });
-    expect(s.reason).toMatch(/no rules for python/i);
+    expect(s).toMatchObject({ state: "FAILED_TO_EXTRACT", scored: false });
+    expect(s.standIn).toBeUndefined();
+    expect(s.reason).toMatch(/no eslint rules for python/i);
+    expect(derivation.signals.map((x) => x.name)).not.toContain("eslintErrorDensity");
+    expect(derivation.signals.map((x) => x.name)).not.toContain("eslintWarningDensity");
   });
 
   it("treats ESLint as extracted for javascript", async () => {

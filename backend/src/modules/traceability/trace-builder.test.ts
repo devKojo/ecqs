@@ -46,11 +46,11 @@ describe("static trace", () => {
     expect(t.result.startsWith(t.derivation!.total.toFixed(1))).toBe(true);
   });
 
-  it("marks ESLint as one failure for python, and not again in the signals that depend on it", async () => {
+  it("marks ESLint as one failure for python, and leaves its signals out of the score", async () => {
     const t = await staticTrace(PY, "python");
     expect(find(t.nodes, "eslint")!.g).toBe("fail");
     expect(find(t.nodes, "eslint")!.d).toContain("no rules for python");
-    expect(find(t.nodes, "eslint errors")!.g).toBe("dim");
+    expect(find(t.nodes, "eslint errors")).toBeUndefined();
     expect(find(t.nodes, "ANALYSE")!.open).toBe(true);
   });
 

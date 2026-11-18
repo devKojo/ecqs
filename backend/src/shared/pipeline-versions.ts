@@ -29,6 +29,9 @@ export const WEIGHT_VERSION = "1.0.0";
 // 1.2.0: those signals are scored only when a manifest was analysed and OSV answered; otherwise they are excluded
 //   from the Security mean and reported as NOT_APPLICABLE / FAILED. Security (and so ECQS) is lower for snippets
 //   with findings and no manifest, so 1.1.0 and 1.2.0 Workspace scores are not directly comparable.
-export const WORKSPACE_METRIC_VERSION = "1.2.0";
+// 1.3.0: the two ESLint density signals are scored only for JavaScript and TypeScript; for other languages they are
+//   excluded from the Maintainability mean instead of scoring a stand-in clean 100. Maintainability (and so ECQS) can
+//   be lower for non-JS/TS snippets, so 1.2.0 and 1.3.0 Workspace scores are not directly comparable.
+export const WORKSPACE_METRIC_VERSION = "1.3.0";
 // Missing-data policy for components with no measurement in the Workspace (AIS, TS): see the traceability spec 10.2.
 export const WORKSPACE_POLICY_ID = "LEGACY_CONSTANTS_V1";
