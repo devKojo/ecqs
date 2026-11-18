@@ -10,7 +10,6 @@ vi.mock("./users.service", async () => {
   return {
     ...actual,
     getUser: vi.fn(),
-    listUsers: vi.fn(),
     updateUser: vi.fn(),
     deleteUser: vi.fn(),
   };
@@ -51,19 +50,32 @@ describe("users routes", () => {
     expect(res.body).toEqual(dto);
   });
 
-  it("GET /api/users/:id returns 404 when missing", async () => {
-    vi.mocked(usersService.getUser).mockResolvedValue(null);
-
-    const res = await request(buildApp()).get("/api/users/does-not-exist");
-    expect(res.status).toBe(404);
+  it("does not expose a user directory (list / by-id are gone and unauthenticated access is rejected)", async () => {
+    const app = buildApp();
+    expect((await request(app).get("/api/users")).status).toBe(401);
+    expect((await request(app).get("/api/users/user-1")).status).toBe(401);
+    // Even signed in, there is no listing route.
+    expect((await request(app).get("/api/users").set("Authorization", authHeader())).status).toBe(404);
+    expect((await request(app).get("/api/users/user-2").set("Authorization", authHeader())).status).toBe(404);
   });
 
-  it("GET /api/users lists users", async () => {
-    vi.mocked(usersService.listUsers).mockResolvedValue([dto] as never);
+  it("GET /api/users/me includes fullName", async () => {
+    vi.mocked(usersService.getUser).mockResolvedValue({ ...dto, fullName: "Ada Lovelace" } as never);
+    const res = await request(buildApp()).get("/api/users/me").set("Authorization", authHeader());
+    expect(res.body.fullName).toBe("Ada Lovelace");
+  });
 
-    const res = await request(buildApp()).get("/api/users");
+  it("PATCH /api/users/me accepts a name-only update", async () => {
+    vi.mocked(usersService.updateUser).mockResolvedValue({ ...dto, fullName: "New Name" } as never);
+    const res = await request(buildApp()).patch("/api/users/me").set("Authorization", authHeader()).send({ fullName: "New Name" });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual([dto]);
+    expect(usersService.updateUser).toHaveBeenLastCalledWith(dto.id, { fullName: "New Name" });
+  });
+
+  it("PATCH /api/users/me rejects an empty body and an invalid name", async () => {
+    const app = buildApp();
+    expect((await request(app).patch("/api/users/me").set("Authorization", authHeader()).send({})).status).toBe(400);
+    expect((await request(app).patch("/api/users/me").set("Authorization", authHeader()).send({ fullName: "Bad3" })).status).toBe(400);
   });
 
   it("PATCH /api/users/me updates the email", async () => {

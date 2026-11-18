@@ -1,7 +1,35 @@
 import { Router } from "express";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { loginHandler, registerHandler } from "./auth.controller";
 
 export const authRouter = Router();
 
-authRouter.post("/register", registerHandler);
-authRouter.post("/login", loginHandler);
+const emailOf = (body: unknown): string => {
+  const email = (body as { email?: unknown } | undefined)?.email;
+  return typeof email === "string" ? email.trim().toLowerCase() : "";
+};
+
+// Credential-guessing protection. Keyed by IP + target email so one attacker can't lock a victim out from
+// everywhere, and only failed attempts count so normal use is never throttled.
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  keyGenerator: (req) => `${ipKeyGenerator(req.ip ?? "")}|${emailOf(req.body)}`,
+  message: { error: "Too many sign-in attempts. Please wait a few minutes and try again.", code: "TooManyRequests" },
+});
+
+// Account-creation spam guard (the limit is per IP).
+const registerLimiter = rateLimit({
+  windowMs: 60 * 60_000,
+  limit: 20,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(req.ip ?? ""),
+  message: { error: "Too many accounts created from this network. Please try again later.", code: "TooManyRequests" },
+});
+
+authRouter.post("/register", registerLimiter, registerHandler);
+authRouter.post("/login", loginLimiter, loginHandler);

@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import { EventEmitter } from "node:events";
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import type { Worker } from "bullmq";
 import type { AnalysisJobData } from "@queues/analysis-job.types";
 import { releaseWorkspace, registerWorkspaceCleanupOnExhaustion } from "./workspace-cleanup";
@@ -44,8 +44,10 @@ describe("registerWorkspaceCleanupOnExhaustion", () => {
       opts: { attempts: 3 },
     });
 
-    await new Promise((r) => setTimeout(r, 10));
-    await expect(fs.access(workspaceDir(analysisId))).rejects.toThrow();
+    // The handler releases asynchronously (fire-and-forget), so poll instead of sleeping a fixed time.
+    await vi.waitFor(async () => {
+      await expect(fs.access(workspaceDir(analysisId))).rejects.toThrow();
+    });
   });
 
   it("does not release the workspace while retries remain", async () => {

@@ -81,4 +81,18 @@ describe("auth routes", () => {
       .send({ email: "user@example.com", password: "wrong" });
     expect(res.status).toBe(401);
   });
+
+  it("POST /api/auth/login throttles repeated failures per email (429) without affecting other emails or successes", async () => {
+    vi.mocked(authService.login).mockRejectedValue(new authService.InvalidCredentialsError());
+    const app = buildApp();
+    const attempt = (email: string) => request(app).post("/api/auth/login").send({ email, password: "wrong" });
+
+    for (let i = 0; i < 10; i++) expect((await attempt("victim@example.com")).status).toBe(401);
+    const blocked = await attempt("victim@example.com");
+    expect(blocked.status).toBe(429);
+    expect(blocked.body.code).toBe("TooManyRequests");
+
+    // A different account from the same IP is unaffected.
+    expect((await attempt("someone-else@example.com")).status).toBe(401);
+  });
 });

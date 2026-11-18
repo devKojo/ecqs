@@ -76,6 +76,13 @@ async function ensureImage(): Promise<void> {
   return imageReadyPromise;
 }
 
+// Builds the sandbox image ahead of the first request. Without this the first dynamic analysis after a fresh
+// install holds its HTTP request open for the whole image build (minutes). Best effort: failure is logged and
+// the lazy build in runInSandbox still applies.
+export function warmSandboxImage(): void {
+  ensureImage().catch((err) => console.warn("Sandbox image warm-up failed; it will be retried on first use", err?.message ?? err));
+}
+
 function truncate(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit)}\n...[truncated]` : text;
 }

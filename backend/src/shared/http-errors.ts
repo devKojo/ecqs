@@ -51,7 +51,7 @@ interface HttpLikeError {
 export function clientErrorResponse(err: unknown): { status: number; error: string } | null {
   const e = err as HttpLikeError | null;
   if (e?.type === "entity.too.large") {
-    return { status: 400, error: "That request is too large. Source code is limited to 200,000 characters per source." };
+    return { status: 413, error: "That request is too large (the limit is 1 MB). Source code is limited to 200,000 characters per source." };
   }
   if (e?.type === "entity.parse.failed") {
     return { status: 400, error: "The request body isn't valid JSON." };
