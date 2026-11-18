@@ -54,8 +54,8 @@ export const ISO_25010_2011: readonly Characteristic[] = [
     name: "Performance efficiency",
     name2023: null,
     subs: [
-      { id: "performance-efficiency.time-behaviour", name: "Time behaviour", name2023: null, assessability: "PLANNED", assessabilityNote: "Sandbox timing probe; a proxy at snippet scale, not production load", source: I },
-      { id: "performance-efficiency.resource-utilization", name: "Resource utilization", name2023: null, assessability: "PLANNED", assessabilityNote: "Sandbox CPU and memory probe; a proxy at snippet scale", source: I },
+      { id: "performance-efficiency.time-behaviour", name: "Time behaviour", name2023: null, assessability: "IMPLEMENTED", assessabilityNote: "Sandbox wall-clock probe from Dynamic Analysis; a proxy at snippet scale, not production load", source: I },
+      { id: "performance-efficiency.resource-utilization", name: "Resource utilization", name2023: null, assessability: "IMPLEMENTED", assessabilityNote: "Sandbox CPU and memory probe from Dynamic Analysis; a proxy at snippet scale", source: I },
       { id: "performance-efficiency.capacity", name: "Capacity", name2023: null, assessability: "OUT_OF_SCOPE", assessabilityNote: "Needs load testing against stated limits", source: W },
     ],
   },
@@ -78,7 +78,7 @@ export const ISO_25010_2011: readonly Characteristic[] = [
       { id: "usability.operability", name: "Operability", name2023: null, assessability: "OUT_OF_SCOPE", assessabilityNote: "Needs users and a user interface", source: I },
       { id: "usability.user-error-protection", name: "User error protection", name2023: null, assessability: "OUT_OF_SCOPE", assessabilityNote: "Needs a user interface", source: W },
       { id: "usability.user-interface-aesthetics", name: "User interface aesthetics", name2023: "User engagement", assessability: "OUT_OF_SCOPE", assessabilityNote: "Needs a user interface", source: W },
-      { id: "usability.accessibility", name: "Accessibility", name2023: "Inclusivity", assessability: "PLANNED", assessabilityNote: "Accessibility lint is possible for web markup only", source: W },
+      { id: "usability.accessibility", name: "Accessibility", name2023: "Inclusivity", assessability: "IMPLEMENTED", assessabilityNote: "Accessibility lint of web markup only (images, form controls, links, language); not applicable to other code", source: W },
     ],
   },
   {
@@ -89,7 +89,7 @@ export const ISO_25010_2011: readonly Characteristic[] = [
       { id: "reliability.maturity", name: "Maturity", name2023: "Faultlessness", assessability: "IMPLEMENTED", assessabilityNote: "Bug-class lint findings and a clean dynamic run are weak indicators of fault density", source: null },
       { id: "reliability.availability", name: "Availability", name2023: null, assessability: "OUT_OF_SCOPE", assessabilityNote: "A property of a running system over time", source: W },
       { id: "reliability.fault-tolerance", name: "Fault tolerance", name2023: null, assessability: "IMPLEMENTED", assessabilityNote: "Error-handling presence around async work is a per-file proxy", source: null },
-      { id: "reliability.recoverability", name: "Recoverability", name2023: null, assessability: "PLANNED", assessabilityNote: "Retry, timeout and cleanup patterns could be detected statically", source: null },
+      { id: "reliability.recoverability", name: "Recoverability", name2023: null, assessability: "IMPLEMENTED", assessabilityNote: "Retry, timeout and cleanup patterns around I/O, detected statically per file", source: null },
     ],
   },
   {
@@ -121,8 +121,8 @@ export const ISO_25010_2011: readonly Characteristic[] = [
     name: "Portability",
     name2023: "Flexibility",
     subs: [
-      { id: "portability.adaptability", name: "Adaptability", name2023: null, assessability: "PLANNED", assessabilityNote: "Hard-coded environment assumptions could be detected statically", source: null },
-      { id: "portability.installability", name: "Installability", name2023: null, assessability: "PLANNED", assessabilityNote: "Repository-level: a manifest and a reproducible install", source: null },
+      { id: "portability.adaptability", name: "Adaptability", name2023: null, assessability: "IMPLEMENTED", assessabilityNote: "Hard-coded environment assumptions (localhost, absolute paths, fixed ports) detected statically", source: null },
+      { id: "portability.installability", name: "Installability", name2023: null, assessability: "IMPLEMENTED", assessabilityNote: "Share of declared dependencies pinned to exact versions in a manifest; a lockfile cannot be seen in a single input", source: null },
       { id: "portability.replaceability", name: "Replaceability", name2023: null, assessability: "OUT_OF_SCOPE", assessabilityNote: "Needs the product it would replace", source: null },
     ],
   },

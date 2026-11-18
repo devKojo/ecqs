@@ -96,6 +96,10 @@ export interface StaticResult {
     docCoveragePercent: number;
     errorHandlingCoveragePercent: number;
     loggingCoveragePercent: number;
+    accessibilityViolationCount?: number | null;
+    recoverabilityCoveragePercent?: number | null;
+    hardcodedEnvironmentCount?: number;
+    installabilityPinnedPercent?: number | null;
   };
   ecqs: {
     score: number;
@@ -121,6 +125,7 @@ export interface DynamicResult {
   output: string;
   durationMs: number;
   timedOut: boolean;
+  probe?: { wallTimeMs: number; peakMemoryMb: number | null; cpuTimeMs: number | null };
   supportedLanguages: string[];
 }
 export interface RefactorSuggestion {

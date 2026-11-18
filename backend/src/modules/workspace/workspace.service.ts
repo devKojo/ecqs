@@ -23,6 +23,7 @@ import type { StaticFinding } from "@infra/static-analysis/eslint-analyzer";
 import type { RawMetric } from "@modules/scoring/scoring.service";
 import { componentStatusOf, deriveEvaluation, type EvaluationDerivation } from "@modules/scoring/derivation";
 import { collectTraceEvidence, type TraceEvidence } from "@infra/signals/trace-evidence";
+import { computeQualityAttributeSignals, type QualityAttributeSignals } from "@infra/signals/quality-attribute-signals";
 import { computeCoverage, type IsoCoverage } from "@modules/scoring/quality-model/coverage";
 import { workspaceObservations } from "@modules/scoring/quality-model/observations";
 import { computeScoreHonesty, type ScoreHonesty } from "@modules/scoring/score-honesty";
@@ -212,6 +213,11 @@ export interface StaticAnalysisWithSignalsResult extends StaticAnalysisResult {
     docCoveragePercent: number;
     errorHandlingCoveragePercent: number;
     loggingCoveragePercent: number;
+    // Static proxies for ISO/IEC 25010 sub-characteristics; null = nothing in the input to evaluate. Not in the ECQS total.
+    accessibilityViolationCount: number | null;
+    recoverabilityCoveragePercent: number | null;
+    hardcodedEnvironmentCount: number;
+    installabilityPinnedPercent: number | null;
   };
   ecqs: EcqsReport;
 }
@@ -333,7 +339,8 @@ function buildEcqsReport(
   detectorCoverage: Record<DetectorId, DetectorCoverage>,
   totalLoc: number,
   profileWeights: WeightMap,
-  language: string
+  language: string,
+  attributes: QualityAttributeSignals
 ): { report: EcqsReport; derivation: EvaluationDerivation } {
   const covered = (id: DetectorId) => detectorCoverage[id] !== "UNSUPPORTED";
   const metrics: RawMetric[] = [
@@ -377,6 +384,7 @@ function buildEcqsReport(
         dependencyChecks,
         // Extracted by the Workspace but not part of the ECQS total (the reliability pair feeds the separate PRI index).
         extracted: ["errorHandlingCoveragePercent", "loggingCoveragePercent", "circularDependencyCount", "godClassCandidates"],
+        attributes,
       })
     ),
   };
@@ -482,6 +490,7 @@ export async function analyzeStaticDetailed(
     for (const vuln of dep.vulnerabilities) severityCounts[severityBucket(vuln.severity)] += 1;
   }
 
+  const attributes = computeQualityAttributeSignals(files, code, manifest);
   const security = {
     owaspFindings: scanOwaspPatterns(files),
     secrets: detectSecrets(files),
@@ -496,6 +505,7 @@ export async function analyzeStaticDetailed(
     docCoveragePercent: documentation.coveragePercent,
     errorHandlingCoveragePercent: reliability.errorHandlingCoveragePercent,
     loggingCoveragePercent: reliability.loggingCoveragePercent,
+    ...attributes,
   };
   const totalLoc = code.split("\n").length;
 
@@ -509,7 +519,8 @@ export async function analyzeStaticDetailed(
       securityDetectorCoverage(language),
       totalLoc,
       weights,
-      language
+      language,
+      attributes
     );
   // The score above counts every finding; only the list sent back (and stored) is capped, so one noisy file can't
   // produce a multi-megabyte response.
@@ -535,6 +546,8 @@ export interface DynamicAnalysisResult {
   output: string;
   durationMs: number;
   timedOut: boolean;
+  /** Sandbox probe for Time behaviour and Resource utilization (ISO/IEC 25010); absent when it could not be read. */
+  probe?: { wallTimeMs: number; peakMemoryMb: number | null; cpuTimeMs: number | null };
   supportedLanguages: string[];
 }
 
@@ -550,8 +563,15 @@ export async function analyzeDynamic(code: string, language: string): Promise<Dy
     };
   }
 
-  const result = await runSnippet(code, language);
-  return { supported: true, ...result, supportedLanguages: supportedSnippetLanguages() };
+  const { probe, ...result } = await runSnippet(code, language);
+  // Wall time is the run's own duration (compile step included); memory and CPU come from the container's cgroup. A run that
+  // timed out or was killed has no memory/CPU reading, and no probe is reported for it.
+  return {
+    supported: true,
+    ...result,
+    ...(probe && !result.timedOut ? { probe: { wallTimeMs: result.durationMs, ...probe } } : {}),
+    supportedLanguages: supportedSnippetLanguages(),
+  };
 }
 
 export async function generateSnippetRefactor(code: string, language: string, filename: string): Promise<SnippetRefactorResult> {

@@ -4,7 +4,7 @@
 export type IsoSignalState = "ASSESSED" | "FAILED_TO_EXTRACT" | "NOT_APPLICABLE";
 export type IsoMappingStrength = "DIRECT" | "SUB_CHARACTERISTIC" | "PROXY" | "ECQS_ADDITION";
 export type IsoAssessability = "IMPLEMENTED" | "PLANNED" | "OUT_OF_SCOPE";
-export type IsoCharacteristicStatus = "ASSESSED_PARTIALLY" | "NOT_MEASURED_THIS_RUN" | "PLANNED" | "NOT_ASSESSABLE_BY_METHOD";
+export type IsoCharacteristicStatus = "ASSESSED" | "ASSESSED_PARTIALLY" | "NOT_APPLICABLE_TO_INPUT" | "NOT_MEASURED_THIS_RUN" | "PLANNED" | "NOT_ASSESSABLE_BY_METHOD";
 
 export interface IsoCoverageSignal {
   name: string;

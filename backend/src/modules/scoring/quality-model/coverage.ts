@@ -46,7 +46,7 @@ export interface CoverageSub {
   signals: CoverageSignal[];
 }
 
-export type CharacteristicStatus = "ASSESSED_PARTIALLY" | "NOT_MEASURED_THIS_RUN" | "PLANNED" | "NOT_ASSESSABLE_BY_METHOD";
+export type CharacteristicStatus = "ASSESSED" | "ASSESSED_PARTIALLY" | "NOT_APPLICABLE_TO_INPUT" | "NOT_MEASURED_THIS_RUN" | "PLANNED" | "NOT_ASSESSABLE_BY_METHOD";
 
 export interface CoverageCharacteristic {
   id: string;
@@ -73,7 +73,7 @@ export function computeCoverage(observations: SignalObservation[]): IsoCoverage 
 
   const characteristics: CoverageCharacteristic[] = ISO_25010_2011.map((c) => {
     const subs: CoverageSub[] = c.subs.map((s) => {
-      const signals: CoverageSignal[] = SIGNAL_MAPPINGS.filter((m) => m.subId === s.id).map((m) => {
+      const signals: CoverageSignal[] = SIGNAL_MAPPINGS.filter((m) => m.subId === s.id && m.availableIn.includes("workspace")).map((m) => {
         const obs = seen.get(m.signal);
         const state: SignalState = obs?.state ?? "NOT_APPLICABLE";
         const scored = m.scored && obs?.scoredAs !== undefined;
@@ -105,8 +105,23 @@ export function computeCoverage(observations: SignalObservation[]): IsoCoverage 
     const assessedSubs = subs.filter((s) => s.assessed).length;
     const implemented = subs.filter((s) => s.assessability === "IMPLEMENTED").length;
     const planned = subs.filter((s) => s.assessability === "PLANNED").length;
+    // A sub-characteristic ECQS looked at (it has a signal that was not "nothing to evaluate") must have been measured for the
+    // characteristic to count as assessed; otherwise it is assessed in part.
+    const attempted = subs.filter((s) => s.signals.some((x) => x.state !== "NOT_APPLICABLE"));
+    const inapplicable =
+      implemented > 0 && attempted.length === 0 && subs.some((s) => s.signals.length > 0) && subs.every((s) => s.signals.every((x) => seen.has(x.name)));
     const status: CharacteristicStatus =
-      assessedSubs > 0 ? "ASSESSED_PARTIALLY" : implemented > 0 ? "NOT_MEASURED_THIS_RUN" : planned > 0 ? "PLANNED" : "NOT_ASSESSABLE_BY_METHOD";
+      assessedSubs > 0
+        ? attempted.every((s) => s.assessed)
+          ? "ASSESSED"
+          : "ASSESSED_PARTIALLY"
+        : inapplicable
+          ? "NOT_APPLICABLE_TO_INPUT"
+          : implemented > 0
+            ? "NOT_MEASURED_THIS_RUN"
+            : planned > 0
+              ? "PLANNED"
+              : "NOT_ASSESSABLE_BY_METHOD";
     return { id: c.id, name: c.name, name2023: c.name2023, status, assessedSubs, totalSubs: subs.length, subs };
   });
 

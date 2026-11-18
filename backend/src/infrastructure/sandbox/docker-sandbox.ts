@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { Writable } from "node:stream";
 import Docker from "dockerode";
@@ -52,6 +53,26 @@ export interface SandboxRunResult {
   output: string;
   durationMs: number;
   timedOut: boolean;
+  /** Resource probe of a snippet run, read from the container's cgroup after the program ended. Absent when it could not be read (killed, timed out, cgroup v1). */
+  probe?: { peakMemoryMb: number | null; cpuTimeMs: number | null };
+}
+
+// The snippet script prints one marker line after the program ends, carrying the cgroup's memory high-water mark and CPU time.
+// The marker carries a per-run random tag so ordinary output cannot be mistaken for it, and is stripped from the output.
+const PROBE_ENV = "ECQS_PROBE_TAG";
+export function extractProbe(raw: string, tag: string): { output: string; probe?: SandboxRunResult["probe"] } {
+  const re = new RegExp(`\n${tag} mem=(\\d*) cpu=(\\d*)\n?`);
+  const m = re.exec(raw);
+  if (!m) return { output: raw };
+  const mem = m[1] ? Number(m[1]) : NaN;
+  const cpu = m[2] ? Number(m[2]) : NaN;
+  return {
+    output: raw.slice(0, m.index) + raw.slice(m.index + m[0].length),
+    probe: {
+      peakMemoryMb: Number.isFinite(mem) ? Math.round((mem / (1024 * 1024)) * 10) / 10 : null,
+      cpuTimeMs: Number.isFinite(cpu) ? Math.round(cpu / 1000) : null,
+    },
+  };
 }
 
 let imageReadyPromise: Promise<void> | null = null;
@@ -207,7 +228,10 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
     const elapsedMs = Date.now() - startedAt;
     if (waitResult.StatusCode === 124 || (waitResult.StatusCode === 137 && elapsedMs >= timeoutSeconds * 1000 - 1000)) timedOut = true;
     const killed = !timedOut && !flooded && waitResult.StatusCode === 137;
-    let output = truncate(Buffer.concat(chunks).toString("utf8"), outputLimit);
+    const rawOutput = Buffer.concat(chunks).toString("utf8");
+    const probeTag = env[PROBE_ENV];
+    const extracted: { output: string; probe?: SandboxRunResult["probe"] } = probeTag ? extractProbe(rawOutput, probeTag) : { output: rawOutput };
+    let output = truncate(extracted.output, outputLimit);
     const sep = output && !output.endsWith("\n") ? "\n" : "";
     if (flooded) output += `${sep}[Execution stopped: output exceeded ${FLOOD_BYTES / 1_000_000} MB]\n`;
     else if (timedOut) output += `${sep}[Execution timed out after ${timeoutSeconds}s and was stopped]\n`;
@@ -218,6 +242,7 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
       output,
       durationMs: Date.now() - startedAt,
       timedOut,
+      ...(extracted.probe ? { probe: extracted.probe } : {}),
     };
   } catch (err) {
     // The daemon went away between creating and starting the container.
@@ -378,6 +403,9 @@ export function snippetScript(chunkNames: string[]): string {
   return `
 printf '%s' ${chunkNames.map((n) => `"$${n}"`).join(" ")} | base64 -d > "snippet.$FILE_EXT"
 eval "$RUN_CMD"
+ECQS_RC=$?
+printf '\\n%s mem=%s cpu=%s\\n' "$${PROBE_ENV}" "$(cat /sys/fs/cgroup/memory.peak 2>/dev/null)" "$(sed -n 's/^usage_usec //p' /sys/fs/cgroup/cpu.stat 2>/dev/null)"
+exit $ECQS_RC
 `;
 }
 
@@ -392,6 +420,7 @@ export async function runSnippet(code: string, language: string): Promise<Sandbo
       FILE_EXT: runtime.ext,
       RUN_CMD: runtime.run(`snippet.${runtime.ext}`),
       CSPROJ: CSHARP_CSPROJ,
+      [PROBE_ENV]: `ECQS_PROBE_${randomBytes(12).toString("hex")}`,
     },
     script: snippetScript(Object.keys(codeEnv)),
     outputLimit: SNIPPET_SANDBOX_LIMITS.outputLimit,

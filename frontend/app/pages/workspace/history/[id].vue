@@ -83,6 +83,7 @@ interface DynamicRunResult {
   output: string;
   durationMs: number;
   timedOut: boolean;
+  probe?: { wallTimeMs: number; peakMemoryMb: number | null; cpuTimeMs: number | null };
   supportedLanguages: string[];
 }
 interface CompareRunResult {
@@ -297,7 +298,7 @@ async function deleteRun() {
         <div class="px-4 py-2 bg-surface-container-highest border-b border-outline-variant flex items-center justify-between">
           <span class="font-headline-md text-headline-md text-on-surface">Output</span>
           <span v-if="dynamicResult.supported" class="text-code-xs font-code-xs text-on-surface-variant">
-            exit {{ dynamicResult.exitCode }} · {{ dynamicResult.durationMs }}ms<template v-if="dynamicResult.timedOut"> · <span class="text-error font-bold">timed out</span></template>
+            exit {{ dynamicResult.exitCode }} · {{ dynamicResult.durationMs }}ms<template v-if="dynamicResult.timedOut"> · <span class="text-error font-bold">timed out</span></template><template v-if="dynamicResult.probe?.peakMemoryMb != null"> · peak {{ dynamicResult.probe.peakMemoryMb }} MB</template><template v-if="dynamicResult.probe?.cpuTimeMs != null"> · cpu {{ dynamicResult.probe.cpuTimeMs }}ms</template>
           </span>
         </div>
         <div v-if="!dynamicResult.supported" class="p-4 text-body-sm text-on-surface-variant">

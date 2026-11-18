@@ -21,6 +21,8 @@ const STRENGTH: Record<IsoMappingStrength, string> = {
   ECQS_ADDITION: "ECQS addition, no 25010 attribute",
 };
 const STATUS: Record<IsoCharacteristicStatus, { text: string; cls: string }> = {
+  ASSESSED: { text: "Assessed", cls: "bg-primary-container text-on-primary-container" },
+  NOT_APPLICABLE_TO_INPUT: { text: "Not applicable to this input", cls: "bg-surface-container-high text-on-surface-variant" },
   ASSESSED_PARTIALLY: { text: "Assessed in part", cls: "bg-primary-container text-on-primary-container" },
   NOT_MEASURED_THIS_RUN: { text: "Not measured this run", cls: "bg-error-container text-on-error-container" },
   PLANNED: { text: "Planned, not built", cls: "bg-tertiary-fixed text-on-tertiary-fixed" },
@@ -30,6 +32,18 @@ const ASSESSABILITY: Record<IsoAssessability, string> = { IMPLEMENTED: "evidence
 const STATE_TEXT: Record<IsoSignalState, string> = { ASSESSED: "extracted", FAILED_TO_EXTRACT: "cannot be extracted", NOT_APPLICABLE: "not applicable" };
 const STATE_GLYPH: Record<IsoSignalState, string> = { ASSESSED: "✓", FAILED_TO_EXTRACT: "✗", NOT_APPLICABLE: "·" };
 const STATE_CLASS: Record<IsoSignalState, string> = { ASSESSED: "text-primary", FAILED_TO_EXTRACT: "text-error", NOT_APPLICABLE: "text-on-surface-variant" };
+
+// Signals that only Repo Analysis produces say nothing about a Workspace run, so they are left out of this view. Older stored
+// runs still carry them, and without them a characteristic whose every remaining sub-characteristic was measured is "Assessed".
+const REPO_ONLY = "Repo Analysis only";
+const characteristics = computed<IsoCoverageCharacteristic[]>(() =>
+  (props.coverage?.characteristics ?? []).map((c) => {
+    const subs = c.subs.map((s) => ({ ...s, signals: s.signals.filter((x) => x.reason !== REPO_ONLY) }));
+    const attempted = subs.filter((s) => s.signals.some((x) => x.state !== "NOT_APPLICABLE"));
+    const status = c.status === "ASSESSED_PARTIALLY" && attempted.every((s) => s.assessed) ? "ASSESSED" : c.status;
+    return { ...c, status, subs };
+  })
+);
 
 const characteristicName = (id: string) => props.coverage?.characteristics.find((c) => c.id === id)?.name ?? id;
 const subName = (id: string | null) => (id ? (props.coverage?.characteristics.flatMap((c) => c.subs).find((s) => s.id === id)?.name ?? id) : null);
@@ -89,7 +103,7 @@ const unverifiedCount = computed(() => props.coverage?.characteristics.flatMap((
 
       <div class="space-y-2">
         <h4 class="font-label-caps text-label-caps uppercase text-secondary">The eight characteristics</h4>
-        <div v-for="c in coverage.characteristics" :key="c.id" class="rounded-lg border border-outline-variant bg-surface-container-low">
+        <div v-for="c in characteristics" :key="c.id" class="rounded-lg border border-outline-variant bg-surface-container-low">
           <div class="px-3 py-2 flex flex-wrap items-center gap-2">
             <span class="font-semibold text-on-surface">{{ c.name }}</span>
             <span v-if="c.name2023" class="text-[11px] text-on-surface-variant">(2023: {{ c.name2023 }}, unverified)</span>

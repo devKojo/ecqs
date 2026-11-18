@@ -81,6 +81,10 @@ export interface StaticResult {
     docCoveragePercent: number;
     errorHandlingCoveragePercent: number;
     loggingCoveragePercent: number;
+    accessibilityViolationCount?: number | null;
+    recoverabilityCoveragePercent?: number | null;
+    hardcodedEnvironmentCount?: number;
+    installabilityPinnedPercent?: number | null;
   };
   ecqs: {
     score: number;
@@ -263,6 +267,11 @@ const telemetryTiles = computed(() => {
     { label: "Doc Coverage", value: `${s.docCoveragePercent.toFixed(0)}%`, caption: "JSDoc / docstrings", interpretation: breakdown.docCoveragePercent?.interpretation },
     { label: "Error-Handling", value: `${s.errorHandlingCoveragePercent.toFixed(0)}%`, caption: "Try-catch guard", interpretation: interpretValue(s.errorHandlingCoveragePercent) },
     { label: "Logging Coverage", value: `${s.loggingCoveragePercent.toFixed(0)}%`, caption: "Audit trail", interpretation: interpretValue(s.loggingCoveragePercent) },
+    // The four below are not in the ECQS total, and are shown only when the input had something to evaluate.
+    ...(s.recoverabilityCoveragePercent != null ? [{ label: "Recovery Patterns", value: `${s.recoverabilityCoveragePercent.toFixed(0)}%`, caption: "I/O files with retry, timeout or cleanup", interpretation: interpretValue(s.recoverabilityCoveragePercent) }] : []),
+    ...(s.accessibilityViolationCount != null ? [{ label: "Accessibility", value: String(s.accessibilityViolationCount), caption: "Markup violations", interpretation: s.accessibilityViolationCount === 0 ? "Good" : "Needs Attention" }] : []),
+    ...(s.hardcodedEnvironmentCount != null ? [{ label: "Env Assumptions", value: String(s.hardcodedEnvironmentCount), caption: "Hard-coded hosts, paths, ports", interpretation: s.hardcodedEnvironmentCount === 0 ? "Good" : "Needs Attention" }] : []),
+    ...(s.installabilityPinnedPercent != null ? [{ label: "Pinned Deps", value: `${s.installabilityPinnedPercent.toFixed(0)}%`, caption: "Exact-version dependencies", interpretation: interpretValue(s.installabilityPinnedPercent) }] : []),
   ];
 });
 

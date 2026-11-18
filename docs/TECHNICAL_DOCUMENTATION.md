@@ -486,16 +486,19 @@ Each Workspace result carries an `ecqs.audit.iso25010` block and the report show
 | Documentation | none (supports Analysability) | ECQS addition. The standard has no documentation attribute. |
 | Complexity (formerly "Performance") | Maintainability › Testability | Proxy. Its only signal is cyclomatic complexity, which is **not** ISO Performance efficiency. |
 
-**What ECQS can reach.** Of the 31 sub-characteristics, 10 have at least one ECQS signal, 8 are reachable with measurement that does not exist yet (sandbox timing and resource probes, authentication and retry patterns, installability, accessibility lint for web code, user-supplied tests), and 13 cannot be assessed from source code (they need requirements, users, a user interface or a running environment). Those counts are ECQS's own judgement, recorded with a reason on every sub-characteristic.
+**What ECQS can reach.** Of the 31 sub-characteristics, 16 have at least one ECQS signal, 2 are reachable with measurement that does not exist yet (authentication patterns, user-supplied tests), and 13 cannot be assessed from source code (they need requirements, users, a user interface or a running environment). Those counts are ECQS's own judgement, recorded with a reason on every sub-characteristic.
 
 | Characteristic | ECQS today |
 |---|---|
 | Maintainability | Evidence for all five sub-characteristics, spread across five dimensions |
 | Security | Confidentiality, integrity, accountability (a weak logging proxy); authenticity planned; non-repudiation out of scope |
-| Reliability | Maturity and fault tolerance as proxies. Error-handling and logging coverage are extracted but feed the separate PRI index, not the ECQS total |
-| Performance efficiency | None. Time behaviour and resource utilization are planned as sandbox probes (a proxy at snippet scale) |
-| Portability | None. Installability and adaptability are planned |
-| Functional suitability, Usability, Compatibility | Not assessable from code (correctness and accessibility are possible later with user tests and web markup) |
+| Reliability | Maturity, fault tolerance and recoverability (retry, timeout and cleanup patterns around I/O) as proxies. Error-handling, logging and recovery coverage are extracted but feed the separate PRI index or nothing, not the ECQS total |
+| Performance efficiency | Time behaviour (wall-clock) and resource utilization (peak memory and CPU from the container's cgroup) from the sandbox run of Dynamic Analysis; a proxy at snippet scale, includes any compile step. The static report lists them as measured by Dynamic Analysis |
+| Portability | Adaptability (hard-coded hosts, absolute paths, fixed ports) and installability (share of dependencies pinned to an exact version in a manifest; a lockfile cannot be seen in a single input) |
+| Usability | Accessibility only: markup lint (missing alt text, unlabelled controls, missing page language, clickable divs without a role); not applicable to non-markup input |
+| Functional suitability, Compatibility | Not assessable from code (correctness is possible later with user-supplied tests) |
+
+None of the new signals is in the ECQS total. The coverage view lists only the signals a Workspace run can produce (Repo-Analysis-only signals are left out), and a characteristic is shown as *Assessed* when every sub-characteristic ECQS looked at was measured, *Assessed in part* when some could not be, and *Not applicable to this input* when everything it could look at had nothing to evaluate.
 
 **Signal states.** The coverage view reports what happened to each signal: *extracted*, *cannot be extracted* (no rules for the language, a failed lookup) or *not applicable* (no manifest, or Repo Analysis only). One case is shown that the score still treats as measured: ESLint cannot lint non-JavaScript/TypeScript input, yet its densities are passed to the score as zero findings. The report marks these signals "cannot be extracted" and states the stand-in value that was scored. This is disclosure only; the score is unchanged.
 
