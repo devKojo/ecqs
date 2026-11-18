@@ -10,6 +10,10 @@ const SANDBOX_BUILD_CONTEXT = path.resolve(__dirname, "../../../sandbox");
 const TIMEOUT_SECONDS = Number(process.env.SANDBOX_TIMEOUT_SECONDS) || 120;
 const MEMORY_MB = Number(process.env.SANDBOX_MEMORY_MB) || 512;
 const HANG_GRACE_MS = 15_000;
+// A container that prints more than this is killed; only the first outputLimit characters are ever kept.
+const FLOOD_BYTES = 5_000_000;
+// After the timeout's SIGTERM, SIGKILL follows this many seconds later if the process is still alive.
+const KILL_AFTER_SECONDS = 5;
 // A pasted snippet should finish quickly; repo-level stages (clone, install, test) get the full limit.
 const SNIPPET_TIMEOUT_SECONDS = Number(process.env.SANDBOX_SNIPPET_TIMEOUT_SECONDS) || 30;
 const SANDBOX_CPUS = 1;
@@ -119,11 +123,12 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
     await ensureImage();
     container = await docker.createContainer({
     Image: SANDBOX_IMAGE,
-    Cmd: ["timeout", `${timeoutSeconds}s`, "sh", "-c", script],
+    Cmd: ["timeout", "-k", `${KILL_AFTER_SECONDS}s`, `${timeoutSeconds}s`, "sh", "-c", script],
     // GIT_TERMINAL_PROMPT=0 makes git fail fast instead of hanging on a
     // credential prompt for private/nonexistent repos (belt-and-braces
     // alongside Tty: false below, which already denies it a real terminal).
-    Env: [...Object.entries(env).map(([k, v]) => `${k}=${v}`), "GIT_TERMINAL_PROMPT=0", ...(isolated ? ["HOME=/tmp", "DOTNET_CLI_HOME=/tmp", "GOCACHE=/tmp/go-cache", "GOPATH=/tmp/go"] : [])],
+    // CI=1 stops watch-mode test runners (react-scripts, jest, vitest) from waiting for input until the timeout.
+    Env: [...Object.entries(env).map(([k, v]) => `${k}=${v}`), "GIT_TERMINAL_PROMPT=0", "CI=1",...(isolated ? ["HOME=/tmp", "DOTNET_CLI_HOME=/tmp", "GOCACHE=/tmp/go-cache", "GOPATH=/tmp/go"] : [])],
     Tty: false,
     WorkingDir: "/workspace",
     HostConfig: {
@@ -155,13 +160,28 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
 
   const startedAt = Date.now();
   let timedOut = false;
+  let flooded = false;
   const chunks: Buffer[] = [];
 
   try {
     const attachStream = await container.attach({ stream: true, stdout: true, stderr: true });
+    // Only the first bytes are kept: a snippet that prints without end must not fill the API process's memory.
+    // Once the container has produced FLOOD_BYTES it is killed rather than left to keep printing.
+    const captureLimit = outputLimit * 4;
+    let captured = 0;
+    let produced = 0;
     const sink = new Writable({
-      write(chunk, _enc, cb) {
-        chunks.push(chunk);
+      write(chunk: Buffer, _enc, cb) {
+        produced += chunk.length;
+        if (captured < captureLimit) {
+          const part = chunk.subarray(0, captureLimit - captured);
+          chunks.push(part);
+          captured += part.length;
+        }
+        if (produced > FLOOD_BYTES && !flooded) {
+          flooded = true;
+          void container.kill().catch(() => {});
+        }
         cb();
       },
     });
@@ -182,7 +202,9 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
 
     if (waitResult.StatusCode !== null && TIMEOUT_EXIT_CODES.has(waitResult.StatusCode)) timedOut = true;
     let output = truncate(Buffer.concat(chunks).toString("utf8"), outputLimit);
-    if (timedOut) output += `${output && !output.endsWith("\n") ? "\n" : ""}[Execution timed out after ${timeoutSeconds}s and was stopped]\n`;
+    const sep = output && !output.endsWith("\n") ? "\n" : "";
+    if (flooded) output += `${sep}[Execution stopped: output exceeded ${FLOOD_BYTES / 1_000_000} MB]\n`;
+    else if (timedOut) output += `${sep}[Execution timed out after ${timeoutSeconds}s and was stopped]\n`;
 
     return {
       exitCode: waitResult.StatusCode,
