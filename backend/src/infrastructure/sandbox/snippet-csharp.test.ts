@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import Docker from "dockerode";
-import { ISOLATED_TMPFS, runSnippet } from "./docker-sandbox";
+import { ISOLATED_DOTNET_ENV, ISOLATED_TMPFS, runSnippet } from "./docker-sandbox";
 
 // Regression: C# snippets always failed with
 //   System.IO.IOException ... 'NuGet-Migrations'
@@ -24,6 +24,14 @@ describe("isolated sandbox writable mounts", () => {
   });
 });
 
+describe("isolated .NET environment", () => {
+  it("silences the first-run banner and telemetry notice and skips first-run setup", () => {
+    expect(ISOLATED_DOTNET_ENV).toEqual(
+      expect.arrayContaining(["DOTNET_NOLOGO=1", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1", "DOTNET_GENERATE_ASPNET_CERTIFICATE=false"])
+    );
+  });
+});
+
 // Needs a running Docker daemon and the already-built sandbox image; skipped otherwise so CI without Docker stays green.
 async function sandboxImageAvailable(): Promise<boolean> {
   try {
@@ -40,6 +48,9 @@ describe("C# snippet in the real sandbox", () => {
     const result = await runSnippet('System.Console.WriteLine("hello from csharp");', "csharp");
     expect(result.output).not.toContain("NuGet-Migrations");
     expect(result.output).toContain("hello from csharp");
+    // The user's output must not be buried under the .NET welcome / telemetry notice.
+    expect(result.output).not.toMatch(/Welcome to \.NET|Telemetry|Write your first app/);
+    expect(result.output.trim()).toBe("hello from csharp");
     expect(result.exitCode).toBe(0);
     expect(result.timedOut).toBe(false);
   }, 120_000);
