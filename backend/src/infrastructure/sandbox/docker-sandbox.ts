@@ -31,6 +31,18 @@ export const SNIPPET_SANDBOX_LIMITS = {
   hangGraceSeconds: HANG_GRACE_MS / 1000,
   outputLimit: 10_000,
 } as const;
+// The only writable places in an isolated (read-only root) snippet container; all in-memory and size-capped.
+// `exec` is required: Docker mounts a tmpfs noexec unless told otherwise, and compiled snippets (gcc, g++, go run)
+// execute the binary they just built from the working directory or /tmp.
+// The two .NET paths matter for C#: with a read-only root, `dotnet` creates its named-mutex files under the sandbox
+// user's passwd home (not $HOME) and its SDK metadata under the install dir, and crashes with an IOException on
+// 'NuGet-Migrations' if it cannot write them. No `exec` there: nothing runs from those directories.
+export const ISOLATED_TMPFS: Record<string, string> = {
+  "/workspace": "rw,exec,nosuid,size=64m,uid=10001",
+  "/tmp": "rw,exec,nosuid,size=128m,uid=10001",
+  "/home/sandbox/.dotnet": "rw,nosuid,size=16m,uid=10001",
+  "/usr/share/dotnet/metadata": "rw,nosuid,size=16m,uid=10001",
+};
 // `timeout` exits 124 when it had to stop the command, 137 when it was SIGKILLed.
 
 // Docker itself can't be reached (daemon stopped, socket missing, image can't be built).
@@ -173,10 +185,7 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
             // (gcc, g++, go run) execute the binary they just built from the working directory or /tmp. The mounts
             // are size-capped, nosuid, and on a read-only root as a non-root user with no capabilities, so the user's
             // own binary can run inside the box and nowhere else.
-            Tmpfs: {
-              "/workspace": "rw,exec,nosuid,size=64m,uid=10001",
-              "/tmp": "rw,exec,nosuid,size=128m,uid=10001",
-            },
+            Tmpfs: ISOLATED_TMPFS,
           }
         : {}),
       AutoRemove: false,
