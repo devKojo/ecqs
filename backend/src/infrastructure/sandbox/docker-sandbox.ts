@@ -43,6 +43,16 @@ export const ISOLATED_TMPFS: Record<string, string> = {
   "/home/sandbox/.dotnet": "rw,nosuid,size=16m,uid=10001",
   "/usr/share/dotnet/metadata": "rw,nosuid,size=16m,uid=10001",
 };
+// .NET environment for snippets. Without the last four, every C# run prints ~20 lines of "Welcome to .NET" / telemetry notice
+// ahead of the program's own output (the user's output ends up at the bottom of the panel), and spends CPU on first-run
+// work: generating an ASP.NET HTTPS dev certificate and starting build servers that nothing reuses in a one-shot container.
+export const ISOLATED_DOTNET_ENV: readonly string[] = [
+  "DOTNET_CLI_HOME=/tmp",
+  "DOTNET_NOLOGO=1",
+  "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+  "DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1",
+  "DOTNET_GENERATE_ASPNET_CERTIFICATE=false",
+];
 // `timeout` exits 124 when it had to stop the command, 137 when it was SIGKILLed.
 
 // Docker itself can't be reached (daemon stopped, socket missing, image can't be built).
@@ -167,7 +177,7 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
     // credential prompt for private/nonexistent repos (belt-and-braces
     // alongside Tty: false below, which already denies it a real terminal).
     // CI=1 stops watch-mode test runners (react-scripts, jest, vitest) from waiting for input until the timeout.
-    Env: [...Object.entries(env).map(([k, v]) => `${k}=${v}`), "GIT_TERMINAL_PROMPT=0", "CI=1",...(isolated ? ["HOME=/tmp", "DOTNET_CLI_HOME=/tmp", "GOCACHE=/tmp/go-cache", "GOPATH=/tmp/go"] : [])],
+    Env: [...Object.entries(env).map(([k, v]) => `${k}=${v}`), "GIT_TERMINAL_PROMPT=0", "CI=1",...(isolated ? ["HOME=/tmp", ...ISOLATED_DOTNET_ENV, "GOCACHE=/tmp/go-cache", "GOPATH=/tmp/go"] : [])],
     Tty: false,
     WorkingDir: "/workspace",
     HostConfig: {
