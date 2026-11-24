@@ -6,6 +6,9 @@ import Docker from "dockerode";
 const docker = new Docker();
 
 // Bump the tag whenever sandbox/Dockerfile changes: an image already built under the old tag is never rebuilt.
+// Old tags are never removed automatically (deleting images behind the developer's back is worse than a few GB of disk).
+// After a bump, list them with `docker images ecqs-dynamic-sandbox` and remove unused ones with
+// `docker rmi ecqs-dynamic-sandbox:<old-tag>`.
 const SANDBOX_IMAGE = "ecqs-dynamic-sandbox:3";
 const SANDBOX_BUILD_CONTEXT = path.resolve(__dirname, "../../../sandbox");
 const TIMEOUT_SECONDS = Number(process.env.SANDBOX_TIMEOUT_SECONDS) || 120;
@@ -257,6 +260,8 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
     const elapsedMs = Date.now() - startedAt;
     if (waitResult.StatusCode === 124 || (waitResult.StatusCode === 137 && elapsedMs >= timeoutSeconds * 1000 - 1000)) timedOut = true;
     const killed = !timedOut && !flooded && waitResult.StatusCode === 137;
+    // 134 is SIGABRT: node and others abort rather than being killed when they run out of memory or hit an internal limit.
+    const aborted = !timedOut && !flooded && waitResult.StatusCode === 134;
     const rawOutput = Buffer.concat(chunks).toString("utf8") + (produced > captured ? tail.toString("utf8") : "");
     const probeTag = env[PROBE_ENV];
     const extracted: { output: string; probe?: SandboxRunResult["probe"] } = probeTag ? extractProbe(rawOutput, probeTag) : { output: rawOutput };
@@ -265,6 +270,7 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
     if (flooded) output += `${sep}[Execution stopped: output exceeded ${FLOOD_BYTES / 1_000_000} MB]\n`;
     else if (timedOut) output += `${sep}[Execution timed out after ${timeoutSeconds}s and was stopped]\n`;
     else if (killed) output += `${sep}[Process was killed (exit 137), most likely because it exceeded the ${MEMORY_MB} MB memory limit]\n`;
+    else if (aborted) output += `${sep}[Process aborted (exit 134), usually because it ran out of memory or hit an internal limit, for example a very fast output loop]\n`;
 
     return {
       exitCode: waitResult.StatusCode,
