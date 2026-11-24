@@ -3,19 +3,21 @@ import type { Prisma } from "@prisma/client";
 import { redisConnection } from "@infra/redis/connection";
 import { prisma } from "@infra/database/prisma";
 import { runDynamicTestFromWorkspace } from "@infra/sandbox/docker-sandbox";
-import { acquireRepository, RepositoryAcquisitionError } from "@infra/sandbox/repo-acquisition";
+import { acquireRepository } from "@infra/sandbox/repo-acquisition";
 import { registerWorkspaceCleanupOnExhaustion } from "@infra/sandbox/workspace-cleanup";
 import { repoDir } from "@infra/sandbox/workspace-paths";
 import { DYNAMIC_TEST_SCRIPT, parseDynamicTestOutput, type DynamicTestState } from "@infra/sandbox/dynamic-test-detector";
 import { aiAnalysisQueue } from "@queues/ai.queue";
 import type { AnalysisJobData } from "@queues/analysis-job.types";
 
-// A test config that flat-out doesn't exist (NOT_DETECTED) or can't be run
-// in this sandbox (NOT_SUPPORTED, e.g. no ./gradlew wrapper) must never be
-// scored as a failure - writing no metric row at all lets scoring.service.ts's
-// existing "neutral 70 for a category with zero applicable metrics" default
-// apply, with zero changes needed to the scoring formula itself.
-const SCORABLE_STATES: DynamicTestState[] = ["PASS", "FAIL", "TIMEOUT"];
+// Only a test run that actually finished is scored. Anything that says nothing about the project's tests -
+// no test config (NOT_DETECTED), not runnable here (NOT_SUPPORTED), a failed dependency install, an OOM kill,
+// a timeout (install speed and host load decide it, so the same repo could score differently run to run) or a
+// worker error - writes no metric row, so scoring.service.ts's existing "neutral 70 for a category with zero
+// applicable metrics" default applies. The reason is still stored and shown.
+const SCORABLE_STATES: DynamicTestState[] = ["PASS", "FAIL"];
+
+const ERROR_REASON = "the dynamic test stage hit an unexpected error and was skipped";
 
 export const dynamicWorker = new Worker<AnalysisJobData>(
   "ecqs-dynamic-analysis",
@@ -47,8 +49,9 @@ export const dynamicWorker = new Worker<AnalysisJobData>(
         timedOut: result.timedOut,
       };
     } catch (err) {
-      const detail = err instanceof RepositoryAcquisitionError ? err.message : err instanceof Error ? err.message : String(err);
-      payload = { error: detail };
+      // The raw error is logged; the stored payload carries a state and reason the UI can show.
+      console.error(`Dynamic analysis failed for ${analysisId}`, err);
+      payload = { ecosystem: null, state: "ERROR", reason: ERROR_REASON, exitCode: null };
     }
 
     await prisma.analysisResult.create({
