@@ -13,7 +13,10 @@
     "dev:frontend": "npm run dev --workspace=frontend",
     "dev": "npm run docker:up && concurrently -n backend,worker,frontend -c blue,magenta,green \"npm:dev:backend\" \"npm:dev:worker\" \"npm:dev:frontend\"",
     "test": "npm run test --workspace=backend",
-    "lint": "npm run lint --workspace=backend && npm run lint --workspace=frontend"
+    "lint": "npm run lint --workspace=backend && npm run lint --workspace=frontend",
+    "perf:setup": "node perf/setup-users.mjs 50",
+    "perf:smoke": "k6 run -e SMOKE=1 perf/k6/baseline-and-static.js",
+    "perf:load": "k6 run perf/k6/baseline-and-static.js"
   },
   "devDependencies": {
     "concurrently": "^10.0.5"
