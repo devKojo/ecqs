@@ -5,6 +5,7 @@
 //               minute 6 (`docker compose restart postgres`) and watch recovery in the output. Compare against a
 //               prior `mixed` run.
 // Mix: reads/health 74%, static 20%, dynamic 3%, AI 3% (stub the LLM, or keep PEAK low if using the real key).
+//   -e NO_HEAVY=1 removes the dynamic and AI share (smoke runs that must not spawn containers or call the LLM).
 import http from "k6/http";
 import { check } from "k6";
 import { API, SMOKE, SNIPPETS, pick, get, post, authHeaders, sla, merge } from "./lib.js";
@@ -12,7 +13,7 @@ import { API, SMOKE, SNIPPETS, pick, get, post, authHeaders, sla, merge } from "
 const MODE = __ENV.MODE || "mixed";
 const PEAK = Number(__ENV.PEAK || 30);
 const HOURS = Number(__ENV.SOAK_HOURS || 2);
-const rate = MODE === "soak" ? Math.round(PEAK * 0.7) : PEAK;
+const rate = SMOKE ? 2 : MODE === "soak" ? Math.round(PEAK * 0.7) : PEAK;
 const duration = SMOKE ? "30s" : MODE === "soak" ? `${HOURS}h` : "30m";
 
 // Postgres restart is expected to cause a burst of 5xx in resilience mode; the threshold below allows for it.
@@ -28,14 +29,18 @@ if (MODE === "resilience" && !SMOKE) {
 
 export const options = {
   scenarios,
-  thresholds: merge(sla.reads, sla.static, sla.dynamic, sla.errors(errBudget), {
+  // Smoke runs only validate the script; SLA thresholds are enforced on real runs.
+  thresholds: SMOKE ? {} : merge(sla.reads, sla.static, sla.dynamic, sla.errors(errBudget), {
     // isolation: the health probe must stay responsive; resilience mode allows 2 s during the abuse window
     "http_req_duration{name:health}": [MODE === "resilience" ? "p(95)<2000" : "p(95)<600"],
   }),
 };
 
+// -e NO_HEAVY=1 drops the dynamic and AI requests (the last 6%), e.g. for smoke runs that must not spawn containers or call the LLM.
+const NO_HEAVY = !!__ENV.NO_HEAVY;
+
 export function workload() {
-  const x = Math.random();
+  const x = NO_HEAVY ? Math.random() * 0.94 : Math.random();
   if (x < 0.30) check(get("/projects", "projects"), { ok: (r) => r.status === 200 });
   else if (x < 0.50) check(get("/workspace-history", "history"), { ok: (r) => r.status === 200 });
   else if (x < 0.74) check(http.get(`${API}/health`, { tags: { name: "health" } }), { ok: (r) => r.status === 200 });
