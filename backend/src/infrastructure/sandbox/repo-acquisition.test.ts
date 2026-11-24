@@ -57,4 +57,23 @@ describe("acquireRepository", () => {
       RepositoryAcquisitionError
     );
   });
+
+  it("throws CommitCaptureError when the commit could not be recorded", async () => {
+    acquireRepositoryInSandboxMock.mockResolvedValue({ exitCode: 1, output: "COMMIT_FAILED", durationMs: 1, timedOut: false });
+
+    const { acquireRepository, CommitCaptureError } = await import("./repo-acquisition");
+    await expect(acquireRepository({ analysisId, sourceUrl: "https://example.com/repo.git" })).rejects.toThrow(CommitCaptureError);
+  });
+
+  it("throws CommitCaptureError when the commit file is empty", async () => {
+    const { commitShaFile, metaDir } = await import("./workspace-paths");
+    acquireRepositoryInSandboxMock.mockImplementation(async () => {
+      await fs.mkdir(metaDir(analysisId), { recursive: true });
+      await fs.writeFile(commitShaFile(analysisId), "");
+      return { exitCode: 0, output: "", durationMs: 1, timedOut: false };
+    });
+
+    const { acquireRepository, CommitCaptureError } = await import("./repo-acquisition");
+    await expect(acquireRepository({ analysisId, sourceUrl: "https://example.com/repo.git" })).rejects.toThrow(CommitCaptureError);
+  });
 });

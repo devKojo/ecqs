@@ -18,6 +18,9 @@ export class RepositoryAcquisitionError extends Error {
   }
 }
 
+// The clone worked but the commit couldn't be recorded: a sandbox problem, not something the user can fix.
+export class CommitCaptureError extends RepositoryAcquisitionError {}
+
 async function readCachedAcquisition(analysisId: string): Promise<string | null> {
   try {
     await fs.access(acquiredSentinelFile(analysisId));
@@ -41,12 +44,13 @@ export async function acquireRepository({ analysisId, sourceUrl }: AcquireOption
   await fs.mkdir(repoDir(analysisId), { recursive: true });
 
   const result = await acquireRepositoryInSandbox(sourceUrl, workspaceDir(analysisId));
+  if (result.output.includes("COMMIT_FAILED")) throw new CommitCaptureError(result.output);
   if (result.exitCode !== 0 || result.output.includes("CLONE_FAILED")) {
     throw new RepositoryAcquisitionError(result.output);
   }
 
   const commitSha = (await fs.readFile(commitShaFile(analysisId), "utf8")).trim();
-  if (!commitSha) throw new RepositoryAcquisitionError("commit SHA was not captured");
+  if (!commitSha) throw new CommitCaptureError("commit SHA was not captured");
 
   return { commitSha, workspaceDir: workspaceDir(analysisId) };
 }
