@@ -726,9 +726,18 @@ const ALL_SIDES: ("A" | "B")[] = ["A", "B"];
 async function runAnalysisFor(kind: "static" | "dynamic", sides: ("A" | "B")[]) {
   const label = kind === "static" ? "Static" : "Dynamic";
   actionError.value = "";
-  // Only other kinds are cleared, so re-running one side keeps the other
-  // side's existing result of this kind.
+  // Other kinds are cleared wholesale. For this kind only the sides being run are cleared, so re-running one side
+  // keeps the other side's result - but a failed re-run can never leave the previous run's panels on screen under
+  // the new error.
   clearResultsExcept(kind);
+  for (const side of sides) {
+    if (kind === "static") staticResults[side] = null;
+    else {
+      dynamicResults[side] = null;
+      lastProbes[side] = null;
+    }
+    maximized[kind][side] = false;
+  }
   const running = kind === "static" ? runningStatic : runningDynamic;
   running.value = true;
 
