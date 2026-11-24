@@ -5,3 +5,6 @@ dist/
 .output/
 *.log
 .DS_Store
+
+# perf test tokens
+perf/users.json
