@@ -1,6 +1,6 @@
 import { prisma } from "@infra/database/prisma";
 import { SandboxUnavailableError } from "@infra/sandbox/docker-sandbox";
-import { RepositoryAcquisitionError } from "@infra/sandbox/repo-acquisition";
+import { CommitCaptureError, RepositoryAcquisitionError } from "@infra/sandbox/repo-acquisition";
 
 export const FAILURE_RESULT_KIND = "failure";
 
@@ -18,6 +18,9 @@ export function friendlyFailureReason(err: unknown): string {
   }
   if (err instanceof SandboxUnavailableError) {
     return "The code sandbox is unavailable right now, so the repository couldn't be analysed. Please try again in a few minutes.";
+  }
+  if (err instanceof CommitCaptureError) {
+    return "We downloaded the repository but couldn't record its version, so the analysis was stopped. Please try again in a moment.";
   }
   if (err instanceof RepositoryAcquisitionError) {
     return "We couldn't download this repository. Check that the URL is correct and that the repository is public, then try again.";

@@ -287,7 +287,7 @@ async function runInSandbox({ env, script, outputLimit, network = true, mounts =
 // of each stage cloning independently. Captures the commit SHA into a
 // sentinel file (written last, only on full success) so a caller can tell a
 // complete acquisition apart from one that crashed mid-clone.
-const ACQUIRE_SCRIPT = `
+export const ACQUIRE_SCRIPT = `
 git clone --depth 1 --quiet "$SOURCE_URL" repo
 CLONE_STATUS=$?
 if [ $CLONE_STATUS -ne 0 ]; then
@@ -296,7 +296,15 @@ if [ $CLONE_STATUS -ne 0 ]; then
 fi
 cd repo
 mkdir -p .ecqs-meta
-git rev-parse HEAD > .ecqs-meta/commit
+# safe.directory: the bind mount can be owned by a different uid than the sandbox user (Docker Desktop on
+# Windows, or any host user that isn't 10001), which makes git refuse with "dubious ownership".
+COMMIT=$(git -c safe.directory='*' rev-parse HEAD)
+COMMIT_STATUS=$?
+if [ $COMMIT_STATUS -ne 0 ] || [ -z "$COMMIT" ]; then
+  echo COMMIT_FAILED
+  exit 1
+fi
+echo "$COMMIT" > .ecqs-meta/commit
 touch .ecqs-meta/acquired
 `;
 
