@@ -2,7 +2,9 @@
 export default defineNuxtConfig({
   compatibilityDate: "2025-07-15",
   devtools: { enabled: true },
-  devServer: { port: 3002 },
+  // Explicit IPv4 host: on Windows Nuxt otherwise binds [::1] only, so http://127.0.0.1:3002 (curl, scripts) is refused.
+  // Browsers still reach http://localhost:3002 by falling back from ::1 to 127.0.0.1.
+  devServer: { port: 3002, host: "127.0.0.1" },
   modules: ["@pinia/nuxt", "@nuxt/eslint", "@nuxtjs/tailwindcss"],
   css: ["~/assets/css/main.css"],
   app: {

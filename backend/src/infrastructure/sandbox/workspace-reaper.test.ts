@@ -1,4 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+// workspace-reaper.ts creates a Redis connection and a BullMQ queue on import. findStaleWorkspaces is pure, so neither
+// is needed here, and without these mocks a machine with no Redis prints "[ioredis] Unhandled error event" noise.
+vi.mock("@infra/redis/connection", () => ({ redisConnection: {} }));
+vi.mock("bullmq", () => ({ Queue: class {}, Worker: class {} }));
+vi.mock("@infra/database/prisma", () => ({ prisma: {} }));
 import { findStaleWorkspaces, type AnalysisLookup } from "./workspace-reaper";
 
 const HOUR = 60 * 60 * 1000;
