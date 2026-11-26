@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Visible feedback while the app is waiting on the network: a thin progress bar for any pending API request or
-// page navigation, and - once it has been waiting a while - a note that the connection is slow, so a slow link
-// never looks like a frozen page.
+// page navigation, and - once it has been waiting a while - a note that it is still working, so a long request
+// never looks like a frozen page. The wording stays neutral: a dynamic analysis legitimately runs for up to 30s.
 const { pending } = useRequestActivity();
 
 const SLOW_AFTER_MS = 1500;
@@ -46,7 +46,7 @@ onBeforeUnmount(() => {
       aria-live="polite"
     >
       <span class="material-symbols-outlined animate-spin text-[18px] text-primary">progress_activity</span>
-      Still working… your connection seems slow.
+      Still working… this can take a moment.
     </div>
   </div>
 </template>
