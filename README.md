@@ -18,14 +18,15 @@ cd ecqs
 npm install
 ```
 
-### 2. Create the database
+### 2. Create a local database
 
-Open `psql` as the `postgres` superuser and run:
+Create an empty PostgreSQL database for the project, using any tool you like (`psql`, pgAdmin, etc.). For example:
 
 ```sql
-CREATE ROLE ecqs LOGIN PASSWORD 'ecqs' CREATEDB;
-CREATE DATABASE ecqs OWNER ecqs;
+CREATE DATABASE ecqs;
 ```
+
+Note the database name and the username and password you connect with. The app only needs these credentials, so use your own existing Postgres user or create a dedicated one.
 
 ### 3. Configure the environment
 
@@ -34,7 +35,7 @@ cp .env.example .env
 cp .env.example backend/.env
 ```
 
-The defaults work for the database and Redis. Edit both files if you need to change anything, and keep them identical.
+In both files, set `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` and `DATABASE_URL` to your database credentials from step 2 (`DATABASE_URL` is what the app reads, so it must match). Redis works with the defaults. Keep the two files identical.
 
 | Variable | Needed for |
 | --- | --- |
@@ -77,7 +78,7 @@ Open the frontend, register an account and log in.
 
 ## Troubleshooting
 
-- **`Authentication failed` from Prisma:** the `ecqs` role doesn't exist yet or its password differs from `DATABASE_URL`. Redo step 2.
+- **`Authentication failed` from Prisma:** the username, password or database name in `DATABASE_URL` doesn't match your local Postgres. Check them against step 2.
 - **Redis connection errors:** Docker isn't running. Start Docker Desktop and run `npm run dev` again.
 - **Port 5432 in use or Postgres not running:** start your PostgreSQL service (on Windows, `Restart-Service postgresql-x64-<version>` in an admin PowerShell).
 
