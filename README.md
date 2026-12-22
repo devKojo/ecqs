@@ -18,6 +18,8 @@ cd ecqs
 npm install
 ```
 
+This one command, run from the repo root, installs the dependencies for the frontend and the backend (they are npm workspaces) and generates the Prisma client. There is no need to run `npm install` inside `frontend` or `backend`.
+
 ### 2. Create a local database
 
 Create an empty PostgreSQL database for the project, using any tool you like (`psql`, pgAdmin, etc.). For example:
