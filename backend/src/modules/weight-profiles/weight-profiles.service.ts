@@ -8,7 +8,7 @@ export class WeightProfileNotFoundError extends Error {
   }
 }
 
-// The 5 named weight profiles from CodeLens_Technical_Specification.md §10.3.
+// The 5 named weight profiles.
 const SEED_PROFILES: { name: string; description: string; weights: WeightMap; isDefault: boolean }[] = [
   {
     name: "Balanced Default",
