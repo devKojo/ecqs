@@ -8,3 +8,7 @@ dist/
 
 # perf test tokens
 perf/users.json
+
+# local AI tooling
+.claude/
+.stitch-tmp*/
