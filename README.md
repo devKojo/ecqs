@@ -51,7 +51,20 @@ npx prisma migrate deploy
 cd ..
 ```
 
-### 5. Start everything
+### 5. Seed the demo account
+
+```bash
+npm run db:seed
+```
+
+This creates a demo account you can log in with straight away. It is safe to run again; it resets the demo account's password.
+
+| Field | Value |
+| --- | --- |
+| Email | `demo@ecqs.dev` |
+| Password | `Demo!Pass123` |
+
+### 6. Start everything
 
 ```bash
 npm run dev
@@ -64,12 +77,13 @@ This starts Redis in Docker, then the API, the queue worker and the frontend.
 | Frontend | http://127.0.0.1:3002 |
 | API | http://localhost:3000/api |
 
-Open the frontend, register an account and log in.
+Open the frontend and log in with the demo account above, or register your own.
 
 ## Everyday commands
 
 | Command | What it does |
 | --- | --- |
+| `npm run db:seed` | Create or reset the demo account |
 | `npm run dev` | Start Redis, API, worker and frontend |
 | `npm run docker:down` | Stop the Redis container |
 | `npm test` | Run the backend tests |
