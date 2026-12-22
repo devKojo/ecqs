@@ -13,6 +13,7 @@
     "dev:frontend": "npm run dev --workspace=frontend",
     "dev": "npm run docker:up && concurrently -n backend,worker,frontend -c blue,magenta,green \"npm:dev:backend\" \"npm:dev:worker\" \"npm:dev:frontend\"",
     "test": "npm run test --workspace=backend",
+    "db:seed": "npm run db:seed --workspace=backend",
     "e2e": "npm run e2e --workspace=backend --",
     "e2e:ai": "npm run e2e:ai --workspace=backend --",
     "lint": "npm run lint --workspace=backend && npm run lint --workspace=frontend",
