@@ -35,7 +35,7 @@ cp .env.example .env
 cp .env.example backend/.env
 ```
 
-In both files, set `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` and `DATABASE_URL` to your database credentials from step 2 (`DATABASE_URL` is what the app reads, so it must match). Redis works with the defaults. Keep the two files identical.
+In both files, set `DATABASE_URL` to your database credentials from step 2: `postgresql://USER:PASSWORD@localhost:5432/DB_NAME`. This is the only database setting the app reads. Redis works with the defaults. Keep the two files identical.
 
 | Variable | Needed for |
 | --- | --- |
