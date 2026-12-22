@@ -788,7 +788,7 @@ The breakpoint is **`lg` (1024 px)**.
 
 - **Backend (Vitest + Supertest):** 45 files, 490 tests: routes, scoring maths, extractors, API-hazard rules, sampling determinism, SSRF, uploads, auth, history paging and analytics. Run `npm test --workspace=backend`.
 - **Static checks:** `tsc --noEmit` (backend), ESLint and `vue-tsc` (frontend); one pre-existing `nuxt.config.ts` typing error.
-- **Frontend:** no unit-test runner; covered by the manual register ([`TEST_CASES.md`](TEST_CASES.md), 24 sections) and an in-browser pass of `ECQS_Test_Cases.docx` plus direct API calls.
+- **Frontend:** no unit-test runner; covered by a manual test register (24 sections) and an in-browser pass of `ECQS_Test_Cases.docx` plus direct API calls.
 - **Not executed:** repo-analysis result pages (feature flag off).
 - **Suggested additions:** frontend Vitest for `detect-language`, `merge-markers`, `validation`, `api-error`, `pagination`; and a property test that ECQS ∈ [0,100] and is monotone. (The contract test tying the normalisation formulas to a version bump now exists as the method registry lock in `method-registry.test.ts`.)
 
