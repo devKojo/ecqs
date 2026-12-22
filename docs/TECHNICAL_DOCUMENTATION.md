@@ -82,7 +82,8 @@ flowchart LR
 | Frontend | `npm run dev:frontend` (:3002) | SSR + SPA |
 | API | `npm run dev:backend` (:3000) | All endpoints; runs Workspace analysis in-process |
 | Worker | `npm run dev:worker` | Repo Analysis queues only ([Repo Analysis](/docs/repo-analysis)) |
-| PostgreSQL / Redis | `docker compose` (5433 / 6380) | Primary store / job store (Repo Analysis) |
+| PostgreSQL | Local install (5432) | Primary store |
+| Redis | `docker compose` (6380) | Job store (Repo Analysis) |
 
 `npm run dev` starts everything via `concurrently`.
 

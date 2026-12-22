@@ -6,7 +6,7 @@
     "backend"
   ],
   "scripts": {
-    "docker:up": "docker compose up -d postgres redis",
+    "docker:up": "docker compose up -d redis",
     "docker:down": "docker compose down",
     "dev:backend": "npm run dev --workspace=backend",
     "dev:worker": "npm run dev:worker --workspace=backend",

@@ -13,7 +13,7 @@ for the AI suite, the real LLM). They complement `npm test` (fast unit tests wit
 ## Run
 
 ```bash
-docker compose up -d postgres redis
+docker compose up -d redis
 # Terminal 1: the API. AUTH_REGISTER_LIMIT stops the register limiter (20/h/IP) blocking repeated runs.
 AUTH_REGISTER_LIMIT=1000 npm run dev:backend
 # Terminal 2:
