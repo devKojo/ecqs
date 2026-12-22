@@ -26,7 +26,7 @@ Set `API=...` for a non-default backend. Add `-e SMOKE=1` to any k6 command to v
 | 7 | `k6/07-uploads.js` | `k6 run perf/k6/07-uploads.js` (needs S3 or MinIO) |
 | 8 | `k6/08-mixed.js` | `k6 run perf/k6/08-mixed.js` |
 | 9 | `k6/08-mixed.js` | `k6 run -e MODE=soak -e SOAK_HOURS=2 perf/k6/08-mixed.js` |
-| 10 | `k6/08-mixed.js` | `k6 run -e MODE=resilience perf/k6/08-mixed.js`, then `docker compose restart postgres` at minute 6 |
+| 10 | `k6/08-mixed.js` | `k6 run -e MODE=resilience perf/k6/08-mixed.js`, then `Restart-Service postgresql-x64-18` at minute 6 |
 
 Order: smoke each → 1, 2 → 3-7 → 8 → 9, 10. Run baseline twice and compare (variance must be < 10%).
 

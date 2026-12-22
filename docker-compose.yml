@@ -1,13 +1,4 @@
 services:
-  postgres:
-    image: postgres:16
-    environment:
-      POSTGRES_USER: ecqs
-      POSTGRES_PASSWORD: ecqs
-      POSTGRES_DB: ecqs
-    ports: ["5433:5432"]
-    volumes: ["pgdata:/var/lib/postgresql/data"]
-
   redis:
     image: redis:7
     ports: ["6380:6379"]
@@ -15,8 +6,5 @@ services:
   backend:
     build: ./backend
     env_file: .env
-    depends_on: [postgres, redis]
+    depends_on: [redis]
     ports: ["3000:3000"]
-
-volumes:
-  pgdata:
